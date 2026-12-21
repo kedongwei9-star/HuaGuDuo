@@ -1,0 +1,233 @@
+# 开发指南（DEVELOPMENT）
+
+本文件只讲**怎么在本机把它跑起来、怎么改、怎么自查**。提交规矩见 [PROCESS.md](PROCESS.md)，接口约束见 [contracts/](contracts/)，贡献流程见 [CONTRIBUTING.md](CONTRIBUTING.md)。
+
+> 第一件要认清的事：`main` 是**泰坦客户端（Interface 38002）**的源码，不是"通用版"。四个客户端的文件集合互不相同，详见 [PROCESS.md 第 0 节](PROCESS.md)。
+
+## 1. 环境
+
+| 需要 | 版本 / 位置 | 用来做什么 | 是否必需 |
+| --- | --- | --- | --- |
+| 泰坦怀旧客户端 | Interface 38002 | 唯一能真实验证施法与专精识别的地方 | **必需** |
+| Windows PowerShell | 5.1+ | `sync.ps1` 导出到客户端目录 | 必需（同步时） |
+| git | 2.x | 分支、`git archive` 导出 | 必需 |
+| `luac` | Lua 5.1 或 5.4 | `luac -p` 语法检查（见 §6） | 建议 |
+| Node.js | 18+ | `tools/*.js` 静态 API 检查 | 可选 |
+
+不需要构建、不需要打包、没有依赖安装步骤：Lua 由客户端直接加载。
+
+## 2. 拿到代码并跑起来
+
+```powershell
+git clone https://github.com/kedongwei9-star/HuaGuDuo.git
+# 把整个目录放进客户端的 Interface\AddOns\HuaGuDuo
+```
+
+客户端目录**不写进仓库**。首次同步前先复制配置模板并填写本机各客户端根目录（该文件已被 `.gitignore` 忽略）：
+
+```powershell
+Copy-Item sync.config.example.ps1 sync.config.ps1   # 填 $ClientDirs 里的四个根目录
+.\sync.ps1 -List                                    # 看四个目标与分支对应关系
+.\sync.ps1 -Target titan                            # 仅预览差异（不加 -Apply 绝不写文件）
+```
+
+进游戏后自检：
+
+```text
+/reload          重新加载全部 Lua 与 SavedVariables
+/hgd 或 /ly      打开配置面板
+/hgd diag        专精识别诊断（职业、专精、循环是否已挂载）
+/hgd status      实时状态（castRemain / castLock / dedup / gcdBase）
+/hgd test        查看当前 APL 装载状态
+/hgd help        全部诊断命令
+```
+
+`/hgd diag` 打出「职业=? 专精=? 循环已挂载」三行都对，才算环境通了。
+
+## 3. 目录与模块职责（main）
+
+| 路径 | 职责 | 什么时候要动 |
+| --- | --- | --- |
+| `HuaGuDuo.toc` | Interface 号、版本号、**加载顺序** | 新增任何 `.lua` 都要加一行；顺序不许随意调整 |
+| `Engine.lua` | 冷却/光环/资源/目标读取，帧内缓存（`beginFrame` / `invalidate` / `getCacheEpoch`） | 要新增"读客户端状态"的能力时；不写职业逻辑 |
+| `AuraQuery.lua` | 光环与单位快照查询、索引缓存 | 光环查询方式要改时（业务文件不直接调 `UnitAura`） |
+| `HGD_BossLibrary.lua` | 首领战时间轴与阶段数据 | 纯数据表，补首领时 |
+| `HGD_Mechanism.lua` | 机制判定（可打断、需躲避等） | 机制规则调整 |
+| `HGD_BurstPolicy.lua` | 爆发判定策略与冷却时间线 | 爆发阈值调整 |
+| `APL_<Class><Spec>.lua` | **一个专精一个文件**：循环优先级与条件 | 绝大多数"技能推荐不对"的修复都在这里，见 §5 |
+| `APL_Loader.lua` | 专精识别（天赋页点数 + 特征技能指纹）、APL 挂载、爆发/决策项注册表 | 新增专精、新增爆发项或决策开关 |
+| `APL_Importer.lua` / `APL_ImportDecode.lua` | 外部 APL 导入：解码 + 沙箱执行 | 导入格式变更（须同步 `contracts/apl_schema.md`） |
+| `Executor.lua` | 求值、推荐快照、安全按钮载荷、施放配对 | **顶部 1–5 条禁区不得改动**，见 §5.6 |
+| `UI.lua` | 主面板、决策/爆发勾选、斜杠命令与诊断输出 | 只做展示与开关，不写职业判断 |
+| `HGD_HudModules.lua` / `HGD_Glow.lua` | HUD 模块、高亮表现 | 纯表现层 |
+| `Libs/LibStub`、`Libs/LibCustomGlow-1.0` | 内嵌第三方库 | **只读**，升级整份替换并在 PR 说明版本 |
+| `contracts/*.md` | 引擎/UI/APL/遥测接口契约 | 改接口先改契约再改代码 |
+| `tools/*.js`、`tools/*.lua` | API 事实库构建与静态检查 | 工具自身能力的改动 |
+| `sync.ps1`、`sync.config.example.ps1` | 分支 → 客户端目录导出 | 一般不需要动 |
+
+核心链路（一次推荐的产生过程）：
+
+```text
+客户端事件 → Engine.invalidate / 置脏
+          → Executor.updateRecommend(节流)
+              ├─ Engine.beginFrame()       帧内缓存世代 +1
+              ├─ APL.Callback()            返回法术 ID（或负数虚拟 ID = 宏行）
+              ├─ Engine.canUse / pickFallback
+              └─ 写推荐快照 lastSpellID / lastIcon / lastMacro / lastItemSlot
+          → UI/HUD 读快照 → 玩家点击 → CLEU 回填 → 下一拍
+```
+
+## 4. APL 文件实际长什么样
+
+契约（`contracts/apl_schema.md`）描述的是目标格式，**现行代码是命令式**，照抄契约会写不出能跑的循环。实际形态：
+
+```lua
+-- 1) 文件头取 Engine，重入保护
+HuaGuDuo = HuaGuDuo or {}
+local HuaGuDuo = HuaGuDuo
+local Engine = HuaGuDuo.Engine
+if HuaGuDuo.APL_ArmsWarrior then return HuaGuDuo.APL_ArmsWarrior end
+
+-- 2) 本专精决策开关：键会被 UI 自动生成勾选框
+local config = { AutoBladestorm=true, autoBomb=true, SmartAOE=true }
+
+-- 3) 法术 ID 表
+local S = { MortalStrike = 47450, Execute = 47471, Attack = 6603, ... }
+
+-- 4) ActionList：位置数组 { id, kind, name/宏体, icon }
+--    宏行用负数虚拟 ID，避免和真实法术 ID 冲突
+local ActionList = {
+  { S_HS.MortalStrike, "macro", "/cast [stance:2/3] !战斗姿态\n/cast 致死打击\n/cast !英勇打击", GetSpellTexture("致死打击") },
+  ...
+}
+
+-- 5) Callback：按优先级顺序 return 一个 ID，返回 nil/0 表示不推荐
+local function APLCallback_ArmsWarrior()
+  if cd(S.MortalStrike) <= win and rage >= 30 then return S.MortalStrike end
+  ...
+  return S.Attack            -- 平砍兜底必须是最后一行
+end
+
+-- 6) 文件尾部：注册对象 + 注册到 APLs 表（key 必须与注册位置一致）
+HuaGuDuo.APL_ArmsWarrior = { enabled=true, ActionList=ActionList, Callback=APLCallback_ArmsWarrior,
+  Name="武器战士", config=config, key="WARRIOR:ARMS" }
+HuaGuDuo.APLs = HuaGuDuo.APLs or {}
+HuaGuDuo.APLs.WARRIOR = HuaGuDuo.APLs.WARRIOR or {}
+HuaGuDuo.APLs.WARRIOR.ARMS = HuaGuDuo.APL_ArmsWarrior
+```
+
+要点：
+
+- 优先级 = Callback 里的 `if` 顺序，**先命中先返回**，没有声明式 condition 字符串。
+- 宏行（换姿态、绑定英勇打击/顺劈斩）用负数虚拟 ID：`-100000 - 真实ID` 表示英勇打击宏组，`-200000 - 真实ID` 表示顺劈斩宏组；Callback 返回虚拟 ID 就是在推荐那一行宏。
+- 每个文件末尾必须有平砍兜底（`6603` / `/startattack`）。
+- 决定"推荐哪个技能"的判断写在 Callback 里，`ActionList` 只负责点击时真正按出去的东西。
+
+## 5. 改一个技能推荐，要动哪些文件
+
+按你要改的东西对号入座，**一次只做一件事**。
+
+### 5.1 只调某个专精的循环顺序 / 加一个技能
+
+只改 `APL_<Class><Spec>.lua` 一个文件：
+
+1. 新技能加进文件头部的 `S` 表（ID 必须与客户端实际一致）。
+2. 若要点击施放：在 `ActionList` 加一行（`spell` 或 `macro`）。
+3. 在 `Callback` 里按优先级插入 `if ... then return S.技能 end`，位置就是优先级。
+4. 不要动文件尾部的注册块（`key` 与 `HuaGuDuo.APLs[CLASS][SPEC]` 必须对得上）。
+
+### 5.2 新增一个条件（"有某 buff 才放"）
+
+优先用文件内已有的取法：多数 APL 文件顶部自带 `HGD_GetUnitBuff` / `HGD_GetUnitDebuff` / `HGD_cdOf` 的本地包装，沿用即可；需要跨专精通用的读法时用 `Engine.getBuff(unit, id, filter)` / `Engine.getDebuff`。**不要在 APL 里直接调 `UnitAura`**，否则绕过 `Engine.beginFrame()` 的帧内缓存。
+
+### 5.3 新增一个决策开关（面板上多一个勾选框）
+
+1. 在 `APL_<Class><Spec>.lua` 的 `config` 表加键（默认值）。
+2. 在 `APL_Loader.lua` 的 `HuaGuDuo.DecisionMap` 加一行 `键 = { "中文显示名", 默认值 }`，否则 UI 上会直接显示英文键名。
+
+### 5.4 新增一个爆发项
+
+在 `APL_Loader.lua` 的 `HuaGuDuo.BurstDefs["CLASS:SPEC"]` 里追加 `{ "config键", "中文名" }`。空表 `{}` 表示该专精没有爆发项（当前有 6 个专精是空表）。
+
+### 5.5 新增一个专精（最难，建议先开 issue 讨论）
+
+需要同时改四处，缺一处就会加载失败或永远识别不到：
+
+1. 新建 `APL_<Class><Spec>.lua`（照 §4 的骨架）。
+2. `HuaGuDuo.toc`：在 `APL_Loader.lua` **之前**加一行。
+3. `APL_Loader.lua`：`SPEC_MAP`（中文专精名 → 大写 token）、`SPEC_SPELLS`（专精独占特征技能 ID）、`SPEC_IDX_ORDER`（天赋页顺序）三张表都要补。
+4. `SPEC_OWNERS.md`：加一行并写明主文件路径。
+
+### 5.6 改施放、目标、冷却判定
+
+改 `Executor.lua` / `Engine.lua` 之前，先读 [contracts/engine_api.md §7](contracts/engine_api.md) 与 `Executor.lua` 顶部 1–5 条禁区注释。那 5 条是 taint 与"亮着按不出"问题的根因记录，**任何重构、性能优化、AI 自动改写都不得触碰**。
+
+## 6. 本地自查（不启动游戏的部分）
+
+### 6.1 Lua 语法检查
+
+```powershell
+Get-ChildItem -Recurse -Filter *.lua |
+  Where-Object { $_.FullName -notmatch '\\Libs\\' } |
+  ForEach-Object { luac -p $_.FullName; if ($LASTEXITCODE -ne 0) { "FAIL $($_.Name)" } }
+```
+
+- 2026-12-22 实测：main 分支 0 失败（Lua 5.4.6）。
+- 注意：`luac 5.4` 会接受 Lua 5.1 没有的语法（`goto`、位运算、`//`），**通过 ≠ 客户端能跑**，最终以客户端加载为准。
+
+### 6.2 API 静态检查（可选，需先建事实库）
+
+```powershell
+node tools/build_api_factbase.js --client-dir "<WoW 安装目录>\_classic_titan_"
+node tools/api_static_check.js
+```
+
+- 事实库产物在 `docs/qa/api_factbase/`，**不入库**（见 `.gitignore`）。
+- 直接跑 `api_static_check.js` 会因缺 `api_facts.json` 报 `ENOENT`，先跑上一条命令生成。
+- 事实库依赖本机 `~/.wowdoc` 下的 `wow-ui-source` 镜像；没有镜像就跳过这一步，不要伪造事实库。
+
+## 7. 木桩测试流程（必须实机）
+
+静态检查只能挡语法和 API 用法，**改循环必须打木桩**。
+
+1. 登录，`/hgd diag` 确认职业 / 专精 / "循环已挂载"。
+2. 上木桩，正常输出 60 秒：
+   - 图标随 GCD 变化，不长时间停在同一个技能；
+   - 点击能正常施放，不出现 `Call failed`；
+   - 聊天框没有 Lua 报错（有则先修错误再看循环）。
+3. `/hgd status` 看 `castLock` / `dedup` 是否长时间非零（卡施放），`cbErrors` 是否增长（Callback 抛错）。
+4. 切专精 / 切双天赋：`ACTIVE_TALENT_GROUP_CHANGED` 应自动重挂，`/hgd test` 确认新 APL 已生效。
+5. `/reload` 一次，确认 SavedVariables（`HuaGuDuoDB`）里的决策开关、爆发勾选仍在。
+6. 若改了 `Profiles` 相关结构：用旧存档升级一次，确认旧配置不丢。
+
+记录格式（PR 里必须写）：**哪个客户端 + 哪个专精 + 什么操作 + 看到什么结果**。
+
+## 8. PR 前不回归清单
+
+- [ ] `luac -p` 全量通过
+- [ ] 只改了声明的那一个模块（`git diff --stat` 自查）
+- [ ] 没有临时 `print`、没有注释掉的死代码、没有本机绝对路径
+- [ ] 四专精冻结未被触碰：`APL_FrostMage.lua`、`APL_BalanceDruid.lua`、`APL_RetPaladin.lua`、`APL_BMHunter.lua`（见 `contracts/apl_schema.md` §9）
+- [ ] `Executor.lua` 顶部 1–5 条禁区未动
+- [ ] 新增文件已写进 `HuaGuDuo.toc`，加载顺序合理
+- [ ] 受影响的客户端分支（`client/mop` / `client/tbc` / `client/vanilla`）确认是否需要同步适配
+- [ ] 改成治疗 / 坦克专精时，`BurstDefs` 是否该同步
+- [ ] 专精归属有变化时，`SPEC_OWNERS.md` 同步更新
+
+## 9. 分支怎么用
+
+| 分支 | 内容 | 改法 |
+| --- | --- | --- |
+| `main` | 泰坦 38002 源码（唯一合并目标） | 在这里开发 |
+| `client/mop` | 熊猫人 5.5.4 快照 + 该端热修 | 只在单端热修时改 |
+| `client/tbc` | 燃烧的远征 2.5.6 快照 + 热修 | 同上 |
+| `client/vanilla` | 经典旧世 1.15.9 精简线 | 同上 |
+
+想看别的客户端分支又不污染本目录，用独立工作区：
+
+```powershell
+git worktree add $env:TEMP\hgd-mop client/mop
+git worktree remove $env:TEMP\hgd-mop --force
+```
+
+**不要**用 `main` 去覆盖 `client/*` 对应目录：四份代码的 TOC、核心文件、APL 集合都不同。
