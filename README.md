@@ -76,7 +76,7 @@
 | `tools\` | API 静态检查与事实库构建脚本（Node.js） |
 | `*.tga` | 面板与 HUD 素材 |
 | `LICENSE` / `THIRD_PARTY_NOTICES.md` | 许可证与第三方组件声明 |
-| `CONTRIBUTING.md` | 贡献流程 |
+| `CONTRIBUTING.md` / `DEVELOPMENT.md` / `ROADMAP.md` / `SPEC_OWNERS.md` | 贡献流程、开发指南、路线图、专精认领表 |
 
 ## 开发与提交
 
@@ -88,12 +88,19 @@ Copy-Item sync.config.example.ps1 sync.config.ps1   # 填写本机 World of Warc
 .\sync.ps1 -Target mop -Apply     # 写入
 ```
 
-静态检查（事实库需先生成本地数据，产物不入库）：
+静态检查（事实库需先生成本地数据，产物不入库。`docs/` 不在仓库里，直接跑 `api_static_check.js` 会因缺 `api_facts.json` 报 `ENOENT`）：
 
 ```powershell
-node tools/api_static_check.js
 node tools/build_api_factbase.js --client-dir "<客户端根目录>"
+node tools/api_static_check.js
 ```
+
+## 参与共建
+
+- **专精认领表**：[SPEC_OWNERS.md](SPEC_OWNERS.md) —— 30 个专精各自的状态、认领人和主文件路径（数量按本分支实际存在的 `APL_*.lua` 统计，欢迎认领）。
+- **怎么本地跑、改一个技能推荐要动哪些文件、怎么验证不回归**：[DEVELOPMENT.md](DEVELOPMENT.md)。
+- **接下来做什么**：[ROADMAP.md](ROADMAP.md)，近/中/长三档，标「欢迎认领」的条目可以直接开工。
+- 用法疑问、循环讨论、专精认领请到 [Discussions](https://github.com/kedongwei9-star/HuaGuDuo/discussions) 发帖；缺陷与新功能请按 issue 模板提交，这样才容易被复现和合并。
 
 ## 许可证
 
