@@ -1,104 +1,68 @@
-# 花咕朵输出助手（HuaGuDuo）
+# 花咕朵输出助手 HuaGuDuo · 多版本自适应版 v2.0
 
-《魔兽世界》怀旧系客户端的技能循环提示插件：按当前专精加载对应的 `APL_*.lua` 循环数据，在面板与 HUD 上给出「下一个该按哪个技能」的推荐，并附带爆发 / 冷却 / 资源相关的辅助显示。
+一键输出 / 技能循环助手（Hekili 风格）。同一套 Lua 核心按客户端 `WOW_PROJECT_ID` 运行时分支，覆盖三个怀旧服客户端的**全部 DPS 输出专精**。
 
-插件只提示、不代打：不模拟点击、不调用 `CastSpellByName`、不自动选目标（见 [contracts/ui_api.md](contracts/ui_api.md) 第 7 节红线）。
+## 一、版本与接口号
 
-## 支持哪些客户端
+| 客户端 | TOC Interface | WOW_PROJECT_ID | 安装目录 | DPS 专精数 |
+|---|---|---|---|---|
+| 熊猫人之谜怀旧服（5.5.4） | 50504 | 115 | `_classic_\Interface\AddOns\HuaGuDuo` | 23 |
+| 燃烧的远征怀旧服（2.5.6） | 20506 | 5 | `_anniversary_\Interface\AddOns\HuaGuDuo` | 20 |
+| 经典旧世怀旧服（1.15.9） | 11509 | 2 | `_classic_era_\Interface\AddOns\HuaGuDuo` | 20 |
 
-四个客户端上的 HuaGuDuo **不是同一份代码**，在本仓库里各占一个分支：
+- 每个客户端独立一份完整插件目录（核心六文件 + 对应版本 APL 集合 + TOC），互不干扰。
+- 核心文件：`Engine.lua / VFCompat.lua / APL_Loader.lua / Executor.lua / UI.lua / HuaGuDuoIDCheck.lua`，三版本字节一致，内部按 `WOW_PROJECT_ID` 分支（分支点 15 处，见 `Core\COMPAT-REPORT.md`）。
+- 专精识别：`C_SpecializationInfo` 优先 → 技能名匹配 → `IsSpellKnown` 关键技能 → 天赋树兜底（经典客户端旧天赋 API 仅 CVar 开启时存在）。
 
-| 客户端 | 安装目录 | TOC Interface | TOC 版本 | 本仓库位置 |
-| --- | --- | --- | --- | --- |
-| 泰坦（Titan） | `_classic_titan_\Interface\AddOns\HuaGuDuo` | 38002 | 4.9.0 | `main`（主线） |
-| 熊猫人之谜 5.5.4 | `_classic_\Interface\AddOns\HuaGuDuo` | 50504 | 4.6.1-mop | `client/mop` 快照 |
-| 燃烧的远征 2.5.6 | `_anniversary_\Interface\AddOns\HuaGuDuo` | 20506 | — | `client/tbc` 快照 |
-| 经典旧世 1.15.9 | `_classic_era_\Interface\AddOns\HuaGuDuo` | 11509 | 2.0 | `client/vanilla` 快照 |
+## 二、循环数据来源
 
-`main` 分支只保证在泰坦（38002）客户端可用。各分支的文件集合与功能不同（`main` 多 `Libs\`、`tools\`、`contracts\`、`docs\`，MoP 分支多 APL 编辑器与治疗核心等），差异清单见 [PROCESS.md](PROCESS.md) 第 0 节。
+- **熊猫人**：开源社区 Hekili 的 MoP fork（Smufrik/Hekili）正版 APL（38 个 .simc + 36 职业包），法术 ID 以其职业包定义为准。
+- **TBC**：wowsims/tbc 模拟器 rotation 与法术定义（Go 文件 `SpellID` 字段）；惩戒骑另有 himea-saito/hekili-tbc 正版 Hekili fork 交叉。
+- **经典60**：Hekili 从未支持香草60；以 wowsims/classic(SoD) 法术定义（剔除符文技能）+ NGA 经典60公认循环自建。
+- 中文技能名与循环标注按 NGA 各职业区公认循环。
 
-## 安装
+## 三、安装方法
 
-1. 取得本仓库对应分支的代码（`main` 用于泰坦客户端，其余客户端见上表）。
-2. 把 `HuaGuDuo` 整个文件夹放进客户端的 `Interface\AddOns\`，最终路径形如 `Interface\AddOns\HuaGuDuo\HuaGuDuo.toc`。
-3. 文件夹必须叫 `HuaGuDuo`，压缩包解压后的根目录不能多一层嵌套。
-4. 进游戏后 `/reload`（或重启客户端）。
-
-第三方库已内嵌在 `Libs\`，不需要额外安装。
-
-## 命令
-
-| 命令 | 作用 |
-| --- | --- |
-| `/hgd`、`/ly` | 打开配置面板 |
-| `/hgd help` | 打印全部子命令 |
-| `/hgd diag` / `detect` / `data` / `status` / `rec` / `mech` / `cd` | 专精诊断、施放对比、数据诊断、实时状态、推荐刷新记录、机制诊断、冷却圈判定 |
-| `/hgd test`、`/hgd test w` | 查看 APL 状态、监控推荐 10 秒 |
-| `/hgd export`、`/hgd import <串>` | 导出 / 导入设置串 |
-| `/hgd sound [on\|off]` | 推荐提示音（斩杀 / 爆发 / 资源溢出，默认关闭） |
-| `/hgd evalfloor <ms>` | 空闲求值下限 |
-| `/hgd apl list`、`/hgd apl use <id>`、`/hgd apl delete <id>` | 查看 / 切换 / 删除外部导入的 APL 方案 |
-| `/hgd shadow start [WA区域名]`、`stop`、`report`、`status` | 影子双跑对照 |
-| `/hgd ab on\|off\|report` | 真机 A/B 对照 |
-
-## 配置与存档
-
-- 配置面板分四个标签：**基本 / 显示 / 输出 / 治疗**。
-- 存档变量：`HuaGuDuoDB`（SavedVariables）。
-- 面板上的设置可用 `/hgd export` 导出成字符串、`/hgd import <串>` 导入。
-- 外部 APL 方案通过 `/hgd apl` 命令组管理，格式契约见 [contracts/apl_schema.md](contracts/apl_schema.md)。
-
-## 依赖
-
-| 库 | 位置 | 许可证 |
-| --- | --- | --- |
-| LibStub（MAJOR `LibStub`，MINOR 2） | `Libs\LibStub\LibStub.lua` | Public Domain（源文件头声明） |
-| LibCustomGlow-1.0（锁 MINOR 25） | `Libs\LibCustomGlow-1.0\` | MIT，Copyright (c) 2022 Benjamin Staneck；含 nevcairiel「LibButtonGlow-1.0」的 MIT 授权代码 |
-
-- `HuaGuDuo.toc` 中声明 `## OptionalDeps: LibCustomGlow-1.0`。库缺失时代码自动降级为纹理闪烁，不会报错。
-- `Libs\` 视为只读：不手改，升级时整份替换并记录版本。
-
-## 目录结构
-
-| 路径 | 内容 |
-| --- | --- |
-| `HuaGuDuo.toc` | 接口号、版本、加载顺序 |
-| `Engine.lua` | 状态机、事件驱动、主循环调度 |
-| `AuraQuery.lua` | 光环 / 单位快照查询与缓存 |
-| `Executor.lua` | 动作执行、序列推进、安全按钮 |
-| `APL_*.lua` | 30 个专精的循环数据（一个专精一个文件） |
-| `APL_Loader.lua` / `APL_Importer.lua` / `APL_ImportDecode.lua` | 循环装载、导入导出、字符串编解码 |
-| `HGD_BossLibrary.lua` | 首领战时间轴与阶段数据（纯数据） |
-| `HGD_BurstPolicy.lua` / `HGD_Mechanism.lua` | 爆发判定、机制判定 |
-| `UI.lua` / `HGD_HudModules.lua` / `HGD_Glow.lua` | 主界面、HUD 模块、高亮表现 |
-| `Libs\` | 内嵌第三方库（LibStub / LibCustomGlow-1.0） |
-| `contracts\` | 引擎 / UI / APL / 遥测接口契约 |
-| `tools\` | API 静态检查与事实库构建脚本（Node.js） |
-| `*.tga` | 面板与 HUD 素材 |
-| `LICENSE` / `THIRD_PARTY_NOTICES.md` | 许可证与第三方组件声明 |
-| `CONTRIBUTING.md` | 贡献流程 |
-
-## 开发与提交
-
-仓库规范见 [PROCESS.md](PROCESS.md)：一次改动一个提交、模块化提交信息、改动必须实机验证。部署到各客户端目录用 `sync.ps1`（默认只预览，加 `-Apply` 才写入）。脚本不含任何本机路径，先把配置模板复制一份并填写客户端根目录：
+把对应版本目录**整个**复制到对应客户端的 `Interface\AddOns\HuaGuDuo`（zip 根目录必须是 HuaGuDuo 文件夹，解压即用）：
 
 ```powershell
-Copy-Item sync.config.example.ps1 sync.config.ps1   # 填写本机 World of Warcraft 各客户端根目录
-.\sync.ps1 -Target mop            # 预览
-.\sync.ps1 -Target mop -Apply     # 写入
+# 熊猫人（首次需新建 Interface\AddOns 链）
+Copy-Item -Recurse -Force MoP "<WoW 安装目录>\_classic_\Interface\AddOns\HuaGuDuo"
+# TBC
+Copy-Item -Recurse -Force TBC "<WoW 安装目录>\_anniversary_\Interface\AddOns\HuaGuDuo"
+# 经典60
+Copy-Item -Recurse -Force Era "<WoW 安装目录>\_classic_era_\Interface\AddOns\HuaGuDuo"
 ```
 
-静态检查（事实库需先生成本地数据，产物不入库）：
+进游戏后 `/reload`，插件自动按客户端版本加载对应专精识别与循环。
 
-```powershell
-node tools/api_static_check.js
-node tools/build_api_factbase.js --client-dir "<客户端根目录>"
-```
+## 四、使用说明
 
-## 许可证
+- `/hgd` 主命令；`/hgd diag` 查看当前专精诊断；`/lyid` 法术 ID 遍历核验（IDCheck）。
+- 爆发宏：APL 内建 9000001 占位，Executor 用 SecureActionButtonTemplate + Messenger 池注入，含 `(种族特长)` 动态行（种族爆发自动按种族拼装，施放前剥离标记还原真实技能名）。
+- 爆发开关：UI「爆发」面板逐专精勾选（config.autoBurst）；决策开关见「决策」面板。
+- 自动攻击：每个 APL 内置 6603 `/startattack` 兜底。
 
-GNU General Public License v3.0，全文见 [LICENSE](LICENSE)。
+## 五、已知边界（诚实声明）
 
-- 允许他人通过 Pull Request 提交修改，合并与否由仓库作者决定（见 [CONTRIBUTING.md](CONTRIBUTING.md)）。
-- 任何分发的修改版本或衍生作品必须以 GPL-3.0 开源。
-- 内嵌的 LibStub（Public Domain）与 LibCustomGlow-1.0（MIT）的版权归属与许可证见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+1. **待核法术 ID 清单**：部分 proc/buff/天赋 ID 在数据源间有冲突或未收录，已按研究数据取主值并在文件注释标注；完整清单见各 APL 文件内「待核」注释与 `VERIFY-REPORT.md`（安装版自带）。进游戏可用 `/lyid` 复核。
+2. **经典60 GetHaste**：源码无法证实存在性，引擎已存在性判断兜底（读不到按 1.5s GCD）。
+3. **API 核实状态**：工具链 api_validator 结果 confirmed=33 / deprecated=1（UI 的 `SetBackdrop`，已按知识库方案 Mixin BackdropTemplateMixin + pcall 保护）/ needs_verify=7（GetHaste、IsEncounterInProgress、C_Item 等，均有存在性判断兜底）。
+4. **治疗辅助**：本版覆盖全部 DPS 专精；治疗专精的辅助施放需各 APL `registerHealSpell` 登记（未实现，属后续扩展），治疗专精下不加载 DPS 循环。
+5. **经典60 无 DPS 爆发药水**：`BURST_POTION_BY_PROJECT[ERA]` 为空表；TBC=毁灭药水；MoP 法系=碧玉蛇药水，近战敏捷药水待核。
+
+## 六、EULA 合规
+
+- 插件侧**零联网**、只读 API、仅 UI 展示。
+- 不自动操作角色：所有施放走 `SecureActionButtonTemplate` 安全信道（防 taint）；APL 内禁止 `CastSpellByName/UseAction/RunMacroText`。
+- 经典怀旧客户端施放信道已按跨版本机制适配；战斗中不创建/销毁帧。
+
+## 七、质检记录（guguagent 工具链 run_all_checks.py）
+
+| 版本 | validate_toc | audit_lua | api_validator | eula_scan |
+|---|---|---|---|---|
+| MoP 50504 | 通过 | 0 错误 | 通过 | critical=0 |
+| TBC 20506 | 通过 | 0 错误 | 通过 | critical=0 |
+| Era 11509 | 通过 | 0 错误 | 通过 | critical=0 |
+
+全部 Lua 文件 `luac -p` 通过；UTF-8 无 BOM。

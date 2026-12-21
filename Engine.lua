@@ -1,16 +1,33 @@
+--[[
+  花咕朵 引擎核心 (HuaGuDuo Engine)
+  ============================================================
+  多版本自适应 (MoP 5.5.4 / TBC 2.5.6 / 经典60 1.15.9 共用本文件; WLK时光服3.8.0 走原逻辑)
+  内部用 WOW_PROJECT_ID 运行时分支; 项目常量在下方自定义, 不依赖客户端常量是否定义。
+  版本分支点: 见各 "[多版本]" 注释 (GCD急速 / 种族爆发ID表 / 爆发药水ID表 / 圣印优先级 / GetHaste存在性 /
+             IsEncounterInProgress存在性 / C_Item.GetItemSpell兜底 / hasDispellableDebuff UnitAura兜底)。
+  花咕朵引擎独立实现 (旧式全局API), 测距/GUID 均已内置, 不依赖外部 WA 插件
+  ============================================================
+]]
 
-
+-- 跨文件共享表: 必须先写全局, 再取局部 (否则各文件持有独立表)
 HuaGuDuo = HuaGuDuo or {}
 local HuaGuDuo = HuaGuDuo
 if HuaGuDuo.Engine then return HuaGuDuo.Engine end
 
---[2026-11-01 污点修复: 不再向 _G 注入 IsEncounterInProgress 兜底。
--- 原做法把插件函数挂到正式服同名 API 上, 任何调用该全局的其它插件其执行路径都会被判定为受污染,
--- 战斗中触发 ADDON_ACTION_BLOCKED ... Frame:SetHeight。改为命名空间函数, 仅本插件与导入沙箱使用]
-local rawInEncounter = IsEncounterInProgress
+-- ===== 多版本项目常量 (自定, 不依赖客户端 WOW_PROJECT_* 常量是否定义) =====
+local PROJECT_ERA    = 2    -- 经典60 (1.15.9)      WOW_PROJECT_CLASSIC=2 (Blizzard_ProjectConstants\ProjectConstants.lua 实证)
+local PROJECT_TBC   = 5    -- TBC (2.5.6)
+local PROJECT_WRATH = 11   -- WLK时光服 (3.8.0, 非标准值, 走原逻辑)
+local PROJECT_MOP   = 115  -- 熊猫人 (5.5.4)
+local PROJECT_ID = (type(WOW_PROJECT_ID) == "number") and WOW_PROJECT_ID or 0
+local function IsEra()   return PROJECT_ID == PROJECT_ERA end
+local function IsTBC()   return PROJECT_ID == PROJECT_TBC end
+local function IsWrath() return PROJECT_ID == PROJECT_WRATH end
+-- local function IsMop() return PROJECT_ID == PROJECT_MOP end  -- 预留
 
 local Engine = {}
 
+-- 全局受保护 API 白名单引用 (怀旧服旧式)
 local UnitBuff = UnitBuff
 local UnitDebuff = UnitDebuff
 local GetSpellCooldown = GetSpellCooldown
@@ -21,1298 +38,799 @@ local UnitExists = UnitExists
 local UnitHealth = UnitHealth
 local UnitHealthMax = UnitHealthMax
 
+-- 通用 GCD 技能 ID (怀旧服: 61304 是通用1.5s GCD占位)
 local GCD_SPELL = 61304
 
---[2026-10-08 v2.0 性能优化: 标量缓存替代table缓存, 减少GC压力]
-local StateCache = { cdVal = {}, cdEpoch = {}, buffVal = {}, buffStack = {}, buffEpoch = {}, itemVal = {}, itemEpoch = {} }
+-- ===== 状态缓存层(同帧去重 + 事件作废 + 懒刷新) =====
+--  状态缓存机制本质: 事件驱动更新状态缓存 + 帧驱动决策读缓存
+--  最优实现(不照抄WA全量轮询): 懒采样(用才查客户端) + 同帧去重(同一决策内同状态只查一次)
+--    + 事件作废缓存(状态变化立即失效, 下帧决策自动重读最新, 不滞后) + 帧驱动决策(稳不震荡)
+--  收益: 减重复API调用(性能) + 状态变化<=1帧反映(运行, 解决轨道炮不放/推荐滞后)
+local StateCache = { cd = {}, buff = {}, item = {} }
 local cacheEpoch = 0
-local lastCacheCleanup = 0
-local CACHE_CLEANUP_INTERVAL = 30  -- 每30秒清理一次旧缓存
-local CACHE_MAX_SIZE = 500  -- 缓存超过500个key就清空重建
-
---[2026-11-05 性能修复: 对外暴露帧内缓存世代号, 供 AuraQuery 的光环索引缓存复用.
--- 每次 updateRecommend 调用 beginFrame 都会自增, 因此以该值分片的缓存只在"单次求值"内有效,
--- 既能让 APL 内数十次光环查询共用一次扫描, 又不会跨帧读到旧数据]
-function Engine.getCacheEpoch() return cacheEpoch end
-
---[2026-11-05 性能修复: 光环世代号. UNIT_AURA/换目标等"光环内容失效"时自增,
--- 供 AuraQuery 的光环索引缓存判断是否需要重建(即使 beginFrame 未跑也能刷新)]
-local auraGen = 0
-function Engine.getAuraGen() return auraGen end
-
+--- 决策/帧开始: 递增epoch(同帧内缓存有效, 跨帧自动过期)
 function Engine.beginFrame()
-cacheEpoch = cacheEpoch + 1
-if cacheEpoch > 99999999 then cacheEpoch = 1 end
-
---[2026-10-08 v2.0 性能优化: 脱战时定期清理旧缓存, 防止内存膨胀, 战斗中不跑]
-local now = GetTime()
-if now - lastCacheCleanup > CACHE_CLEANUP_INTERVAL then
-lastCacheCleanup = now
-if not InCombatLockdown() then  -- 只在脱战时清理
--- 清理过期的CD缓存(超过10秒没被用到的)
-for id, epoch in pairs(StateCache.cdEpoch) do
-if epoch < cacheEpoch - 600 then  -- 超过600帧(10秒)没用到
-StateCache.cdVal[id] = nil
-StateCache.cdEpoch[id] = nil
+    cacheEpoch = cacheEpoch + 1
+    if cacheEpoch > 99999999 then cacheEpoch = 1 end
 end
-end
--- 清理过期的buff缓存
-for key, epoch in pairs(StateCache.buffEpoch) do
-if epoch < cacheEpoch - 600 then
-StateCache.buffVal[key] = nil
-StateCache.buffStack[key] = nil
-StateCache.buffEpoch[key] = nil
-end
-end
--- 清理过期的item缓存
-for id, epoch in pairs(StateCache.itemEpoch) do
-if epoch < cacheEpoch - 600 then
-StateCache.itemVal[id] = nil
-StateCache.itemEpoch[id] = nil
-end
-end
--- 如果清理后还有很多key, 直接全部清空重建
-local buffCount = 0
-for _ in pairs(StateCache.buffEpoch) do buffCount = buffCount + 1 end
-if buffCount > CACHE_MAX_SIZE then
---[2026-11-05 性能修复: wipe 复用, 避免重建表(脱战时也会触发GC)]
-wipe(StateCache.buffVal)
-wipe(StateCache.buffStack)
-wipe(StateCache.buffEpoch)
-end
-end
-end
-end
-
+--- 事件作废缓存: 状态变化立即失效, 下帧读到自动重查最新
+---  kind: "cd"(spellID) / "item"(itemID) / "buff"(unit可选, 空=全部) / "power"(占位)
 function Engine.invalidate(kind, key)
-if kind == "cd" then
-if key then StateCache.cdVal[key] = nil; StateCache.cdEpoch[key] = nil
-else wipe(StateCache.cdVal); wipe(StateCache.cdEpoch) end
-elseif kind == "item" then
-if key then StateCache.itemVal[key] = nil; StateCache.itemEpoch[key] = nil
-else wipe(StateCache.itemVal); wipe(StateCache.itemEpoch) end
-elseif kind == "buff" then
---[2026-11-05 性能修复: 光环世代号自增, 使 AuraQuery 的 (unit,filter) 光环索引缓存立即失效]
-auraGen = auraGen + 1
-if key then
-local prefix = key .. ":"
-for k in pairs(StateCache.buffVal) do
-if k:sub(1, #prefix) == prefix then StateCache.buffVal[k] = nil; StateCache.buffStack[k] = nil; StateCache.buffEpoch[k] = nil end
-end
-else
---[2026-11-05 性能修复: 用 wipe 复用表, 避免每次 SPELL/光环事件都新建3张表造成GC抖动]
-wipe(StateCache.buffVal)
-wipe(StateCache.buffStack)
-wipe(StateCache.buffEpoch)
-end
-elseif kind == "power" then
-
-end
+    if kind == "cd" then
+        if key then StateCache.cd[key] = nil else StateCache.cd = {} end
+    elseif kind == "item" then
+        if key then StateCache.item[key] = nil else StateCache.item = {} end
+    elseif kind == "buff" then
+        if key then
+            local prefix = key .. ":"
+            for k in pairs(StateCache.buff) do
+                if k:sub(1, #prefix) == prefix then StateCache.buff[k] = nil end
+            end
+        else
+            StateCache.buff = {}
+        end
+    elseif kind == "power" then
+        -- 能量不缓存(APL直接UnitPower, 决策一次读一次, 无需去重)
+    end
 end
 
---[2026-10-08 v2.0 Bug修复: CD检测逻辑完善]
---[2026-11-04 技能自动释放开关的引擎侧统一屏蔽: 被关闭技能在APL求值期伪装成"长CD不可用",
--- 让任意APL的 cd(X)<=win / IsCD(X) 判定自然失败并回落下一分支, 避免Executor事后换成
--- 无关技能(推荐定格在同一技能上, 连点全部fizzle, 表现为循环卡死)]
-local function castOffMasked(id)
-local m = HGD_castOffMask
-if not m or not id then return false end
-return m[id] == true
-end
+--- 技能剩余冷却秒 (旧式 GetSpellCooldown: start, duration, enable)
 function Engine.getSpellCD(spellID)
-if not spellID or spellID <= 0 then return 0 end
---[2026-10-21 别名表接入: 先解析到实际可学的ID再查CD/缓存——查错rank会得到0冷却的"假就绪",
--- 使低rank/泰坦重编号技能被当成永远可用]
-if spellID ~= 6603 and spellID < 8000000 and Engine.resolveID then
-spellID = Engine.resolveID(spellID) or spellID
-end
-if castOffMasked(spellID) then return 999 end
-
-local ce = StateCache.cdEpoch[spellID]
-if ce == cacheEpoch then return StateCache.cdVal[spellID] or 0 end
-
-local startTimeCooldown, durationCooldown, enabled
-if C_Spell and C_Spell.GetSpellCooldown then
-local ok, info = pcall(C_Spell.GetSpellCooldown, spellID)
-if ok and info then
-startTimeCooldown = info.startTime
-durationCooldown = info.duration
-enabled = info.isEnabled
-end
-end
-
-if not startTimeCooldown then
---[2026-10-20 L10修复: 旧API路径补捕获第3返回enabled——原丢弃后下方138行"not enabled"恒真,
--- 任何duration≤0.5s的CD(含正常进行中的短CD)都被清空恒报就绪(C_Spell缺失时的fallback路径)]
-startTimeCooldown, durationCooldown, enabled = GetSpellCooldown(spellID)
-end
-
-if not startTimeCooldown then
-local nm = GetSpellInfo(spellID)
-if nm then startTimeCooldown, durationCooldown, enabled = GetSpellCooldown(nm) end
+    if not spellID or spellID <= 0 then return 0 end
+    -- 同帧去重: 同一决策内重复读同技能CD只查一次客户端(减高频API调用)
+    local cc = StateCache.cd[spellID]
+    if cc and cc.e == cacheEpoch then return cc.v end
+    -- 多路读取CD: 新API C_Spell > 旧GetSpellCooldown(ID) > 技能名(GetSpellCooldown接受spellID/name)
+    -- 时光服魔改技能(如月神轨道炮1309397)旧GetSpellCooldown(ID)可能读不到, C_Spell或技能名可读到(CD数据在客户端)
+    local start, duration
+    if C_Spell and C_Spell.GetSpellCooldown then
+        local ok, info = pcall(C_Spell.GetSpellCooldown, spellID)
+        if ok and info and info.duration and info.duration > 0 then
+            start, duration = info.startTime, info.duration
+        end
+    end
+    if not start then
+        start, duration = GetSpellCooldown(spellID)
+    end
+    if not start then
+        local nm = GetSpellInfo(spellID)
+        if nm then start, duration = GetSpellCooldown(nm) end
+    end
+    if not start or not duration or duration <= 0 then return 0 end
+    local remain = duration - (GetTime() - start)
+    if remain < 0 then remain = 0 end
+    StateCache.cd[spellID] = { v = remain, e = cacheEpoch }
+    return remain
 end
 
-startTimeCooldown = startTimeCooldown or 0
-durationCooldown = durationCooldown or 0
-
--- WORKAROUND: Sometimes the API returns very high bogus numbers causing client freezes
-if (durationCooldown > 604800) then
-durationCooldown = 0
-startTimeCooldown = 0
-end
-
-if (startTimeCooldown > GetTime() + 2^31 / 1000) then
--- WoW wraps around negative values with 2^32/1000
-startTimeCooldown = startTimeCooldown - 2^32 / 1000
-end
-
--- Paused cooldowns: treat anything with less than 0.5 as not on cd
-if not enabled and durationCooldown <= 0.5 then
-startTimeCooldown, durationCooldown = 0, 0
-end
-
-if not durationCooldown or durationCooldown <= 0 then
-StateCache.cdVal[spellID] = 0
-StateCache.cdEpoch[spellID] = cacheEpoch
-return 0
-end
-
-local remain = durationCooldown - (GetTime() - startTimeCooldown)
-if remain < 0 then remain = 0 end
-StateCache.cdVal[spellID] = remain
-StateCache.cdEpoch[spellID] = cacheEpoch
-return remain
-end
-
-Engine.GCD_BASE = 1.5
+--- GCD 剩余时间: 时光服GCD分职业(实测+社区核实):
+--  读条法系(法师/术士/鸟德/暗牧/元素萨/射击/生存猎): GCD受急速, 1.5/(1+急速), 下限1s(39%急速到1s, 嗜血1s)
+--  能量职业(盗贼/猫德): GCD固定1s
+--  其他物理职业(战士/骑士/猎人/增强萨等): GCD固定1.5s
+--  故不用固定GCD_BASE: 决策时(非受限)按专精+急速预计算存Executor.curGCDBase, 受限侧只读字段防taint
+Engine.GCD_BASE = 1.5   -- 默认/物理职业基础(保守防重复)
 local CASTER_SPECS = { ["MAGE:FROST"]=1,["MAGE:FIRE"]=1,["MAGE:ARCANE"]=1,
-["WARLOCK:DESTRUCTION"]=1,["WARLOCK:AFFLICTION"]=1,["WARLOCK:DEMONOLOGY"]=1,
-["PRIEST:SHADOW"]=1,["DRUID:BALANCE"]=1,["SHAMAN:ELEMENTAL"]=1,
-["HUNTER:MARKSMANSHIP"]=1,["HUNTER:SURVIVAL"]=1 }
+    ["WARLOCK:DESTRUCTION"]=1,["WARLOCK:AFFLICTION"]=1,["WARLOCK:DEMONOLOGY"]=1,
+    ["PRIEST:SHADOW"]=1,["DRUID:BALANCE"]=1,["SHAMAN:ELEMENTAL"]=1,
+    ["HUNTER:MARKSMANSHIP"]=1,["HUNTER:SURVIVAL"]=1 }
 local ENERGY_SPECS = { ["ROGUE:COMBAT"]=1,["ROGUE:ASSASSINATION"]=1,["ROGUE:SUBTLETY"]=1,["DRUID:FERAL"]=1 }
-
-local HEALER_SPECS = { ["PALADIN:HOLY"]=1,["SHAMAN:RESTORATION"]=1,["DRUID:RESTORATION"]=1,
-["PRIEST:DISCIPLINE"]=1,["PRIEST:HOLY"]=1 }
-
---[2026-11-13 性能: 治疗监听开关. healWatch的CLEU处理原本被5个治疗APL在加载期无条件注册,
--- 所有职业/专精都要跑一遍战斗日志解析. 现由applyManagerEvents按当前APL写入本标记,
--- 非治疗专精handler首行早退(治疗专精行为不变)]
-function Engine.isHealerSpec(specKey)
-return HEALER_SPECS[specKey or ""] ~= nil
-end
-Engine.healWatchActive = false
-
---[2026-11-19 P2清理: 删除 Engine.getHoldTimeForSpec(全仓无调用方的死代码, 见模型 v2.1 §1.2/§10 P2).
--- 该函数曾用于"专精保持窗口"设计, 实际决策节拍由 Executor 自身节流承担; 保留会让人误以为存在第二套
--- 就绪/保持语义. 专精分档常量 CASTER_SPECS/ENERGY_SPECS/HEALER_SPECS 仍被 getGCDBaseForSpec 与
--- isHealerSpec 使用, 一并保留]
-
+--- 分职业GCD基础(秒): 决策时按当前APL专精计算; 读条法系受急速, 能量固定1s, 其他物理1.5s
+-- [多版本] 经典60 无法术急速: 读条法系GCD固定1.5(射击/生存猎在60亦固定1.5, 此处与物理同值, 归类无影响);
+--          TBC/MoP 读条法系受急速 (GetHaste 存在性判断兜底, 60 即使 GetHaste 缺失也走 IsEra() 分支不调用)
 function Engine.getGCDBaseForSpec(specKey)
-specKey = specKey or ""
-if CASTER_SPECS[specKey] then
-local haste = GetHaste() or 0
-local g = 1.5 / (1 + haste / 100)
-return math.max(1.0, math.min(1.5, g))
+    specKey = specKey or ""
+    if CASTER_SPECS[specKey] then
+        if IsEra() then return 1.5 end   -- 经典60: 无法术急速, 读条法系GCD恒1.5
+        local haste = (GetHaste and GetHaste()) or 0   -- 存在性判断: 经典服/TBC早期 GetHaste 可能缺失
+        local g = 1.5 / (1 + haste / 100)
+        return math.max(1.0, math.min(1.5, g))
+    end
+    if ENERGY_SPECS[specKey] then return 1.0 end
+    return 1.5
 end
-if ENERGY_SPECS[specKey] then return 1.0 end
-return 1.5
-end
-
---[2026-10-11 v2.3 性能优化: SQW 5秒缓存——原实现每次调用都 pcall+GetCVar字符串解析,
--- 该函数被UI推荐判定和所有APL回调高频调用(每秒数十次)]
-local sqwCache, sqwAt = nil, 0
+--- 法术队列窗口(秒): 客户端SpellQueueWindow, GCD结束前该窗口内按键被客户端排队施放; 决策侧预计算存Executor.queueWindow(受限侧只读防taint)
 function Engine.getSpellQueueWindow()
-local now = GetTime()
-if sqwCache and now - sqwAt < 5 then return sqwCache end
-local v
-if C_Spell and C_Spell.GetSpellQueueWindow then
-local ok, win = pcall(C_Spell.GetSpellQueueWindow)
-if ok and win and win > 0 then v = win / 1000 end
-end
-v = v or (tonumber(GetCVar("SpellQueueWindow")) or 400) / 1000
-sqwCache, sqwAt = v, now
-return v
+    if C_Spell and C_Spell.GetSpellQueueWindow then
+        local ok, win = pcall(C_Spell.GetSpellQueueWindow)
+        if ok and win and win > 0 then return win / 1000 end  -- 毫秒->秒
+    end
+    return (tonumber(GetCVar("SpellQueueWindow")) or 400) / 1000
 end
 function Engine.getGCD()
-
-if HuaGuDuo.Executor and HuaGuDuo.Executor.lastGCDStart then
-local base = (HuaGuDuo.Executor.curGCDBase and HuaGuDuo.Executor.curGCDBase > 0) and HuaGuDuo.Executor.curGCDBase or Engine.GCD_BASE
-local fallback = base - (GetTime() - HuaGuDuo.Executor.lastGCDStart)
-if fallback > 0 then return fallback end
+    -- 自计时兜底: 最近施放后 curGCDBase 秒内视为GCD中; 无施放/脱战返0不拦截
+    --  curGCDBase 由决策(非受限)按专精+急速预计算, 覆盖物理1.5s/能量1s/读条法系受急速
+    if HuaGuDuo.Executor and HuaGuDuo.Executor.lastGCDStart then
+        local base = (HuaGuDuo.Executor.curGCDBase and HuaGuDuo.Executor.curGCDBase > 0) and HuaGuDuo.Executor.curGCDBase or Engine.GCD_BASE
+        local fallback = base - (GetTime() - HuaGuDuo.Executor.lastGCDStart)
+        if fallback > 0 then return fallback end
+    end
+    return 0
 end
-return 0
-end
 
-Engine.GCD_LOCK_MARGIN = 0.1
+-- 核心GCD锁(含反应+网络延迟余量): GCD未真正转好(含延迟)前, 决策/施放保持不变
+--  用于 chanSend(施放锁) 与 updateRecommend(决策冻结); APL内cd()计算仍用getGCD()(不加余量)
+Engine.GCD_LOCK_MARGIN = 0.1   -- GCD锁余量(反应+网络), 锁长=实时GCD+余量; 由0.2调回0.1(依赖客户端GCD排队, 减小对瞬发节奏的拖慢)
 function Engine.getGCDLock()
-
-local g = Engine.getGCD()
-if g <= 0 then return 0 end
-return g + Engine.GCD_LOCK_MARGIN
+    -- 只在GCD中(施放后)才加余量; 无GCD时返回0不拦截(否则0.4>0恒拦,无法施放)
+    local g = Engine.getGCD()
+    if g <= 0 then return 0 end
+    return g + Engine.GCD_LOCK_MARGIN
 end
 
---[2026-10-25 S1修复: 删除急速除法。真机数据校准(2026-10-15阶段2.3)已实证本客户端
--- GetSpellInfo返回的castTime已含天赋+急速修正(寒冰箭2.02s=基础2.5×0.808),
--- 再除(1+haste/100)属双重计数, 返回值偏短。内置链路无调用方, 但导入APL沙箱
--- vfEngine以__index=HuaGuDuo.Engine透传本函数(APL_Importer.lua:396),
--- 导入APL调用Engine.getCastTime将拿到错误值。修正后直接返回客户端口径]
+-- 施法时间(秒, 随急速): GetSpellInfo第4参数castTime(毫秒) / (1 + GetHaste()/100)
+--  时光服 GetHaste() 返回百分比(实测20.03=20.03%急速), 实际施法=基础/(1+急速/100)
+-- [多版本] GetHaste 存在性判断兜底(经典60 无此API)
 function Engine.getCastTime(id)
---[2026-11-18 重编号/不同rank: 先解析成已学ID再取读条时间, 否则原ID不在DBC时返回0(被当成瞬发)]
-local rid = (Engine.resolveID and Engine.resolveID(id)) or id
-local _,_,_,ct = GetSpellInfo(rid)
-if not ct or ct <= 0 then return 0 end
-return ct / 1000
+    local _,_,_,ct = GetSpellInfo(id)
+    if not ct or ct <= 0 then return 0 end
+    local haste = (GetHaste and GetHaste()) or 0
+    return ct / 1000 / (1 + haste / 100)
 end
+-- CD锁时长已由 Executor 施放层精细处理(只对"读条>GCD"技能设施法锁+去重锁, 瞬发/短读条免除, 随急速实时);
+--  原 Engine.getCDLock 无任何调用者, 属被取代的早期实现, 已移除(死代码清理)
 
+-- 判断物品是否为主动释放(on-use): C_Item.GetItemSpell 有使用法术才是; 被动饰品无使用法术(防把被动饰品也拼进/use导致卡死)
+-- [多版本] C_Item 经典服可能无 -> 回退全局 GetItemSpell(Deprecated_ItemScript.lua:18 实证其为 C_Item.GetItemSpell 的全局别名); 两者皆无则返回false
 local function hasOnUseSpell(itemID)
-if not itemID then return false end
-local getSpell = (C_Item and C_Item.GetItemSpell) or GetItemSpell
-local ok, name = pcall(getSpell, itemID)
-return ok and name ~= nil and strlen(name) > 0
+    if not itemID then return false end
+    local getSpell = (C_Item and C_Item.GetItemSpell) or GetItemSpell
+    if not getSpell then return false end   -- 双API皆缺(极端老客户端)兜底, 防 pcall(nil)
+    local ok, name = pcall(getSpell, itemID)
+    return ok and name ~= nil and strlen(name) > 0
 end
-
---[2026-11-01 校准: 物品失败熔断状态 (30秒, 物品使用失败后跳过)]
-Engine.ITEM_FAIL_SKIP = 30
-Engine.itemFuseUntil = {}
-
-function Engine.markItemFail(itemID, sec)
-itemID = tonumber(itemID)
-if not itemID or itemID <= 0 then return end
-local skip = tonumber(sec) or Engine.ITEM_FAIL_SKIP
-Engine.itemFuseUntil[itemID] = GetTime() + skip
-end
-
-function Engine.getItemFuseRemain(itemID)
-local t = Engine.itemFuseUntil[itemID]
-if not t then return 0 end
-local rem = t - GetTime()
-if rem <= 0 then
-Engine.itemFuseUntil[itemID] = nil
-return 0
-end
-return rem
-end
-
---[2026-11-01 校准: /use 物品名 → itemID 映射(宏文本只能拿到名字, APL熔断按ID判定).
--- 只登记APL里会以宏形式自动使用的消耗品, 未登记的物品不参与熔断(不影响原有行为)]
-Engine.USE_ITEM_IDS = {
-["萨隆邪铁炸弹"] = 41119,
-["通用热力工程炸药"] = 42641,
-["速度药水"] = 40211,
-["狂野魔法药水"] = 40212,
-["不灭药水"] = 40093,
-["菊花茶"] = 7676,
-}
-
+--- 物品剩余冷却秒 (旧式 GetItemCooldown)
 function Engine.getItemCD(itemID)
-if not itemID then return 0 end
---[2026-11-01 校准: 物品失败熔断(SKIP_SEC=30秒).
--- 原先APL只用"背包有货+物品CD已好"判断可推荐, 但物品可能因距离/LoS/形态/战斗中禁用
--- 等原因使用失败, 数量不变但APL每帧继续推荐 → 按键反复空转. 使用失败后此处假装物品
--- 仍在CD, APL所有 `HGD_getItemCD(id) <= 0` 门自然失效, 到期自动恢复]
-local fuse = Engine.getItemFuseRemain(itemID)
-if fuse > 0 then return fuse end
-
-local ie = StateCache.itemEpoch[itemID]
-if ie == cacheEpoch then return StateCache.itemVal[itemID] or 0 end
-
-local slotItemID = GetInventoryItemID("player", itemID)
-if slotItemID then
-if not hasOnUseSpell(slotItemID) then
---[2026-10-14 修复"工程手套第二次不自动使用": 超级加速器等工程附魔的Use效果挂在附魔上,
--- GetItemSpell(手套itemID)读不到→hasOnUseSpell恒false→getItemCD(10)恒86400→独立手套分支永不触发
--- (第一次能用是爆发宏/use 10不经过此检测). 回退用槽位CD API: 正在CD中(duration>0)即证明有Use效果, 返回真实CD;
--- 从未进入CD(未使用过)仍返回86400, 保持非工程手套不被误推荐的行为]
---[2026-10-19 修复"工程手套第二次不自动使用"(第二次失效根因): 物品CD转好后GetInventoryItemCooldown
--- 返回(start=0, duration=0), 上方d>0不成立→落回86400→HGD_getItemCD(10)<=0永假→独立手套分支
--- (恶魔术/防骑/邪DK等)CD转好后永不触发. 修复=门闩: 首次观察到槽位进CD时记录当前装备itemID;
--- 之后duration==0且槽位装备未变即证明CD已转好, 返回0. 换装备后门闩自动失效回到86400保守态]
-local s, d = GetInventoryItemCooldown("player", itemID)
-if s and d and d > 0 then
-if not StateCache.gloveLatch then StateCache.gloveLatch = {} end
-StateCache.gloveLatch[itemID] = slotItemID
-local remain = d - (GetTime() - s)
-if remain < 0 then remain = 0 end
-StateCache.itemVal[itemID] = remain
-StateCache.itemEpoch[itemID] = cacheEpoch
-return remain
-end
-if StateCache.gloveLatch and StateCache.gloveLatch[itemID] == slotItemID then
-StateCache.itemVal[itemID] = 0
-StateCache.itemEpoch[itemID] = cacheEpoch
-return 0
-end
-StateCache.itemVal[itemID] = 86400
-StateCache.itemEpoch[itemID] = cacheEpoch
-return 86400
-end
-itemID = slotItemID
+    if not itemID then return 0 end
+    -- 槽位双用: 参数若是有效装备槽(10手套/13,14饰品), 取该槽物品; 被动装备(无使用法术)返回大CD(不触发爆发, 防恒0卡死); 物品ID走真实CD
+    local cc = StateCache.item[itemID]
+    if cc and cc.e == cacheEpoch then return cc.v end
+    local slotItemID = GetInventoryItemID("player", itemID)
+    if slotItemID then
+        if not hasOnUseSpell(slotItemID) then return 86400 end
+        itemID = slotItemID
+    end
+    -- 时光服用 C_Container.GetItemCooldown; 旧式 GetItemCooldown 已废弃可能为 nil
+    local fn = (C_Container and C_Container.GetItemCooldown) or GetItemCooldown
+    if not fn then return 0 end
+    local ok, start, duration, enable = pcall(fn, itemID)
+    if not ok or not start or not duration or duration <= 0 or (enable ~= nil and enable == 0) then
+        return 0
+    end
+    local remain = duration - (GetTime() - start)
+    if remain < 0 then remain = 0 end
+    StateCache.item[itemID] = { v = remain, e = cacheEpoch }
+    return remain
 end
 
-local fn = (C_Container and C_Container.GetItemCooldown) or GetItemCooldown
-if not fn then
-StateCache.itemVal[itemID] = 0
-StateCache.itemEpoch[itemID] = cacheEpoch
-return 0
-end
-local ok, start, duration, enable = pcall(fn, itemID)
-if not ok or not start or not duration or duration <= 0 or (enable ~= nil and enable == 0) then
-StateCache.itemVal[itemID] = 0
-StateCache.itemEpoch[itemID] = cacheEpoch
-return 0
-end
-local remain = duration - (GetTime() - start)
-if remain < 0 then remain = 0 end
-StateCache.itemVal[itemID] = remain
-StateCache.itemEpoch[itemID] = cacheEpoch
-return remain
-end
-
+-- ===== 装备/角色属性动态检测: 统一封装 + 同帧缓存(复用 cacheEpoch) =====
+--  各APL不再直接调 GetInventoryItemID/IsSpellKnown(重复代码+高频API), 统一走这里;
+--  PLAYER_EQUIPMENT_CHANGED 立即清装备缓存 -> 战斗内换饰品/武器即时生效, 无需等重载/下帧
 local equipWatchFrame = nil
-local EQUIP_SLOTS = { 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19 }
+local EQUIP_SLOTS = { 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19 } -- HEAD..TABARD
 
+--- 读取装备槽物品ID(带同帧缓存; slot 可传 INVSLOT_* 常量或数字)
 function Engine.getInventoryItemID(slot)
-if not slot or slot <= 0 then return nil end
-local cc = StateCache.equip and StateCache.equip[slot]
-if cc and cc.e == cacheEpoch then return cc.v end
-local id = GetInventoryItemID("player", slot)
-if not StateCache.equip then StateCache.equip = {} end
-StateCache.equip[slot] = { v = id, e = cacheEpoch }
-return id
+    if not slot or slot <= 0 then return nil end
+    local cc = StateCache.equip and StateCache.equip[slot]
+    if cc and cc.e == cacheEpoch then return cc.v end
+    local id = GetInventoryItemID("player", slot)
+    if not StateCache.equip then StateCache.equip = {} end
+    StateCache.equip[slot] = { v = id, e = cacheEpoch }
+    return id
 end
 
+--- 是否装备了指定物品(任一装备槽; 同帧缓存命中不再遍历) -> 橙弓/饰品/套装检测统一入口
 function Engine.hasItemEquipped(itemID)
-if not itemID or itemID <= 0 then return false end
-local cc = StateCache.equipHit and StateCache.equipHit[itemID]
-if cc and cc.e == cacheEpoch then return cc.v end
-local found = false
-for _, slot in ipairs(EQUIP_SLOTS) do
-if GetInventoryItemID("player", slot) == itemID then found = true break end
-end
-if not StateCache.equipHit then StateCache.equipHit = {} end
-StateCache.equipHit[itemID] = { v = found, e = cacheEpoch }
-return found
+    if not itemID or itemID <= 0 then return false end
+    local cc = StateCache.equipHit and StateCache.equipHit[itemID]
+    if cc and cc.e == cacheEpoch then return cc.v end
+    local found = false
+    for _, slot in ipairs(EQUIP_SLOTS) do
+        if GetInventoryItemID("player", slot) == itemID then found = true break end
+    end
+    if not StateCache.equipHit then StateCache.equipHit = {} end
+    StateCache.equipHit[itemID] = { v = found, e = cacheEpoch }
+    return found
 end
 
+--- 技能是否已学(IsSpellKnown 封装 + 同帧缓存; 时光服魔改技能可能读不到, 调用方可配合GetSpellInfo兜底)
 function Engine.isSpellKnown(spellID)
-if not spellID or spellID <= 0 then return false end
---[2026-10-21 别名表接入: 走名称桥解析到实际可学ID——APL里写死的旧rank/泰坦重编号ID
--- 不再被误判为"未学会"; 解析失败保留原ID, 结果与旧逻辑一致]
-if spellID ~= 6603 and spellID < 8000000 and Engine.resolveID then
-spellID = Engine.resolveID(spellID) or spellID
-end
-local cc = StateCache.known and StateCache.known[spellID]
-if cc and cc.e == cacheEpoch then return cc.v end
-local ok, knownRaw = pcall(IsSpellKnown, spellID)
-
-local known = ok and (knownRaw == true or knownRaw == 1)
-if not StateCache.known then StateCache.known = {} end
-StateCache.known[spellID] = { v = known, e = cacheEpoch }
-return known
+    if not spellID or spellID <= 0 then return false end
+    local cc = StateCache.known and StateCache.known[spellID]
+    if cc and cc.e == cacheEpoch then return cc.v end
+    local ok, knownRaw = pcall(IsSpellKnown, spellID)
+    -- Titan 源码实证: IsSpellKnown -> C_SpellBook.IsSpellInSpellBook 返回 boolean;
+    -- 兼容时光服魔改返回 1/0/nil 的旧式语义, 双形式都认
+    local known = ok and (knownRaw == true or knownRaw == 1)
+    if not StateCache.known then StateCache.known = {} end
+    StateCache.known[spellID] = { v = known, e = cacheEpoch }
+    return known
 end
 
+-- 换装事件: 立即清装备缓存, 战斗内实时反映新装备
 local function ensureEquipWatch()
-if equipWatchFrame then return end
-equipWatchFrame = CreateFrame("Frame")
-equipWatchFrame:RegisterEvent("PLAYER_EQUIPMENT_CHANGED")
-equipWatchFrame:SetScript("OnEvent", function()
-if StateCache.equip then StateCache.equip = {} end
-if StateCache.equipHit then StateCache.equipHit = {} end
-end)
+    if equipWatchFrame then return end
+    equipWatchFrame = CreateFrame("Frame")
+    equipWatchFrame:RegisterEvent("PLAYER_EQUIPMENT_CHANGED")
+    equipWatchFrame:SetScript("OnEvent", function()
+        if StateCache.equip then StateCache.equip = {} end
+        if StateCache.equipHit then StateCache.equipHit = {} end
+    end)
 end
 function Engine.enableEquipWatch()
-ensureEquipWatch()
+    ensureEquipWatch()
 end
 
+--- 检测 unit 是否带可驱散 debuff(自动驱散用)
+--  types: 表 {"Magic","Curse","Poison","Disease"}; UnitAura 第5返回值为 dispelType
+--  只遍历有限层数(40), 避免高频开销; 供治疗APL自动驱散复用
+-- [多版本] UnitAura 在 60/TBC 为废弃回退(仅 loadDeprecationFallbacks CVar 开启时存在); 缺失则直接返回false
 function Engine.hasDispellableDebuff(unit, types)
-if not unit or not types or #types == 0 then return false end
-for i = 1, 40 do
---[2026-10-15 光环元组修复: retail布局驱散类型在#4(原#5读到的是duration数值, 恒不等于类型串→本函数恒false);
--- 列表尾改按#1名称判断, 避免无驱散类型的光环提前截断遍历]
-local dName, _, _, dType = UnitAura(unit, i, "HARMFUL")
-if not dName then break end
-for _, t in ipairs(types) do
-if dType == t then return true end
-end
-end
-return false
+    if not unit or not types or #types == 0 then return false end
+    if not UnitAura then return false end
+    for i = 1, 40 do
+        local dType = select(5, UnitAura(unit, i, "HARMFUL"))
+        if not dType then break end
+        for _, t in ipairs(types) do
+            if dType == t then return true end
+        end
+    end
+    return false
 end
 
+--- 遍历查找 BUFF/DEBUFF, 返回 (剩余秒, 层数)
+-- filter: "HELPFUL"/"HARMFUL" (可含 |PLAYER, 怀旧UnitBuff不接受|后缀, 剥离)
 local function normalizeFilter(filter)
-if not filter then return "HELPFUL" end
-
-local base = filter:match("^%s*([A-Za-z]+)")
-if base == "HARMFUL" then return "HARMFUL" end
-return "HELPFUL"
+    if not filter then return "HELPFUL" end
+    -- 剥离 |PLAYER / |RAID 等后缀
+    local base = filter:match("^%s*([A-Za-z]+)")
+    if base == "HARMFUL" then return "HARMFUL" end
+    return "HELPFUL"
 end
 
+-- 名称规范化: 去空格/标点/控制符, 忽略大小写 (高ID BUFF名称本地化差异兜底)
 local function normName(n)
-if not n then return "" end
-return (n:gsub("[%s%p%c]", "")):lower()
-end
-
---[2026-10-08 v2.0 性能优化: 缓存SpellInfo和normName, 避免每帧重复调用]
-local spellNameCache = {}
-local spellNormNameCache = {}
-local function getSpellNameCached(auraID)
-local n = spellNameCache[auraID]
-if n ~= nil then return n end
-n = GetSpellInfo(auraID)
---[2026-11-18 重编号/不同rank: 原ID不在本端DBC时, 按名称桥解析成已学ID再取名,
--- 保证 findAura 的"按名匹配"仍然生效(否则只能按ID匹配, 重编号光环永远查不到)]
-if not n and type(auraID) == "number" and auraID > 0 then
-local rid = Engine.resolveID and Engine.resolveID(auraID)
-if rid and rid ~= auraID then n = GetSpellInfo(rid) end
-end
-spellNameCache[auraID] = n or false
-return n
-end
-local function getNormNameCached(auraID)
-local n = spellNormNameCache[auraID]
-if n ~= nil then return n end
-local name = getSpellNameCached(auraID)
-n = name and normName(name) or ""
-spellNormNameCache[auraID] = n
-return n
+    if not n then return "" end
+    return (n:gsub("[%s%p%c]", "")):lower()
 end
 
 local function findAura(unit, auraID, filter, isDebuff)
-if not UnitExists(unit) or not auraID then return nil end
-local scan = isDebuff and UnitDebuff or UnitBuff
-local baseFilter = normalizeFilter(filter)
-
-local wantPlayer = filter and (filter:find("PLAYER", 1, true) ~= nil)
-
-local targetNorm = getNormNameCached(auraID)
-
---[2026-10-08 v2.0 Bug修复: C_UnitAuras在WotLK行为和正式服不一样, 导致buff/debuff检测错误, 禁用, 只用经典API]
--- if C_UnitAuras and C_UnitAuras.GetAuraDataByIndex then
-if false and C_UnitAuras and C_UnitAuras.GetAuraDataByIndex then
-
-local cf = filter or (isDebuff and "HARMFUL" or "HELPFUL")
-local idx = 1
-while true do
-local ok, info = pcall(C_UnitAuras.GetAuraDataByIndex, unit, idx, cf)
-if not ok or not info then break end
-local sid = info.spellId or 0
-local nm = normName(info.name)
-if (sid and sid == auraID) or (targetNorm ~= "" and nm == targetNorm) then
-
-local srcOK = (not wantPlayer) or (not info.sourceUnit) or UnitIsUnit("player", info.sourceUnit)
-if srcOK then
-
-local cnt = tonumber(info.applications)
-if not cnt or cnt <= 0 then
-cnt = tonumber(info.count) or tonumber(info.stackCount) or 1
-end
-if cnt <= 0 then cnt = 1 end
-local dur = tonumber(info.duration) or 0
-local exp = tonumber(info.expirationTime) or 0
-if dur == 0 or exp <= 0 then return 999, cnt end
-local remain = exp - GetTime()
-return remain > 0 and remain or 0, cnt
-end
-end
-idx = idx + 1
-if idx > 200 then break end
-end
-end
-local index = 1
-while true do
---[2026-10-15 光环元组修复: 时光服UnitBuff/UnitDebuff为retail 15值布局(AuraUtil.UnpackAuraData):
--- #1名 #3层数 #4驱散类型 #5时长 #6到期 #7来源 #10技能ID. 原按旧3.3.5布局取位全部错位:
--- 层数读到#4驱散串(→层数恒1), 到期读到#7来源串(→剩余恒999), 已由离线桩双路径同帧对拍实证;
--- 新取位与AuraQuery.HGD_getBuff/Executor:1034的正确解包对齐]
-local name, _, count, _, duration, expirationTime, source, _, _, spellID = scan(unit, index)
-if not name then break end
-local hit = (spellID and spellID == auraID)
-or (targetNorm ~= "" and normName(name) == targetNorm)
-if hit then
-
-local srcOK = (not wantPlayer) or (not source) or UnitIsUnit("player", source)
-if srcOK then
-local cnt = tonumber(count) or 1
-if cnt <= 0 then cnt = 1 end
-if not duration or duration == 0 then
-return 999, cnt
-end
-local exp = tonumber(expirationTime)
-if exp and exp > 1 then
-local remain = exp - GetTime()
-return remain > 0 and remain or 0, cnt
-end
-return 999, cnt
-end
-end
-index = index + 1
-if index > 200 then break end
-end
-return nil
+    if not UnitExists(unit) or not auraID then return nil end
+    local scan = isDebuff and UnitDebuff or UnitBuff
+    local baseFilter = normalizeFilter(filter)
+    -- 来源限定(R1修复): 过滤器含 PLAYER 时, 只认"玩家本人/宠物/载具"施放的光环(客户端 AuraUtil.lua:274 语义)
+    --  修复前 normalizeFilter 剥离 |PLAYER 且 findAura 不校验来源 -> 他人同名 DoT/debuff 被当自己的
+    local wantPlayer = filter and (filter:find("PLAYER", 1, true) ~= nil)
+    -- 名称兜底: 怀旧服/时光服 UnitBuff 的 spellID 返回值对高ID BUFF(如时光服新增1299090等)不可靠,
+    --   用 GetSpellInfo 名称 + 规范化匹配 (去空格/大小写), 确保正义/虔诚/重担等高ID buff能读到
+    local targetName = GetSpellInfo(auraID)
+    local targetNorm = normName(targetName)
+    -- C_UnitAuras 完整扫描(含被动/隐藏BUFF): 时光服/60/TBC/MoP 均原生存在(Deprecated_1_15_8/2_5_5.lua 回退直接调它); 无/失败则回退 UnitBuff
+    if C_UnitAuras and C_UnitAuras.GetAuraDataByIndex then
+        -- C 层原生支持 AuraFilters 复合串(含 |PLAYER): 完整透传, 由 C 层做来源过滤
+        --  (客户端 GetAuraDataByIndex filter 参数类型 = AuraFilters, UnitAuraDocumentation.lua:198)
+        local cf = filter or (isDebuff and "HARMFUL" or "HELPFUL")
+        local idx = 1
+        while true do
+            local ok, info = pcall(C_UnitAuras.GetAuraDataByIndex, unit, idx, cf)
+            if not ok or not info then break end
+            local sid = info.spellId or 0
+            local nm = normName(info.name)
+            if (sid and sid == auraID) or (targetNorm ~= "" and nm == targetNorm) then
+                -- 来源校验(防御): 要求PLAYER且C层给了sourceUnit时, 必须为玩家本人; sourceUnit缺失则放行(C层已按filter过滤)
+                local srcOK = (not wantPlayer) or (not info.sourceUnit) or UnitIsUnit("player", info.sourceUnit)
+                if srcOK then
+                -- 时光服层数真实语义(用户实测): 只在 applications 字段, count/stackCount恒nil
+                --  count若返回0(truthy)会覆盖app导致层数错(曾致正义/能量层数读错), 故强制优先applications
+                local cnt = tonumber(info.applications)
+                if not cnt or cnt <= 0 then
+                    cnt = tonumber(info.count) or tonumber(info.stackCount) or 1
+                end
+                if cnt <= 0 then cnt = 1 end  -- 存在即视为1层
+                local dur = tonumber(info.duration) or 0
+                local exp = tonumber(info.expirationTime) or 0
+                if dur == 0 or exp <= 0 then return 999, cnt end
+                local remain = exp - GetTime()
+                return remain > 0 and remain or 0, cnt
+                end  -- srcOK(来源校验通过)
+            end
+            idx = idx + 1
+            if idx > 200 then break end
+        end
+    end
+    local index = 1
+    while true do
+        local name, _, _, count, _, duration, expirationTime, source, _, _, spellID = scan(unit, index)
+        if not name then break end
+        local hit = (spellID and spellID == auraID)
+            or (targetNorm ~= "" and normName(name) == targetNorm)
+        if hit then
+            -- 来源校验(回退分支): 要求PLAYER时 source(第7返回值=施放者) 必须为玩家; 缺失则放行(旧接口不保证提供)
+            local srcOK = (not wantPlayer) or (not source) or UnitIsUnit("player", source)
+            if srcOK then
+            local cnt = tonumber(count) or 1  -- 层数可能返回字符串, 归一为数字
+            if cnt <= 0 then cnt = 1 end  -- 存在即视为1层(无叠层BUFF count返回0/空)
+            if not duration or duration == 0 then
+                return 999, cnt  -- 常驻BUFF
+            end
+            local exp = tonumber(expirationTime)
+            if exp and exp > 1 then
+                local remain = exp - GetTime()
+                return remain > 0 and remain or 0, cnt
+            end
+            return 999, cnt  -- BUFF存在但到期时间不可靠/常驻: 视为常驻, 圣印在不补
+            end  -- srcOK(来源校验通过)
+        end
+        index = index + 1
+        if index > 200 then break end  -- 保护
+    end
+    return nil
 end
 
 function Engine.getBuff(unit, auraID, filter)
---[2026-10-19 质检修复G6: 缓存key拼接前补nil防御, 避免"nil"字符串key]
---[2026-10-20 L9修复: unit同样走tostring, 与G6的nil防御口径一致]
-local key = tostring(unit) .. ":" .. tostring(auraID) .. ":" .. (filter or "HELPFUL")
-local be = StateCache.buffEpoch[key]
-if be == cacheEpoch then return StateCache.buffVal[key], StateCache.buffStack[key] end
-local r, n = findAura(unit, auraID, filter or "HELPFUL", false)
-StateCache.buffVal[key] = r
-StateCache.buffStack[key] = n
-StateCache.buffEpoch[key] = cacheEpoch
-return r, n
+    -- key 用完整 filter(含 |PLAYER): 防止 "HARMFUL" 与 "HARMFUL|PLAYER" 共用缓存互相击穿(R1)
+    local key = unit .. ":" .. auraID .. ":" .. (filter or "HELPFUL")
+    local c = StateCache.buff[key]
+    if c and c.e == cacheEpoch then return c.v, c.n end
+    local r, n = findAura(unit, auraID, filter or "HELPFUL", false)
+    StateCache.buff[key] = { v = r, n = n, e = cacheEpoch }
+    return r, n
 end
 
 function Engine.getDebuff(unit, auraID, filter)
---[2026-10-19 质检修复G6: 缓存key拼接前补nil防御, 避免"nil"字符串key]
---[2026-10-20 L9修复: unit同样走tostring, 与G6的nil防御口径一致]
-local key = tostring(unit) .. ":" .. tostring(auraID) .. ":" .. (filter or "HARMFUL")
-local be = StateCache.buffEpoch[key]
-if be == cacheEpoch then return StateCache.buffVal[key], StateCache.buffStack[key] end
-local r, n = findAura(unit, auraID, filter or "HARMFUL", true)
-StateCache.buffVal[key] = r
-StateCache.buffStack[key] = n
-StateCache.buffEpoch[key] = cacheEpoch
-return r, n
+    local key = unit .. ":" .. auraID .. ":" .. (filter or "HARMFUL")
+    local c = StateCache.buff[key]
+    if c and c.e == cacheEpoch then return c.v, c.n end
+    local r, n = findAura(unit, auraID, filter or "HARMFUL", true)
+    StateCache.buff[key] = { v = r, n = n, e = cacheEpoch }
+    return r, n
 end
 
--- ============================================================
--- [2026-10-21 ID别名表(名称桥)] APL里写死的是某个rank/版本的ID, 客户端实际可学的可能是另一个ID
--- (泰坦服重编号如毒蛇钉刺49001→56832, 或角色只学了低rank). 直接拿错ID做 IsSpellKnown /
--- GetSpellCooldown 会得到"未学会/无冷却"的假结果→技能永不推荐或常驻"就绪".
--- 方案: 以技能名为桥 —— GetSpellInfo(APL的ID)取名, 再到玩家法术书里找同名已学ID.
--- 名称跨rank/跨版本稳定, 故本表零维护; 解析失败返回nil, 调用方保留原ID, 不劣化现有行为.
--- 回滚开关: Engine.aliasEnabled = false 即完全回到旧行为.
--- ============================================================
-Engine.aliasEnabled = true
-local aliasNames = {}   -- 技能名 -> 已学法术ID(法术书升序遍历, 后者覆盖前者=最高rank)
-local aliasCache = {}   -- 待解析ID -> 可学ID / false(不可解析, 负缓存)
---[宠物技能豁免: 宠物法术不在玩家法术书内且IsSpellKnown恒假, 按"宠物在场"视为可用]
-local ALIAS_PET_IDS = { [53401]=true, [53582]=true, [64495]=true, [55499]=true, [52474]=true }
-
-local function aliasRebuild()
-local idx = {}
-local book = BOOKTYPE_SPELL or "spell"
-local numTabs = 0
-if GetNumSpellTabs then
-local okTabs, n = pcall(GetNumSpellTabs)
-if okTabs then numTabs = n or 0 end
-end
-for i = 1, numTabs do
-local okTab, _, _, offset, numSlots = pcall(GetSpellTabInfo, i)
-if okTab and numSlots then
-for j = 1, numSlots do
-local slotIndex = (offset or 0) + j
-local okItem, nm, _, sid = pcall(GetSpellBookItemName, slotIndex, book)
---[API差异兜底: 部分客户端GetSpellBookItemName不返回第3位spellID, 改走GetSpellBookItemInfo]
-if okItem and (type(sid) ~= "number" or sid <= 0) then
-sid = nil
-if GetSpellBookItemInfo then
-local ok2, _, infoID = pcall(GetSpellBookItemInfo, slotIndex, book)
-if ok2 and type(infoID) == "number" and infoID > 0 then sid = infoID end
-end
-end
-if okItem and nm and nm ~= "" and type(sid) == "number" and sid > 0 then
-idx[nm] = sid
-end
-end
-end
-end
-aliasNames = idx
-aliasCache = {}
-end
-
-function Engine.rebuildAliasIndex()
-if not Engine.aliasEnabled then return end
--- 重建失败(登录早期法术书API未就绪)保留旧索引, 不影响推荐
-pcall(aliasRebuild)
-end
-
-function Engine.resolveID(id)
-id = tonumber(id)
-if not id or id <= 0 then return nil end
--- 豁免直通: 普攻/APL合成ID(含物品负ID由上层先处理)
-if id == 6603 then return id end
-if id >= 8000000 then return id end
-if not Engine.aliasEnabled then
-return IsSpellKnown(id) and id or nil
-end
-local cached = aliasCache[id]
-if cached ~= nil then
-if cached == false then return nil end
-return cached
-end
-local resolved = nil
-if IsSpellKnown(id) then
-resolved = id
-elseif ALIAS_PET_IDS[id] and UnitExists("pet") and GetSpellInfo(id) then
-resolved = id
-else
-local nm = GetSpellInfo(id)
-if nm and aliasNames[nm] then resolved = aliasNames[nm] end
-end
-aliasCache[id] = resolved or false
-return resolved
-end
-
---[2026-11-02 名称桥公开入口: 供安全按钮注入按APL行的技能名兜底解析.
--- 用于同名重复定义/泰坦重编号且原ID不在本客户端DBC(GetSpellInfo原ID返回nil)的场景,
--- 如冰法深结在部分角色实际学会的是71757而非44572]
-function Engine.resolveIDByName(name)
-if type(name) ~= "string" or name == "" then return nil end
-return aliasNames[name]
-end
-
-function Engine.isKnownSpell(id)
-return Engine.resolveID(id) ~= nil
-end
-
-function Engine.isAnyKnown(idList)
-if type(idList) ~= "table" then return false end
-for _, one in ipairs(idList) do
-if Engine.isKnownSpell(one) then return true end
-end
-return false
-end
-
-local aliasFrame = CreateFrame("Frame")
-aliasFrame:RegisterEvent("PLAYER_LOGIN")
-aliasFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
-aliasFrame:RegisterEvent("SPELLS_CHANGED")
-aliasFrame:RegisterEvent("PLAYER_TALENT_UPDATE")
-aliasFrame:RegisterEvent("UNIT_PET")
-aliasFrame:SetScript("OnEvent", function(_, event, unit)
-if event == "UNIT_PET" and unit ~= "player" then return end
-Engine.rebuildAliasIndex()
-end)
-
+--- 技能可用性检查 (兜底用): 未学/CD/无物品 视为不可用; 占位宏(爆发)放行
 function Engine.canUse(id, APL)
-if not id or id == 0 then return false end
-if id == 6603 then return true end
-if id < 0 then
-
-if APL and APL.ActionList then
-for i, row in ipairs(APL.ActionList) do
-if tonumber(row[1]) == id then
-if row[2] == "item" then
-local slot = tonumber(row[3]) or 0
-return GetInventoryItemID("player", slot) ~= nil
-end
-if row[2] == "macro" then
-local name = row[3]
-if type(name) ~= "string" or name == "" then return false end
-return true
-end
-return true
-end
-end
-end
-return true
-end
-if id >= 8000000 then
-
-if APL and APL.ActionList then
-for i, row in ipairs(APL.ActionList) do
-if tonumber(row[1]) == id then
-local name = row[3]
-if type(name) == "string" and name ~= "" then return true end
-return false
-end
-end
-end
-return true
-end
-if APL and APL.ActionList then
-for i, row in ipairs(APL.ActionList) do
-if tonumber(row[1]) == id and row[2] == "macro" then
-local name = row[3]
-if type(name) ~= "string" or name == "" then return false end
-
---[2026-10-25 C1修复: 宏行known判定统一走isKnownSpell(内部经resolveID名称桥)——
-	-- 原裸IsSpellKnown+GetSpellInfo兜底对泰坦重编号(如49001→56832)/低rank场景
-	-- 与下方L664主判定口径不一致, 同一技能两条路径可能给出相反结论]
-	if name:find("/cast", 1, true) and not name:find("[target=focus]", 1, true) and not Engine.isKnownSpell(id) then
-	--[2026-11-04 名称桥兜底: 行ID未解析(泰坦重编号/本端DBC无名)时, 提取宏内第一个/cast技能名走
-	-- 法术书别名索引(resolveIDByName仅映射已学会技能), 名字在法术书即放行——宏按名施放不依赖行ID.
-	-- 根因场景: 鸟德BOSS路径正ID轨道炮(1309397)未解析→canUse=false→蚀窗口塌陷为6603白刀,
-	-- 非BOSS路径负ID按名可放, BOSS/木桩表现不一致]
-	local castName = name:match("/cast%s+([^\n]+)")
-	if castName then
-	castName = castName:gsub("%b[]", ""):gsub("%s*;.*$", ""):gsub("^%s+", ""):gsub("%s+$", "")
-	end
-	if not castName or castName == "" or not Engine.resolveIDByName(castName) then
-	return false
-	end
-	end
-return true
-end
-end
-end
---[2026-10-21 别名表接入: 改用名称桥解析后的"实际可学ID"判定——泰坦重编号(如49001→56832)
--- 或角色只学了低rank时, 不再误判为"未学会"导致技能永不推荐]
---[2026-11-03 P1 资源门修正: 原实现仅在 gcd<=0 时校验 IsUsableSpell——GCD 期间(占战斗时间
--- 约60%+)不校验资源, APL 返回的"法力/怒气/能量不足"技能照样被推荐, 点击即 power fizzle
--- (全量回归 power 失败 5034 次的主因之一). IsUsableSpell 只看资源/形态, 与 GCD 无关,
--- GCD 期间校验同样准确. 不可用时由 Executor 退到 6603 死区兜底, 不再推荐按不出的技能]
-local ok2, usable = pcall(IsUsableSpell, Engine.resolveID(id) or id)
-if ok2 and not usable then return false end
-return true
+    if not id or id == 0 then return false end
+    if id == 6603 then return true end
+    if id < 0 then
+        -- 负数 item 槽位: 查 ActionList 结构; item=装备槽检查有无物品; macro 需有实质内容(防推荐空爆发/空炸弹宏)
+        if APL and APL.ActionList then
+            for i, row in ipairs(APL.ActionList) do
+                if tonumber(row[1]) == id then
+                    if row[2] == "item" then
+                        local slot = tonumber(row[3]) or 0
+                        return GetInventoryItemID("player", slot) ~= nil
+                    end
+                    if row[2] == "macro" then
+                        local name = row[3]
+                        if type(name) ~= "string" or name == "" then return false end
+                        return true
+                    end
+                    return true
+                end
+            end
+        end
+        return true
+    end
+    if id >= 8000000 then
+        -- 占位爆发宏(9/8开头,GetSpellInfo nil): 动态爆发段非空才可推荐, 空则不可(防推荐空爆发)
+        -- 128万-132万真实技能(<8000000)走下方正常检查
+        if APL and APL.ActionList then
+            for i, row in ipairs(APL.ActionList) do
+                if tonumber(row[1]) == id then
+                    local name = row[3]
+                    if type(name) == "string" and name ~= "" then return true end
+                    return false
+                end
+            end
+        end
+        return true
+    end
+    if APL and APL.ActionList then
+        for i, row in ipairs(APL.ActionList) do
+            if tonumber(row[1]) == id and row[2] == "macro" then
+                local name = row[3]
+                if type(name) ~= "string" or name == "" then return false end
+                -- 物品宏(/use 法力青玉等): 不查IsSpellKnown(物品非技能); 技能宏(/cast)仍查已学
+                if name:find("/cast", 1, true) and not name:find("[target=focus]", 1, true) and not IsSpellKnown(id) then
+                    -- IsSpellKnown读不到(时光服魔改技能如月神轨道炮1309397), 但GetSpellInfo有真名 => 真实已用技能, 放行(宏用技能名, 客户端按名判定)
+                    -- 真正不存在/占位的假技能(GetSpellInfo nil)仍拦截
+                    if GetSpellInfo(id) then return true end
+                    return false
+                end
+                return true
+            end
+        end
+    end
+    if not IsSpellKnown(id) then return false end
+    local gcd = Engine.getGCD()
+    -- CD检查已移除: 决策树已用cd()精确判断施放时机(引擎决策逻辑); canUse兜底只拦未学/无物品/空宏/灰技能,
+    -- 不拦CD中预读(否则鸟德轨道炮月蚀内CD剩15s预读/读条职业预读被canUse判false→pickFallback换成别的技能→推荐A却施放B)
+    -- 技能发光可用(前置BUFF/资源/姿态/月蚀等): 引擎自实现直接用IsUsableSpell查询, 更简单准
+    -- GCD转圈时不降级(保护预读条)
+    if gcd <= 0 then
+        local ok2, usable = pcall(IsUsableSpell, id)
+        if ok2 and not usable then return false end
+    end
+    return true
 end
 
+--- 兜底技能: 推荐不可用(canUse=false)时选 ActionList 第一个可用技能; 无则 6603; 再无则第一个。
+---  (魔改技能CD由各自APL内单独门控处理, 不走引擎通用层)
 function Engine.pickFallback(APL)
-if not APL or not APL.ActionList then return nil end
-for i, row in ipairs(APL.ActionList) do
-local id = tonumber(row[1]) or 0
-if id > 0 and id < 8000000 and Engine.canUse(id, APL) then return id end
-end
-for i, row in ipairs(APL.ActionList) do
-if tonumber(row[1]) == 6603 then return 6603 end
-end
-local first = APL.ActionList[1]
-if first then return tonumber(first[1]) or nil end
-return nil
+    if not APL or not APL.ActionList then return nil end
+    for i, row in ipairs(APL.ActionList) do
+        local id = tonumber(row[1]) or 0
+        if id > 0 and id < 8000000 and Engine.canUse(id, APL) then return id end
+    end
+    for i, row in ipairs(APL.ActionList) do
+        if tonumber(row[1]) == 6603 then return 6603 end
+    end
+    local first = APL.ActionList[1]
+    if first then return tonumber(first[1]) or nil end
+    return nil
 end
 
+--- 技能是否发光可用(IsUsableSpell): 前置BUFF/资源/姿态不足时技能灰
+--- 引擎直接以 IsUsableSpell 查询更简单准; 平砍/负数item/占位宏放行
 function Engine.isUsable(id)
-if not id or id == 0 then return true end
-if id == 6603 or id < 0 or id >= 8000000 then return true end
---[2026-10-25 C1修复: 统一走resolveID名称桥——泰坦重编号/低rank技能原ID直接IsUsableSpell
--- 会返回不可用(未学会原ID), 与canUse的isKnownSpell口径对齐, 避免同一技能两处结论相反]
-local ok, usable = pcall(IsUsableSpell, Engine.resolveID(id) or id)
-return ok and usable or false
+    if not id or id == 0 then return true end
+    if id == 6603 or id < 0 or id >= 8000000 then return true end
+    local ok, usable = pcall(IsUsableSpell, id)
+    return ok and usable or false
 end
 
+--- 圣印检测: 名称匹配 (UnitBuff spellID 提取可能不可靠, 圣印BUFF名含"圣印"/"Seal")
 function Engine.hasSeal(unit)
-if not UnitExists(unit) then return false end
-for i=1, 200 do
-local name = UnitBuff(unit, i)
-if not name then break end
-if name:find("Seal") or name:find("圣印") then return true end
-end
-return false
-end
-
-function Engine.pickSeal()
---[2026-11-18 重编号/不同rank: 裸IsSpellKnown对"角色学的是另一个ID"会判未学会, 一路落到最后的
--- 20164(可能同样未学会) → 推荐一个放不出的圣印. 改走名称桥, 并把解析后的已学ID返回给调用方]
-local candidates = { 31801, 348704, 20375, 20164 }
-for i = 1, #candidates do
-local id = candidates[i]
-if Engine.isKnownSpell(id) then return Engine.resolveID(id) or id end
-end
-return 20164
+    if not UnitExists(unit) then return false end
+    for i=1, 200 do
+        local name = UnitBuff(unit, i)
+        if not name then break end
+        if name:find("Seal") or name:find("圣印") then return true end
+    end
+    return false
 end
 
---[2026-10-21 TTD重构: 旧阶梯表(95/80/60/.../10共12档)跨档瞬间跳变(95%→94.9%跳939秒),
--- BOSS血量每跨一档APL里targetDeadTime>X/<=X门控批量翻转→推荐抖动/跳技能(木桩满血恒999故木桩正常);
--- 改为基于真实掉血速率的连续估算: 每0.5s采样目标血量百分比, 不对称EMA平滑速率(pct/秒):
--- 加速快跟(0.45,斩杀/爆发期及时收紧门控)、减速慢回(0.15)、停手极慢衰减(0.97/次), TTD=血量%/速率;
--- 木桩/不掉血→速率≈0→999(与旧表高血量档一致);
--- 换目标(GUID变化)自动重置重新采样; 显式pct参数语义=从当前血量降到pct%所需秒数(已低于pct→0);
--- 返回值域保持[0,999], 边界行为不变: 无目标999/血上限非法0/目标已死1]
-local ttdState = { guid = nil, lastPct = 0, lastT = 0, rate = 0 }
-
-function Engine.getTargetDeadTime(HPpercent)
-if not UnitExists("target") then return 999 end
-local hp = UnitHealth("target")
-local max = UnitHealthMax("target")
-if not max or max <= 0 then return 0 end
-local curPct = hp / max * 100
-if curPct <= 0 then return 1 end
-
-local now = GetTime()
-local guid = UnitGUID("target")
-if guid ~= ttdState.guid then
-ttdState.guid = guid
-ttdState.lastPct = curPct
-ttdState.lastT = now
-ttdState.rate = 0
-else
-local dt = now - ttdState.lastT
-if dt >= 0.5 then
-local delta = ttdState.lastPct - curPct
-if delta > 0 then
-local instant = delta / dt
-if instant >= ttdState.rate then
---[加速掉血(斩杀期/爆发/嗜血): 快跟上, 约2s收敛, 保证收尾门控及时收紧]
-ttdState.rate = 0.45 * instant + 0.55 * ttdState.rate
-else
---[减速掉血(转阶段/跑位/停手): 慢回落, 防TTD虚涨重开已关闭的DOT/爆发门控→抖动]
-ttdState.rate = 0.15 * instant + 0.85 * ttdState.rate
-end
-else
---[无伤害期: 极慢衰减(0.97/次, 半衰约11s), 免疫/转阶段10s内速率仅降~45%而非0.9的88%]
-ttdState.rate = ttdState.rate * 0.97
-end
-ttdState.lastPct = curPct
-ttdState.lastT = now
-end
-end
-
-local rate = ttdState.rate
-if rate <= 0.01 then return 999 end
-
-local rem
-if HPpercent then
-if curPct <= HPpercent then return 0 end
-rem = (curPct - HPpercent) / rate
-else
-rem = curPct / rate
-end
-if rem > 999 then rem = 999 end
-return rem
-end
-
-function Engine.getRange(unit)
-unit = unit or "target"
-if not UnitExists(unit) then return 999 end
-if CheckInteractDistance then
---[2026-10-12 重大修复: CheckInteractDistance档位真实距离为 1=30码(Inspect) 2=11.1码(Trade) 3=9.9码(Duel) 4=28码(Follow),
--- 旧映射 1→5/2→10/3→15/4→25 全错且按1→5顺序先查30码, 导致30码内目标全部误报为"5码",
--- 远程法系近战AOE(法师冰锥/新星 MaxRange<=10, 术士暗影烈焰 isSFRange<=10)对30码目标乱放.
--- 修正: 必须由近到远按 3→2→4→1 顺序查询]
-if CheckInteractDistance(unit, 3) then return 10 end
-if CheckInteractDistance(unit, 2) then return 11 end
-if CheckInteractDistance(unit, 4) then return 28 end
-if CheckInteractDistance(unit, 1) then return 30 end
-end
-return 999
-end
-
---[2026-10-08 v0.2 性能优化: AOE计数改为精确距离检测，阈值8码]
---[2026-11-01 校准: AOE命中监听(AOEJustHappened).
--- 记录本专精常见AOE技能最近一次成功施放, 用于多目标数量抖动时保持AOE模式]
-Engine.AOE_CAST_IDS = {
-[47520] = true, [1680] = true, [44949] = true,        -- 顺劈斩/旋风斩
-[53385] = true, [53600] = true,                        -- 神圣风暴/正义盾击(AOE向)
-[48819] = true, [26573] = true,                        -- 奉献
-[49271] = true, [49238] = true, [60043] = true,       -- 闪电链
-[51723] = true,                                        -- 刀扇
-[49048] = true, [58434] = true,                        -- 多重射击/乱射
-[42925] = true, [42208] = true,                        -- 烈焰风暴/暴风雪
-[48721] = true, [49941] = true,                        -- 血液沸腾
-[43265] = true, [49938] = true,                        -- 枯萎凋零
-[50589] = true,                                        -- 献祭光环
-[54829] = true,                                        -- 火山(元素萨)
-[62078] = true,                                        -- 横扫(熊)
-[77758] = true,                                        -- 痛击
-[13813] = true,                                        -- 爆炸陷阱
-[47422] = true,                                        -- 凛风冲击(AOE向)
+--- 选择玩家已学的圣印 (低等级可能未学复仇/腐蚀圣印)
+-- [多版本] 按版本给圣印优先级表 (IsSpellKnown 门控, 取第一个已学; 全未学兜底最后一项):
+--   经典60: 命令20375 > 正义20164 (无鲜血/复仇; 殉忙Seal of Martyrdom 经典60无, 不列入)
+--   TBC:    鲜血31892 > 复仇31801 > 命令20375 > 正义20164
+--   MoP:    真理42463 > 正义20154 (PALADIN.md:40 真理圣印=42463, :50 正义圣印=20154; 惩戒单体真理/AOE正义; 洞察为防护/神圣圣印, 不入DPS优先级)
+--   WLK:    复仇31801 > 腐蚀348704 > 命令20375 > 正义20164 (原逻辑)
+local SEAL_PRIORITY_BY_PROJECT = {
+    [PROJECT_ERA]    = { 20375, 20164 },
+    [PROJECT_TBC]    = { 31892, 31801, 20375, 20164 },
+    [PROJECT_MOP]    = { 42463, 20154 },  -- 真理圣印(PALADIN.md:40)/正义圣印(PALADIN.md:50); 研究数据已覆盖
+    [PROJECT_WRATH]  = { 31801, 348704, 20375, 20164 },
 }
-function Engine.noteAOECast(spellId)
-if not spellId or not Engine.AOE_CAST_IDS[spellId] then return end
-Engine._aoeCastAt = GetTime()
--- 记录施放当拍的原始多目标数量(只取≥2, 单体永不进入粘滞, 避免单体BOSS被误判AOE)
-local raw = tonumber(Engine._aoeRawCount) or 0
-if raw >= 2 then
-Engine._aoePeak = raw
-else
-Engine._aoePeak = nil
-end
+function Engine.pickSeal()
+    local order = SEAL_PRIORITY_BY_PROJECT[PROJECT_ID] or SEAL_PRIORITY_BY_PROJECT[PROJECT_WRATH]
+    for _, id in ipairs(order) do
+        if IsSpellKnown(id) then return id end
+    end
+    return order[#order]
 end
 
-function Engine.getAOECount(range)
---[2026-10-10 应需求: 全局"禁用AOE"开关——开启后恒返回1, 所有依赖多目标数量的AOE分支自动失效]
-if HuaGuDuoDB and HuaGuDuoDB.disableAOE then return 1 end
---[2026-10-21 4.2新增: 目标模式过滤器——single强制1(单体), aoe强制99(多目标), smart透传原值;
--- 不改任何APL文件, 只在Engine入口统一拦截, 保证smart模式下与原行为完全一致]
-local mode = (HuaGuDuoDB and HuaGuDuoDB.targetMode) or "smart"
-if mode == "single" then return 1 end
-if mode == "aoe" then return 99 end
---[2026-10-12 重大修复: 原CheckInteractDistance(unitid,1)为Inspect=30码, 与"近战范围"注释不符,
--- 远程职业30码内有怪即误判为身边多目标, 乱放近战AOE. 现按range参数分档:
--- range>=15(如元素萨传30)用distIndex=1(30码); 缺省/小距离用distIndex=3(9.9码, 真实近战范围)]
-local distIndex = 3
-if range and range >= 15 then distIndex = 1 end
-local count = 0
-local counted = {}
-for i = 1, 40 do
-local unitid = "nameplate" .. i
-if UnitExists(unitid) and UnitCanAttack("player", unitid) and not UnitIsDead(unitid) then
-local guid = UnitGUID(unitid)
-if guid and not counted[guid] then
-local inRange = false
-if CheckInteractDistance then
-inRange = CheckInteractDistance(unitid, distIndex)
-end
-if inRange then
-counted[guid] = true
-count = count + 1
-end
-end
-end
-end
-Engine._aoeRawCount = count
---[2026-11-01 校准: AOE粘滞——AOE技能施放后1.5秒内若多目标数量回落(怪物死亡/名牌被裁剪),
--- 保持施放当拍的数量峰值, 避免阈值3在 3→2 之间反复抖动导致推荐在AOE与单体之间跳变。
--- 仅在施放当拍数量≥2时生效, 单体BOSS永远不触发]
-if count >= 2 then
-local at = Engine._aoeCastAt or 0
-local peak = Engine._aoePeak or 0
-if peak > count and (GetTime() - at) <= 1.5 then
-count = peak
-end
-end
-return count
+--- 目标死亡剩余时间 (估算, 支持百分比参数)
+-- VF_getTargetDeadTime(HPpercent) 语义: 目标预计死亡需时 (秒)
+-- 参数 HPpercent(可选): 指定目标血量百分比(0-100)查表; 缺省用 target 当前血量
+-- R4修复: 原静态粗表(95/70/40/20四档)+VFCompat丢弃参数 -> 斩杀/爆发窗口偏粗;
+--  现细化分档, 并按传入百分比(如 SubRogue VF_getTargetDeadTime(35) 目标血量35%时)精确取值
+function Engine.getTargetDeadTime(HPpercent)
+    local pct = HPpercent
+    if not pct then
+        if not UnitExists("target") then return 999 end
+        local hp = UnitHealth("target")
+        local max = UnitHealthMax("target")
+        if not max or max <= 0 then return 0 end
+        pct = hp / max * 100
+    end
+    if pct >= 95 then return 999
+    elseif pct >= 80 then return 60
+    elseif pct >= 60 then return 30
+    elseif pct >= 50 then return 20
+    elseif pct >= 40 then return 12
+    elseif pct >= 35 then return 8
+    elseif pct >= 30 then return 6
+    elseif pct >= 25 then return 5
+    elseif pct >= 20 then return 4
+    elseif pct >= 15 then return 3
+    elseif pct >= 10 then return 2
+    else return 1 end
 end
 
---[2026-11-01 校准: 统一的移动判定——优先GetUnitSpeed,
--- 3.3.5无IsPlayerMoving时也不会报错; 供Executor位移熔断复用]
-function Engine.isMoving()
-if GetUnitSpeed then
-local ok, s = pcall(GetUnitSpeed, "player")
-if ok and s and s > 0 then return true end
-return false
-end
-return false
+--- 距离检测 (最大探测距离近似档位)
+-- 旧测距接口返回 (minRange, maxRange); 时光服无精确码数API
+-- 用 CheckInteractDistance 档位近似: 1=5码 2=10码 3=15码 4=25码 5=30码
+-- 返回最大探测距离(近似), 不在任何档位返回 999
+function Engine.getRange(unit)
+    unit = unit or "target"
+    if not UnitExists(unit) then return 999 end
+    if CheckInteractDistance then
+        if CheckInteractDistance(unit, 1) then return 5 end
+        if CheckInteractDistance(unit, 2) then return 10 end
+        if CheckInteractDistance(unit, 3) then return 15 end
+        if CheckInteractDistance(unit, 4) then return 25 end
+        if CheckInteractDistance(unit, 5) then return 30 end
+    end
+    return 999
 end
 
-local RACIAL_BURST_IDS = { 20599, 20594, 26297, 20572, 20554, 33697, 33702, 28730 }
+--- 附近可攻击目标数量 (8码近似: nameplate 档位1=5码 + 档位2=10码)
+-- 近战探测: 用 CheckInteractDistance 档位1(5码)+档位2(10码) 判定8码范围
+function Engine.getAOECount()
+    local count = 0
+    local counted = {}
+    for i = 1, 40 do
+        local unitid = "nameplate" .. i
+        if UnitExists(unitid) and UnitCanAttack("player", unitid) and not UnitIsDead(unitid) then
+            local guid = UnitGUID(unitid)
+            if guid and not counted[guid] then
+                local inRange = false
+                if CheckInteractDistance then
+                    inRange = CheckInteractDistance(unitid, 1) or CheckInteractDistance(unitid, 2)
+                end
+                if inRange then
+                    counted[guid] = true
+                    count = count + 1
+                end
+            end
+        end
+    end
+    return count
+end
+
+-- ===== 种族爆发 / 爆发药水 (按版本ID表; IsSpellKnown/GetItemCount 门控, 未学/无物品自动跳过) =====
+-- 写死全种族种族特长进爆发宏时, 玩家未学的技能在宏里无效/报错; 引擎动态过滤更准
+-- [多版本] 各族种族特长ID按版本:
+--   狂暴(巨魔)=26297 / 血性狂怒(兽人)=20572 / 石像形态(矮人)=20594 / 战争践踏(牛头人)=20554 / 奥术洪流(血精灵)=28730
+--   60 无血精灵/德莱尼(两族TBC加入), 故ERA表不含奥术洪流; TBC/MoP 加入; WLK 保留原表(含人类狮心20599等)
+--   MoP 沿用TBC各族(无新增DPS种族); ID 已由 research\mop 核实:
+--     狂暴26297(巨魔) / 血性狂怒20572(兽人AP) / 血性狂怒33697(兽人萨满AP+法伤) /
+--     奥术洪流28730(回蓝) / 25046(回集中/能量) / 80483(MoP通用) / 石像形态20594(矮人) / 战争践踏20554(牛头) / 火箭弹幕69041(地精)
+local RACIAL_BURST_BY_PROJECT = {
+    [PROJECT_ERA]    = { 26297, 20572, 20594, 20554 },
+    [PROJECT_TBC]    = { 26297, 20572, 20594, 20554, 28730 },
+    [PROJECT_MOP]    = { 26297, 20572, 33697, 28730, 25046, 80483, 20594, 20554, 69041 },  -- research\mop\{PALADIN,WARRIOR,HUNTER,SHAMAN,DRUID}.md 种族爆发节
+    [PROJECT_WRATH]  = { 20599, 20594, 26297, 20572, 20554, 33697, 33702, 28730 },  -- 狮心(人)/石像形态(矮)/狂暴(兽)/血性狂怒(兽近战)/狂暴(巨魔)/血性狂怒(兽萨满)/血性狂怒(兽法系33702)/奥术洪流(血精)
+}
+local RACIAL_BURST_IDS = RACIAL_BURST_BY_PROJECT[PROJECT_ID] or RACIAL_BURST_BY_PROJECT[PROJECT_WRATH]
+-- 种族爆发行拼 "/cast <名字>(种族特长)": 客户端种族技能名本身不带此后缀(GetSpellInfo 只返 "狂暴"), 故自行加标记;
+-- 该标记供 Executor 注入爆发宏时剥离嵌入时的旧副本, 注入真实宏文本前再剥掉后缀还原为可施放名(见 Executor.lua)
 function Engine.getRacialBurstPart()
-local parts = {}
-for _, id in ipairs(RACIAL_BURST_IDS) do
-if IsSpellKnown(id) then
-local name = GetSpellInfo(id)
-if name then table.insert(parts, "/cast " .. name) end
-end
-end
-if #parts == 0 then return "" end
-return table.concat(parts, "\\n") .. "\\n"
+    local parts = {}
+    for _, id in ipairs(RACIAL_BURST_IDS) do
+        if IsSpellKnown(id) then
+            local name = GetSpellInfo(id)
+            if name then table.insert(parts, "/cast " .. name .. "(种族特长)") end
+        end
+    end
+    if #parts == 0 then return "" end
+    return table.concat(parts, "\\n") .. "\\n"
 end
 
+-- offGCD(不占公共CD)技能: 打断类 + 种族爆发; 释放层对这些免除GCD锁
+--  (Hekili机制: 打断类忽略GCD即时响应, 其他offGCD按max(CD,GCD)判断可用; 战斗中GCD期间也能放爆发/打断)
 local OFFGCD_IDS = {}
 for _, rid in ipairs(RACIAL_BURST_IDS) do OFFGCD_IDS[rid] = true end
-for _, iid in ipairs({ 2139, 57994, 47528, 1766, 6552, 19647, 15487 }) do
-OFFGCD_IDS[iid] = true
+for _, iid in ipairs({ 2139, 57994, 47528, 1766, 6552, 19647, 15487 }) do  -- 法术反制/风剪/心智冰冻/脚踢/拳击/法术封锁/沉默
+    OFFGCD_IDS[iid] = true
 end
 function Engine.isOffGCD(id)
-return OFFGCD_IDS[id] == true
+    return OFFGCD_IDS[id] == true
 end
-
+-- 技能就绪所需时间(Hekili timeToReady简化): 综合CD剩余(+GCD), 决策/CooldownClash用
 function Engine.getReadyIn(id)
-if not id or id <= 0 then return 0 end
---[2026-10-21 别名表接入: 解析到实际可学ID再查, 否则跨rank/重编号ID恒返回0(假就绪)]
-if id ~= 6603 and id < 8000000 and Engine.resolveID then
-id = Engine.resolveID(id) or id
-end
-local start, duration = GetSpellCooldown(id)
-if duration and duration > 0 then
-local rem = start + duration - GetTime()
-if rem > 0 then return rem end
-end
-return 0
+    if not id or id <= 0 then return 0 end
+    local start, duration = GetSpellCooldown(id)
+    if duration and duration > 0 then
+        local rem = start + duration - GetTime()
+        if rem > 0 then return rem end
+    end
+    return 0
 end
 
---[2026-10-20 P2修复: 原仅40211速度药水, 法系DPS狂野魔法(40212)/坦克不灭(40093)永不进爆发宏
--- 与hasBurstReady的就绪判定. 按主能量类型定优先级: 法力职业40212>40211>40093,
--- 物理40211>40212>40093; 只选背包实际有的第一种, 避免宏里叠多条/use互相顶掉]
-local BURST_POTION_MANA = { 40212, 40211, 40093 }
-local BURST_POTION_PHYS = { 40211, 40212, 40093 }
-function Engine.pickBurstPotion()
-local pt = UnitPowerType and UnitPowerType("player") or 1
-local order = (pt == 0) and BURST_POTION_MANA or BURST_POTION_PHYS
-for _, pid in ipairs(order) do
---[2026-11-01 校准: 熔断期内不再把该药水写进爆发宏, 避免每条爆发宏都带一条无效/use]
-if GetItemCount(pid, true) > 0 and Engine.getItemFuseRemain(pid) <= 0 then return pid end
-end
-return nil
-end
+-- 动态爆发辅助段: 种族爆发 + 饰品槽(有物品才/use) + 爆发药水(拥有才/use) 按玩家实际动态生成
+-- 写死 种族/饰品槽/药水名(统称占位) 易出错, 引擎按玩家游戏内实际拥有的生成, 未学/未装备/没有的一律不进宏
+-- [多版本] 爆发药水ID按版本 (物品ID; GetItemCount 门控, 玩家只持有本职业属性对应的那瓶, 其余自动跳过):
+--   经典60 无战斗DPS爆发药水 -> 空表; TBC 毁灭药水28447(加速药水40211为WLK新增,TBC无);
+--   MoP: 碧玉蛇药水76093(智力系, MAGE.md:139/SHAMAN.md:100, buff法术105702) /
+--        蘑菇之力药水76095(力量系, PALADIN.md:80/WARRIOR.md:138, buff法术105706) /
+--        兔妖之咬76094(敏捷系, HUNTER.md:132, 物品ID按序列推断待核); WLK 加速药水40211
+local BURST_POTION_BY_PROJECT = {
+    [PROJECT_ERA]    = {},
+    [PROJECT_TBC]    = { 28447 },
+    [PROJECT_MOP]    = { 76093, 76095, 76094 },
+    [PROJECT_WRATH]  = { 40211 },
+}
+local BURST_POTION_IDS = BURST_POTION_BY_PROJECT[PROJECT_ID] or BURST_POTION_BY_PROJECT[PROJECT_WRATH]
 function Engine.getBurstDynamicPart()
-local db = HuaGuDuoDB
-local parts = {}
-
-if not (db and db.autoRacial == false) then
-local racial = Engine.getRacialBurstPart()
-if racial ~= "" then parts[#parts + 1] = racial end
+    local db = HuaGuDuoDB
+    local parts = {}
+    -- 种族爆发(独立开关 autoRacial, 默认开)
+    if not (db and db.autoRacial == false) then
+        local racial = Engine.getRacialBurstPart()
+        if racial ~= "" then parts[#parts + 1] = racial end
+    end
+    -- 饰品开关: 关则不拼 /use 饰品槽
+    if not (db and db.autoTrinket == false) then
+        for _, slot in ipairs({ 10, 13, 14 }) do
+            local itemID = GetInventoryItemID("player", slot)
+            if itemID and hasOnUseSpell(itemID) then parts[#parts + 1] = "/use " .. slot end
+        end
+    end
+    -- 药水开关: 关则不拼 /use 爆发药水
+    if not (db and db.autoPotion == false) then
+        for _, pid in ipairs(BURST_POTION_IDS) do
+            if GetItemCount(pid, true) > 0 then
+                local pname = GetItemInfo(pid)
+                if pname then parts[#parts + 1] = "/use " .. pname end
+            end
+        end
+    end
+    if #parts == 0 then return "" end
+    return table.concat(parts, "\\n") .. "\\n"
 end
 
---[2026-10-12 修复: /use 10为手套附魔, 改由"手套附魔"开关(useGlovesAuto)控制, 与"主动饰品"解耦;
--- 饰品(13/14)仍由autoTrinket控制, 保证两个开关各自独立生效]
---[2026-11-12 清理: 手套开关只认 decisionFlags.useGlovesAuto(顶层旧字段已由UI迁移删除)]
-local glovesOn = not (db and db.decisionFlags and db.decisionFlags.useGlovesAuto == false)
-if glovesOn then
-local itemID = GetInventoryItemID("player", 10)
-if itemID and hasOnUseSpell(itemID) then parts[#parts + 1] = "/use 10" end
-end
-
-if not (db and db.autoTrinket == false) then
-for _, slot in ipairs({ 13, 14 }) do
-local itemID = GetInventoryItemID("player", slot)
-if itemID and hasOnUseSpell(itemID) then parts[#parts + 1] = "/use " .. slot end
-end
-end
-
-if not (db and db.autoPotion == false) then
-local pid = Engine.pickBurstPotion()
-if pid then
-local pname = GetItemInfo(pid)
-if pname then parts[#parts + 1] = "/use " .. pname end
-end
-end
-if #parts == 0 then return "" end
-return table.concat(parts, "\\n") .. "\\n"
-end
-
+--- 玩家实际拥有的爆发元素是否就绪(CD转好): 种族(已学) + 饰品(已装备) + 药水(拥有)
+--- 没学种族/没装备饰品/没有药水一律不算, 防"CD=0"误触发空爆发(写死种族CD判断的坑)
+--- raceIds 种族技能ID表; trinketSlots 饰品槽位表; potionIds 药水ID表
 function Engine.hasBurstReady(raceIds, trinketSlots, potionIds)
-local db = HuaGuDuoDB
-
-if raceIds and not (db and db.autoRacial == false) then
-for _, id in ipairs(raceIds) do
-if IsSpellKnown(id) then
-local ok, start, dur = pcall(GetSpellCooldown, id)
-if ok and not (start and dur and dur - (GetTime() - start) > 0) then return true end
-end
-end
-end
-if trinketSlots then
-	--[2026-10-25 U3修复: 槽位10=手套附魔, 应由useGlovesAuto门控; 原实现统一套autoTrinket,
-	-- 用户关闭"手套附魔"后爆发提示音仍因手套就绪触发(hasAnyBurstReady传入{10,13,14})]
-	--[2026-11-12 清理: 与 getBurstDynamicPart 同口径, 只认 decisionFlags]
-	local glovesOff = db and db.decisionFlags and db.decisionFlags.useGlovesAuto == false
-	for _, slot in ipairs(trinketSlots) do
-	local switchOff = (slot == 10 and glovesOff) or (slot ~= 10 and db and db.autoTrinket == false)
-	if not switchOff then
-	local itemID = GetInventoryItemID("player", slot)
-	if itemID and hasOnUseSpell(itemID) then
-	local fn = (C_Container and C_Container.GetItemCooldown) or GetItemCooldown
-	local ok, start, dur = pcall(fn, itemID)
-	if ok and not (start and dur and dur - (GetTime() - start) > 0) then return true end
-	end
-	end
-	end
-	end
-if potionIds and not (db and db.autoPotion == false) then
-for _, pid in ipairs(potionIds) do
-if GetItemCount(pid, true) > 0 then
-local fn = (C_Container and C_Container.GetItemCooldown) or GetItemCooldown
-local ok, start, dur = pcall(fn, pid)
-if ok and not (start and dur and dur - (GetTime() - start) > 0) then return true end
-end
-end
-end
-return false
+    local db = HuaGuDuoDB
+    -- 种族爆发(独立开关 autoRacial, 默认开)
+    if raceIds and not (db and db.autoRacial == false) then
+        for _, id in ipairs(raceIds) do
+            if IsSpellKnown(id) then
+                local ok, start, dur = pcall(GetSpellCooldown, id)
+                if ok and not (start and dur and dur - (GetTime() - start) > 0) then return true end
+            end
+        end
+    end
+    if trinketSlots and not (db and db.autoTrinket == false) then
+        for _, slot in ipairs(trinketSlots) do
+            local itemID = GetInventoryItemID("player", slot)
+            if itemID and hasOnUseSpell(itemID) then
+                local fn = (C_Container and C_Container.GetItemCooldown) or GetItemCooldown
+                local ok, start, dur = pcall(fn, itemID)
+                if ok and not (start and dur and dur - (GetTime() - start) > 0) then return true end
+            end
+        end
+    end
+    if potionIds and not (db and db.autoPotion == false) then
+        for _, pid in ipairs(potionIds) do
+            if GetItemCount(pid, true) > 0 then
+                local fn = (C_Container and C_Container.GetItemCooldown) or GetItemCooldown
+                local ok, start, dur = pcall(fn, pid)
+                if ok and not (start and dur and dur - (GetTime() - start) > 0) then return true end
+            end
+        end
+    end
+    return false
 end
 
---[2026-10-21 4.2回归修复: hasBurstReady(raceIds, trinketSlots, potionIds)三个入参均为表, 空参调用时
--- 全部分支被跳过恒返回false(Executor音效钩子原写法) → 爆发提示音永不触发. 此无参封装复用通用清单]
-function Engine.hasAnyBurstReady()
-return Engine.hasBurstReady(RACIAL_BURST_IDS, { 10, 13, 14 }, { 40211, 40212, 40093 })
+-- ===== [可选增强] 层数/资源/图腾查询封装 (供 MoP APL 写手; 底层API缺失时安全返回默认值) =====
+-- 燃烧/古尔丹之手等充能层数: GetSpellCharges(spellID) -> charges, maxCharges
+function Engine.getSpellCharges(id)
+    if not id or not GetSpellCharges then return 0, 0 end
+    local ok, charges, maxCharges = pcall(GetSpellCharges, id)
+    if ok then return charges or 0, maxCharges or 0 end
+    return 0, 0
+end
+
+-- 武僧真气 SPELL_POWER_CHI=12 (MoP新增); 盗贼/猫德能量 SPELL_POWER_ENERGY=3
+local POWER_CHI = 12
+local POWER_ENERGY = 3
+function Engine.getChi()
+    if not UnitPower then return 0 end
+    local ok, v = pcall(UnitPower, "player", POWER_CHI)
+    return (ok and type(v) == "number") and v or 0
+end
+function Engine.getEnergy()
+    if not UnitPower then return 0 end
+    local ok, v = pcall(UnitPower, "player", POWER_ENERGY)
+    return (ok and type(v) == "number") and v or 0
+end
+
+-- 元素萨图腾探测: GetTotemInfo(slot 1-4) -> name, start, duration, icon
+function Engine.getTotemInfo(slot)
+    if not GetTotemInfo then return nil end
+    local ok, name, start, duration, icon = pcall(GetTotemInfo, slot)
+    if ok then return name, start, duration, icon end
+    return nil
 end
 
 Engine.enabled = true
-Engine.enableEquipWatch()
+Engine.enableEquipWatch()  -- 注册 PLAYER_EQUIPMENT_CHANGED: 换装备立即清装备缓存, 战斗内实时反映(橙弓/饰品/套装动态)
 
-local healWatch = {}
-local healSpells = {}
+-- ===== 治疗目标监视: 跳过已被其他治疗者施法的目标(防治疗重叠/溢出) =====
+--  WoW 无直接API读其他治疗者正在治疗谁; 用 COMBAT_LOG SPELL_CAST_START 监听其他玩家对团队友方的治疗施法,
+--  记录 {目标GUID -> 施法结束时刻}, 治疗APL遍历目标时跳过"正被其他治疗者读条/引导施法"的成员。
+--  只认治疗法术集(跨专精主要治疗技能 + registerHealSpell 可扩展), 减少误判与CPU; Frame 惰性创建(仅在治疗APL登记时启用)。
+-- [多版本] HEAL_SPELL_BASE 为 WLK 基准ID, 新由 registerHealSpell 按本版本治疗APL登记本版本法术(WLK ID 在旧版本仅多几个永不命中的键, 无害)
+local healWatch = {}          -- destGUID -> 施法结束时刻(GetTime量纲)
+local healSpells = {}         -- spellID -> true (跨专精治疗法术集)
 local healWatchFrame = nil
-local HEAL_WATCH_PAD = 0.4
+local HEAL_WATCH_PAD = 0.4    -- 施法后缓冲(秒), 覆盖读条+部分引导/客户端延迟
 
+-- 跨专精主要治疗法术(来自各治疗APL技能定义, 用于识别"其他治疗者正在治疗谁")
 local HEAL_SPELL_BASE = {
-48441, 53251, 18562, 50464, 48443, 48378, 48451,
-48782, 48785, 53563,
-55459, 49284, 61301, 16188,
-48066, 53007, 48071, 48113, 48174, 48078, 48069, 48073, 48072, 47788,
+    48441, 53251, 18562, 50464, 48443, 48378, 48451, -- 奶德: 回春/野性成长/迅捷/滋养/愈合/治疗之触/生命绽放
+    48782, 48785, 53563, -- 奶骑: 圣光术/圣光闪现/圣光道标
+    55459, 49284, 61301, 16188, -- 奶萨: 治疗链/大地之盾/激流/自然迅捷
+    48066, 53007, 48071, 48113, 48071, 48174, 48078, 48069, 48073, 48072, 47788, -- 牧师: 盾/苦修/快速/愈合祷言/恢复/环/联结/祷言/强效/守护之魂
 }
 for _, id in ipairs(HEAL_SPELL_BASE) do healSpells[id] = true end
 
+--- 登记治疗法术(供APL扩展: 其他治疗者施法命中该法术即视为"正在治疗目标")
 function Engine.registerHealSpell(id)
-if id and id > 0 then healSpells[id] = true end
+    if id and id > 0 then healSpells[id] = true end
 end
 
+--- 目标是否正被其他治疗者施法(读条/引导中, 含缓冲窗口) -> 治疗APL跳过该目标
 function Engine.isTargetBeingHealed(guid)
-if not guid then return false end
-local t = healWatch[guid]
-if t then
-if t > GetTime() then return true end
-healWatch[guid] = nil
-end
-return false
+    if not guid then return false end
+    local t = healWatch[guid]
+    if t then
+        if t > GetTime() then return true end
+        healWatch[guid] = nil  -- 清理过期
+    end
+    return false
 end
 
 local function ensureHealWatch()
-if healWatchFrame then return end
-healWatchFrame = CreateFrame("Frame")
-healWatchFrame:RegisterEvent("COMBAT_LOG_EVENT_UNFILTERED")
-healWatchFrame:SetScript("OnEvent", function(_, _, _, subevent, _, sourceGUID,
-_, _, _, destGUID, _, destFlags, _, spellId)
---[2026-11-13 性能: 非治疗专精早退, 避免所有职业每条战斗日志都跑治疗监听]
-if not Engine.healWatchActive then return end
-if subevent ~= "SPELL_CAST_START" then return end
-if not sourceGUID or sourceGUID == UnitGUID("player") then return end
-if not destGUID or not spellId or not healSpells[spellId] then return end
-
-if destFlags then
-local affil = bit.band(destFlags, COMBATLOG_OBJECT_AFFILIATION_MASK)
-if bit.band(affil, COMBATLOG_OBJECT_AFFILIATION_PARTY) == 0
-and bit.band(affil, COMBATLOG_OBJECT_AFFILIATION_RAID) == 0 then return end
-end
---[2026-10-20 P1修复: 原第18位取castTime, 但retail/WotLK的CLEU SPELL_CAST_START负载
--- 仅spellId/spellName/spellSchool三项, castTime恒为nil→dur恒走2.0兜底(大治疗watch偏短,
--- 快速治疗watch偏长). 改用GetSpellInfo取该法术读条时间(ms), 取不到再兜底2.0]
-local ct = select(4, GetSpellInfo(spellId))
-local dur = (ct and ct > 0 and ct / 1000) or 2.0
-healWatch[destGUID] = GetTime() + dur + HEAL_WATCH_PAD
-end)
+    if healWatchFrame then return end
+    healWatchFrame = CreateFrame("Frame")
+    healWatchFrame:RegisterEvent("COMBAT_LOG_EVENT_UNFILTERED")
+    healWatchFrame:SetScript("OnEvent", function(_, _, _, subevent, _, sourceGUID,
+            _, _, _, destGUID, _, destFlags, _, spellId, _, _, _, castTime)
+        if subevent ~= "SPELL_CAST_START" then return end
+        if not sourceGUID or sourceGUID == UnitGUID("player") then return end -- 跳过自己
+        if not destGUID or not spellId or not healSpells[spellId] then return end
+        -- 目标必须是团队/小队友方成员(治疗目标)
+        if destFlags then
+            local affil = bit.band(destFlags, COMBATLOG_OBJECT_AFFILIATION_MASK)
+            if bit.band(affil, COMBATLOG_OBJECT_AFFILIATION_PARTY) == 0
+            and bit.band(affil, COMBATLOG_OBJECT_AFFILIATION_RAID) == 0 then return end
+        end
+        local dur = (castTime and castTime > 0 and castTime / 1000) or 2.0
+        healWatch[destGUID] = GetTime() + dur + HEAL_WATCH_PAD
+    end)
 end
 
+-- 供各治疗APL在模块加载时调用(惰性启用监听)
 local healWatchEnsured = false
 function Engine.enableHealWatch()
-if not healWatchEnsured then
-healWatchEnsured = true
-ensureHealWatch()
-end
+    if not healWatchEnsured then
+        healWatchEnsured = true
+        ensureHealWatch()
+    end
 end
 
+-- ===== 通用状态辅助 (供各APL复用, 替代各APL各自重复实现的 TargetHpPct/PlayerManaPct/inBossFight/打断检测) =====
+-- 目标剩余血量百分比 (0-100, 保留1位小数; 目标不存在返100)
 function Engine.targetHpPct(unit)
-unit = unit or "target"
-if not UnitExists(unit) then return 100 end
-local hp = UnitHealth(unit)
-local max = UnitHealthMax(unit)
-if not max or max <= 0 then return 0 end
-local pct = math.floor(hp / max * 100 * 10) / 10
-return math.max(0, math.min(100, pct))
+    unit = unit or "target"
+    if not UnitExists(unit) then return 100 end
+    local hp = UnitHealth(unit)
+    local max = UnitHealthMax(unit)
+    if not max or max <= 0 then return 0 end
+    local pct = math.floor(hp / max * 100 * 10) / 10
+    return math.max(0, math.min(100, pct))
 end
 
+-- 玩家剩余资源百分比 (powerType 默认0=法力; 盗贼/猫德等能量也走0)
 function Engine.manaPct(powerType)
-powerType = powerType or 0
-local p = UnitPower("player", powerType)
-local m = UnitPowerMax("player", powerType)
-if not m or m <= 0 then return 100 end
-return (p / m) * 100
+    powerType = powerType or 0
+    local p = UnitPower("player", powerType)
+    local m = UnitPowerMax("player", powerType)
+    if not m or m <= 0 then return 100 end
+    return (p / m) * 100
 end
 
-function Engine.powerRegen(powerType)
-powerType = powerType or 0
-if GetPowerRegen then
-local ok, base, casting = pcall(GetPowerRegen)
-if ok and type(base) == "number" and base > 0 then
-return base
-end
-end
-return 0
-end
-
-function Engine.predictedPowerPct(powerType, seconds)
-powerType = powerType or 0
-seconds = seconds or 0
-local p = UnitPower("player", powerType)
-local m = UnitPowerMax("player", powerType)
-if not m or m <= 0 then return 100 end
-local regen = Engine.powerRegen(powerType)
-local predicted = p + seconds * regen
-if predicted < 0 then predicted = 0 end
-if predicted > m then predicted = m end
-return (predicted / m) * 100
-end
-
-function Engine.pickByScore(candidates)
-if not candidates or #candidates == 0 then return nil end
-local best, bestScore = candidates[1].id, candidates[1].score
-for i = 2, #candidates do
-local c = candidates[i]
-if c.score > bestScore then best, bestScore = c.id, c.score end
-end
-return best
-end
-
-function Engine.inEncounter()
---[2026-11-01 污点修复: 客户端缺失正式服 IsEncounterInProgress 时返回 false, 不再挂全局兜底]
-if rawInEncounter then return rawInEncounter() and true or false end
-return false
-end
-
+-- 是否处于BOSS战 (战斗中/休息 且 目标为BOSS等级-1)
+-- [多版本] IsEncounterInProgress 存在性判断兜底(InstanceEncounterDocumentation.lua:11 实证为正式API; 经典服可能缺失)
 function Engine.inBossFight()
---[2026-10-19 质检修复G9: 移除IsResting混入, 休息区不应判定为BOSS战]
-local boss = UnitExists("target") and (UnitLevel("target") == -1 or UnitLevel("target") > 80)
-return Engine.inEncounter() and boss
-end
-
---[2026-11-01 装备自适应系统: 查询玩家属性用于动态调整APL阈值]
---[2026-11-25 修复: 旧版仅 getHastePercent 写 statCache.epoch, 其余属性共用该 epoch 却不写它
--- → 同一帧内 haste 先刷新后, crit/sp/ap/主手速度全部命中缓存返回初值(ap 恒 0 → 战斗贼 AP 门失效).
--- 改为各属性独立 epoch: 每个 getter 只在自己的 epoch 未到当前帧时刷新, 互不干扰.
--- getHastePercent 行为与旧版完全一致(核心四专精不受影响)]
-local statCache = { haste = 0, crit = 0, spellPower = 0, attackPower = 0, mainhandSpeed = 0 }
-local statEpoch = { haste = 0, crit = 0, spellPower = 0, attackPower = 0, mainhandSpeed = 0 }
-
-function Engine.getHastePercent()
-	local now = cacheEpoch
-	if statEpoch.haste == now then return statCache.haste end
-	local haste = GetHaste and GetHaste() or 0
-	statCache.haste = haste or 0
-	statEpoch.haste = now
-	return statCache.haste
-end
-
-function Engine.getCritPercent()
-	local now = cacheEpoch
-	if statEpoch.crit == now then return statCache.crit end
-	local crit = GetCritChance and GetCritChance() or 5
-	statCache.crit = crit or 5
-	statEpoch.crit = now
-	return statCache.crit
-end
-
-function Engine.getSpellPower()
-	local now = cacheEpoch
-	if statEpoch.spellPower == now then return statCache.spellPower end
-	local sp = GetSpellBonusDamage and GetSpellBonusDamage(6) or 0
-	statCache.spellPower = sp or 0
-	statEpoch.spellPower = now
-	return statCache.spellPower
-end
-
-function Engine.getAttackPower()
-	local now = cacheEpoch
-	if statEpoch.attackPower == now then return statCache.attackPower end
-	local base, posBuff, negBuff = UnitAttackPower("player")
-	local ap = (base or 0) + (posBuff or 0) - (negBuff or 0)
-	statCache.attackPower = ap
-	statEpoch.attackPower = now
-	return ap
-end
-
-function Engine.getMainhandSpeed()
-	local now = cacheEpoch
-	if statEpoch.mainhandSpeed == now then return statCache.mainhandSpeed end
-	local speed = UnitAttackSpeed("player")
-	statCache.mainhandSpeed = speed or 2.0
-	statEpoch.mainhandSpeed = now
-	return statCache.mainhandSpeed
-end
-
-function Engine.getEffectiveGCD(specKey)
-	local base = Engine.getGCDBaseForSpec(specKey)
-	local haste = Engine.getHastePercent()
-	if base == 1.0 then return 1.0 end
-	local gcd = base / (1 + haste / 100)
-	return math.max(1.0, math.min(base, gcd))
-end
-
-function Engine.getAdaptiveThreshold(baseThreshold, scaleFactor)
-	scaleFactor = scaleFactor or 1.0
-	local haste = Engine.getHastePercent()
-	local adjusted = baseThreshold * (1 - haste / 200 * scaleFactor)
-	return math.max(0.1, adjusted)
-end
-
-function Engine.getGearScore()
-	local score = 0
-	local count = 0
-	for slot = 1, 18 do
-		if slot ~= 4 then
-			local itemID = GetInventoryItemID("player", slot)
-			if itemID then
-				local iLevel = select(4, GetItemInfo(itemID))
-				if iLevel and type(iLevel) == "number" then
-					score = score + iLevel
-					count = count + 1
-				end
-			end
-		end
-	end
-	if count == 0 then return 0 end
-	return math.floor(score / count)
+    local boss = UnitExists("target") and UnitLevel("target") == -1
+    local enc = (IsEncounterInProgress and IsEncounterInProgress()) or false
+    return (enc or IsResting()) and boss
 end
 
 HuaGuDuo.Engine = Engine

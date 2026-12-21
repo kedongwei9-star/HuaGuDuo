@@ -1,57 +1,36 @@
-## Interface: 38002
+## Interface: 11509
 ## Title: 花咕朵输出助手
-## Notes: 全职业全专精技能循环提示助手
-## Notes-zhCN: 全职业全专精技能循环提示助手
+## Notes: 技能循环助手 - 一键输出助手 (经典旧世怀旧服1.15.9, 多版本自适应)
+## Notes-zhCN: 技能循环助手 - 一键输出助手（经典旧世怀旧服1.15.9，多版本自适应）
 ## Author: 大咕咕
-## Version: 4.9.0
-# [2026-11-24] 版本 4.8.0 -> 4.9.0: Titanium Aurora UI/HUD 视觉升级(表现层), 老配置只补不改.
+## Version: 2.0
 ## SavedVariables: HuaGuDuoDB
+## SavedVariables: LianYunDB
 ## IconTexture: Interface\AddOns\HuaGuDuo\HuaGuDuo.tga
-## OptionalDeps: LibCustomGlow-1.0
-
-# 2026-11-22 内嵌第三方库: 先 LibStub 后 LibCustomGlow, 锁 MINOR 25, 无库时代码降级为纹理闪烁
-Libs\LibStub\LibStub.lua
-Libs\LibCustomGlow-1.0\LibCustomGlow-1.0.lua
 
 Engine.lua
-AuraQuery.lua
-HGD_BossLibrary.lua
-HGD_Mechanism.lua
-HGD_BurstPolicy.lua
+VFCompat.lua
 APL_RetPaladin.lua
-APL_ProtPaladin.lua
-APL_HolyPaladin.lua
 APL_ArmsWarrior.lua
 APL_FuryWarrior.lua
-APL_SurvivalHunter.lua
-APL_MarksmanHunter.lua
 APL_BMHunter.lua
-APL_BloodDK.lua
-APL_FrostDK.lua
-APL_UnholyDK.lua
+APL_MarksmanHunter.lua
+APL_SurvivalHunter.lua
 APL_ElementalShaman.lua
 APL_EnhancementShaman.lua
-APL_RestoShaman.lua
 APL_ShadowPriest.lua
-APL_DiscPriest.lua
 APL_MutilateRogue.lua
 APL_CombatRogue.lua
 APL_SubRogue.lua
 APL_BalanceDruid.lua
 APL_FeralDruid.lua
-APL_RestoDruid.lua
+APL_AfflictionWarlock.lua
 APL_DemoWarlock.lua
 APL_DestroWarlock.lua
-APL_FrostMage.lua
-APL_FireMage.lua
 APL_ArcaneMage.lua
-APL_AfflictionWarlock.lua
-APL_ProtWarrior.lua
-APL_HolyPriest.lua
+APL_FireMage.lua
+APL_FrostMage.lua
 APL_Loader.lua
-APL_ImportDecode.lua
-APL_Importer.lua
 Executor.lua
-HGD_HudModules.lua
-HGD_Glow.lua
 UI.lua
+HuaGuDuoIDCheck.lua
