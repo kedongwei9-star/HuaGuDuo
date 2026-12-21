@@ -1,306 +1,183 @@
+local Engine = HuaGuDuo.Engine
+local U = HuaGuDuo.APLUtil
+--[[
+  射击猎 Marksmanship APL（MoP 5.5.4 / 社区5.4 + 社区循环模板）
+  循环来源: 5.5.4数据/HUNTER.md 优先级 + 模板/HunterMarksmanship.lua 法术ID核对
+  资源: 集中值(SPELL_POWER=2)。核心: 奇美拉射击(53209)卡CD并刷新毒蛇、连打2稳固维持稳固聚焦(53220)、
+        神射手(82926)proc打瞬发免费瞄准(19434)、稳固/眼镜蛇回集中。
+]]
+
 HuaGuDuo = HuaGuDuo or {}
 local HuaGuDuo = HuaGuDuo
-local Engine = HuaGuDuo.Engine
-if HuaGuDuo.APL_MarksmanHunter then return HuaGuDuo.APL_MarksmanHunter end
-local config = { autoBurst=true,autoTrap=true,autoViper=true,preAction=true }
-local hgd_env = { config = config }
-local HGDParam = hgd_env
+if HuaGuDuo.APL_MM then return HuaGuDuo.APL_MM end
 
-local LastSerpentStingTime = 0
-local isAOETiming = false
-
---[2026-11-01 装备自适应: 根据急速/装备等级动态调整阈值]
-local function getAdaptiveRefreshWindow()
-local gearScore = Engine.getGearScore() or 0
-if gearScore > 250 then return 6 end
-if gearScore > 225 then return 5 end
-return 4
-end
-
-local function TargetHpPct(unit)
-if HuaGuDuo.Engine and HuaGuDuo.Engine.targetHpPct then
-return HuaGuDuo.Engine.targetHpPct(unit)
-end
-unit = unit or "target"
-if not UnitExists(unit) then
-return 100
-end
-local currentHP = UnitHealth(unit)
-local maxHP = UnitHealthMax(unit)
-if maxHP == 0 then
-return 0
-end
-local hpPercent = (currentHP / maxHP) * 100
-hpPercent = math.floor(hpPercent * 10) / 10
-return math.max(0, math.min(100, hpPercent))
-end
-
-local ID = {
-AoDragonhawk = 61847,
-AoViper = 34074,
-MultiShot = 49048,
-SteadyShot = 49052,
-AimedShot = 49050,
---[2026-11-04 清单对齐: 补奥术射击(WotLK满级49045)用于移动中替代瞄准/稳固]
-ArcaneShot = 49045,
-ChimeraShot = 53209,
-SilencingShot = 34490,
-KillShot = 61006,
-KillCommand = 34026,
-KillCmdBuff = 34027,
-ExpTrap = 425777,
-ExpTrapReal = 49067,
-ExpTrapBuf = 49065,
-SerpentSting = 49001,
-Readiness = 23989,
-RapidFire = 3045,
-CallofWild = 53434,
-HunterMark = 53338,
-CallPet = 883,
+local config = {
+    autoBurst = true,   -- 专精爆发总开关（必含）
+    useAoE = true,      -- AOE(>=2目标)自动用多重射击
 }
+
+local HGDParam = { config = config }
+
+local SpellId = {
+    ChimeraShot  = 53209,  -- 奇美拉射击（最高伤，刷新毒蛇）
+    AimedShot    = 19434,  -- 瞄准射击（神射手proc瞬发，平时读条filler）
+    SteadyShot   = 56641,  -- 稳固射击（回集中/维持稳固聚焦）
+    KillShot     = 53351,  -- 杀戮射击（<20%）
+    SerpentSting = 1978,   -- 毒蛇钉刺（DoT）
+    ArcaneShot   = 3044,   -- 奥术射击（泄集中）
+    MultiShot    = 2643,   -- 多重射击（AOE泄集中）
+    GlaiveToss   = 117050, -- 飞刃（天赋CD）
+    AMurderCrows = 131894, -- 百鸟朝凤（天赋CD）
+    RapidFire    = 3045,   -- 急速射击（专精爆发）
+    Stampede     = 121740, -- 群兽奔腾（90级天赋爆发）
+}
+local AuraId = {
+    SerpentSting   = 118253, -- 毒蛇钉刺 目标DoT
+    SteadyFocus    = 53220,  -- 稳固聚焦（连打2稳固触发，自身急速buff）
+    MasterMarksman = 82926,  -- 神射手/Ready Set Aim（下一发瞄准瞬发免费）
+}
+
+-- ===== 阈值常量（不开放用户开关） =====
+local FOCUS_DUMP_MARGIN = 20   -- 集中值 >= 上限-20 视为高位, 可打瞄准/泄奥术
+local AIMED_MIN_FOCUS   = 40   -- 瞄准消耗50; 低于约40不推荐, 先稳固回集中
+local ARCANE_MIN_FOCUS  = 30   -- 奥术射击消耗25, 低于30不推荐
+local MULTISHOT_COST    = 40   -- 多重射击消耗40集中
+local AOE_CLEAVE        = 3    -- 3+ 目标启用多重射击
+local AOE_HEAVY         = 5    -- 5+ 目标进入重AOE
+local SS_DURATION       = 15   -- 毒蛇钉刺持续(秒)
+local SS_TICKS          = 5    -- 毒蛇钉刺总跳数
+
+local burstDb = HuaGuDuoDB
+local BurstMacroBody = "/cqs\n"
+if not (burstDb and burstDb.autoBurst == false) then
+    BurstMacroBody = BurstMacroBody .. "/cast 急速射击\n"
+end
+BurstMacroBody = BurstMacroBody .. Engine.getBurstDynamicPart() .. "/cqs"
 
 local ActionList = {
-{ ID.AoDragonhawk, "spell", "龙鹰守护" },
-{ ID.AoViper, "spell", "蝰蛇守护" },
-{ ID.MultiShot, "spell", "多重射击" },
-{ ID.SteadyShot, "spell", "稳固射击" },
-{ ID.AimedShot, "spell", "瞄准射击" },
---[2026-11-04 清单对齐: 沉默射击(34490)不占GCD, 奇美拉改复合宏内嵌/cast 沉默射击]
-{ ID.ChimeraShot, "macro", "/cast 奇美拉射击\\n/cast 沉默射击", GetSpellTexture("奇美拉射击") },
-{ ID.KillShot, "spell", "杀戮射击" },
-{ ID.KillCommand, "spell", "杀戮命令" },
-{ ID.ExpTrap, "macro", "/cqs\\n/cast [@cursor] 陷阱发射器：爆炸陷阱\\n/use [@cursor,combat,group:raid] 萨隆邪铁炸弹\\n/cqs", GetSpellTexture("爆炸陷阱") },
-{ ID.SerpentSting, "spell", "毒蛇钉刺" },
---[2026-11-04 清单对齐: ActionList补奥术射击]
-{ ID.ArcaneShot, "spell", "奥术射击" },
-{ ID.Readiness, "spell", "准备就绪" },
---[2026-11-04 清单对齐: 急速射击宏追加/cast 沉默射击(不占GCD)]
-{ ID.RapidFire, "macro", "/cqs\\n/use 10\\n/use [group:raid]速度药水\\n/cast 急速射击\\n/cast 沉默射击\\n/cqs", GetSpellTexture("急速射击") },
-{ ID.HunterMark, "spell", "猎人印记" },
-{ ID.CallPet, "macro", "/cast [@pet,dead] 复活宠物;[nopet] 召唤宠物", GetSpellTexture("召唤宠物") },
-{ -100, "macro", "/cqs\\n/cast 狂暴(种族特长)\\n/cast 血性狂怒(种族特长)\\n/cast 石像形态(种族特长)\\n/cast 野性呼唤\\n/use 13\\n/use 14\\n/cqs", 236159 },
-{ -112, "item", 10 },
---[2026-11-04 移除自动射击兜底: 自动射击由客户端自动续射, 不应占推荐位也不应被按;
--- 回落改为NOOP(/stopmacro, 按键空转无害). 专用ID 9999990(不可用9999993: 那是惩戒骑爆发占位ID,
--- 会被Executor注入饰品/药水行)]
-{ 9999990, "macro", "/stopmacro", GetSpellTexture("自动射击") },
+    { 9000001, "macro", BurstMacroBody, GetSpellTexture("急速射击") },
+    { SpellId.SerpentSting, "spell", "毒蛇钉刺" },
+    { SpellId.ChimeraShot,  "spell", "奇美拉射击" },
+    { SpellId.Stampede,     "spell", "群兽奔腾" },
+    { SpellId.AimedShot,    "spell", "瞄准射击" },
+    { SpellId.KillShot,     "spell", "杀戮射击" },
+    { SpellId.AMurderCrows, "spell", "百鸟朝凤" },
+    { SpellId.GlaiveToss,   "spell", "飞刃" },
+    { SpellId.SteadyShot,   "spell", "稳固射击" },
+    { SpellId.ArcaneShot,   "spell", "奥术射击" },
+    { SpellId.MultiShot,    "spell", "多重射击" },
+    { 6603, "macro", "/startattack" },
 }
 
-local function Callback()
-local NextSpellID = 9999990
-for i = 1, 1 do
-local TargetSpeed = GetUnitSpeed("target") or 0
-local inCombat = UnitAffectingCombat("player")
-local isBoss = ((HuaGuDuo.Engine.inEncounter() or IsResting()) and (UnitLevel("target") == -1 or UnitLevel("target") > 80))
-local TarHpPct = TargetHpPct("target") or 100
-local ManaPct = (UnitPower("player", 0) / UnitPowerMax("player", 0)) * 100
-local CW = (tonumber(GetCVar("SpellQueueWindow")) or 400) / 1000
-local GCD = HGD_getSpellCD(61304) or 0
-local now = GetTime()
-local castingSpellName, _, _, _, endTimeMs = UnitCastingInfo("player")
-if castingSpellName ~= nil then
-GCD = math.max((endTimeMs/1000 - now), GCD)
+local function cd(id)
+    local c = Engine.getSpellCD(id) or 0
+    local g = Engine.getGCD() or 0
+    return math.max(0, c - g)
 end
-if not inCombat and castingSpellName == "稳固射击" then
-inCombat = true
+local function winSec()
+    return Engine.getSpellQueueWindow and Engine.getSpellQueueWindow()
+        or ((tonumber(GetCVar("SpellQueueWindow")) or 400) / 1000)
 end
-
-local ReadinessCD = HGD_getSpellCD(ID.Readiness)
-local RapidFireCD = HGD_getSpellCD(ID.RapidFire)
-local KillCommandCD = HGD_getSpellCD(ID.KillCommand)
-local SilencingShotCD = HGD_getSpellCD(ID.SilencingShot)
-local CallofWildCD = HGD_getSpellCD(ID.CallofWild)
-local ChimeraShotCD = HGD_cdOf(ID.ChimeraShot, GCD)
-local KillShotCD = HGD_cdOf(ID.KillShot, GCD)
-local AimedShotCD = HGD_cdOf(ID.AimedShot, GCD)
-local MultiShotCD = HGD_cdOf(ID.MultiShot, GCD)
-local ExpTrapCD = HGD_cdOf(ID.ExpTrap, GCD)
-local AoDragonhawkDur = HGD_getBuff("player", ID.AoDragonhawk, "HELPFUL|PLAYER") or 0
-local RapidFireDur = HGD_getBuff("player", ID.RapidFire, "HELPFUL|PLAYER") or 0
-local KillCommandDur = HGD_getBuff("player", ID.KillCmdBuff, "HELPFUL") or 0
-local HunterMarkDur = HGD_getDebuff("target", ID.HunterMark, "HARMFUL") or 0
-local ExpTrapDur = math.max(0, (HGD_getDebuff("target", ID.ExpTrapBuf, "HARMFUL|PLAYER") or 0) - GCD)
-local SerpentStingDur = math.max(0, (HGD_getDebuff("target", ID.SerpentSting, "HARMFUL|PLAYER") or 0) - GCD)
---[2026-11-04 清单对齐: 移动检测(Engine.isMoving)供奥术射击移动分支; 奥术射击CD]
-local IsMoving = Engine.isMoving()
-local ArcaneShotCD = HGD_cdOf(ID.ArcaneShot, GCD)
---[2026-11-04 清单对齐: 急速射击对齐嗜血 - 嗜血/英勇(buff 2825/32182)激活检测+BOSS存活时间]
-local hasLust = ((HGD_getBuff("player", 2825, "HELPFUL") or 0) > 0) or ((HGD_getBuff("player", 32182, "HELPFUL") or 0) > 0)
-local TargetDeadTime = HGD_getTargetDeadTime()
---[2026-11-22 AOE启动修复] isAOETiming 原只能由"爆炸陷阱命中非当前目标"点亮, 多目标木桩/密集小怪场景
--- 常常永不触发 → 多重射击全程0次(AOE场景DPS不涨). 改为按附近敌人数(≥3)判定.
-isAOETiming = Engine.getAOECount() >= 3
-
-if HGDParam.config.autoViper then
-if AoDragonhawkDur <= 0 then
-NextSpellID = ID.AoDragonhawk
-break
+local function haveBuff(id)
+    return (Engine.getBuff("player", id, "HELPFUL|PLAYER")) ~= nil
+end
+local function debuffRemain(id)
+    return (Engine.getDebuff("target", id, "HARMFUL|PLAYER")) or 0
+end
+local function ready(id)
+    return Engine.isUsable(id) and (cd(id) <= winSec())
 end
 
-if ManaPct <= 60 and (MultiShotCD + GCD) >= 9 then
-NextSpellID = ID.AoViper
-break
-end
+local function APLCallback_MM()
+    if not U.targetValid() then return 6603 end
+    local hpPct = U.hpPct("target")
+    local focus = U.power(2)
+    local focusMax = U.powerMax(2)
+    if focusMax <= 0 then focusMax = 100 end
+    local sf = U.buff(AuraId.SteadyFocus) > 0
+    local mm = U.buff(AuraId.MasterMarksman) > 0
+    local aoe = (config.useAoE and U.aoe(30)) or 0  -- 远程职业按 30 码统计多目标
+    local moving = U.moving()
+
+    -- 1) 毒蛇钉刺保持：剩余不足一跳才补
+    if U.known(SpellId.SerpentSting) and ready(SpellId.SerpentSting)
+        and U.dotRefresh(U.debuff(AuraId.SerpentSting), SS_DURATION, SS_TICKS, 0.3) then
+        return SpellId.SerpentSting
+    end
+    -- 2) 奇美拉射击卡CD（最高伤，自动刷新毒蛇）
+    if U.known(SpellId.ChimeraShot) and U.ready(SpellId.ChimeraShot) then
+        return SpellId.ChimeraShot
+    end
+    -- 3) 杀戮射击 <20%（天赋）
+    if hpPct < 20 and U.known(SpellId.KillShot) and ready(SpellId.KillShot) then
+        return SpellId.KillShot
+    end
+    -- 4) 神射手proc：瞬发免费瞄准，必须打（移动中也可）
+    if mm and U.known(SpellId.AimedShot) and U.usable(SpellId.AimedShot) then
+        return SpellId.AimedShot
+    end
+    -- 5) 群兽奔腾爆发（与急速射击/饰品同窗）
+    if config.autoBurst and U.known(SpellId.Stampede) and ready(SpellId.Stampede) then
+        return SpellId.Stampede
+    end
+    -- 6) 天赋CD
+    if U.known(SpellId.AMurderCrows) and ready(SpellId.AMurderCrows) then
+        return SpellId.AMurderCrows
+    end
+    if U.known(SpellId.GlaiveToss) and ready(SpellId.GlaiveToss) then
+        return SpellId.GlaiveToss
+    end
+    -- 7) 5+ 目标：多重射击倾泻
+    if aoe >= AOE_HEAVY and focus >= MULTISHOT_COST and ready(SpellId.MultiShot) then
+        return SpellId.MultiShot
+    end
+    -- 8) 3~4 目标：多重射击顺劈
+    if aoe >= AOE_CLEAVE and focus >= MULTISHOT_COST and ready(SpellId.MultiShot) then
+        return SpellId.MultiShot
+    end
+    -- 9) 瞄准射击：集中高位(>=上限-20)且不低于约40；移动中不读条
+    if not moving and U.known(SpellId.AimedShot) and focus >= AIMED_MIN_FOCUS
+        and focus >= focusMax - FOCUS_DUMP_MARGIN and ready(SpellId.AimedShot) then
+        return SpellId.AimedShot
+    end
+    -- 10) 维持稳固聚焦：buff未激活时连打稳固；移动中不推荐
+    if not moving and not sf and ready(SpellId.SteadyShot) then
+        return SpellId.SteadyShot
+    end
+    -- 11) 集中高位泄奥术（瞬发，移动可用）
+    if focus >= focusMax - FOCUS_DUMP_MARGIN and focus >= ARCANE_MIN_FOCUS
+        and ready(SpellId.ArcaneShot) then
+        return SpellId.ArcaneShot
+    end
+    -- 12) 移动中：只剩瞬发可用，避免推荐读条技能
+    if moving then
+        if focus >= ARCANE_MIN_FOCUS and ready(SpellId.ArcaneShot) then
+            return SpellId.ArcaneShot
+        end
+        return 6603
+    end
+    -- 13) 兜底稳固回集中
+    return SpellId.SteadyShot
 end
 
-if isBoss and HunterMarkDur <= 0 then
-NextSpellID = ID.HunterMark
-break
-end
-
-if not inCombat then
-
-if not UnitExists("pet") then
-NextSpellID = ID.CallPet
-break
-end
-
-if HGDParam.config.preAction then
-
-if ExpTrapCD <= CW then
-NextSpellID = ID.ExpTrap
-break
-end
-
-NextSpellID = ID.SteadyShot
-break
-end
-end
-
-if isBoss and inCombat and HGDParam.config.autoBurst then
-
---[2026-11-04 清单对齐: 急速射击对齐嗜血 - 需嗜血/英勇激活或BOSS存活时间<40s二者之一]
-if SerpentStingDur > 0 and RapidFireCD <= 0 and RapidFireDur <= 0 and (hasLust or TargetDeadTime < 40) then
-NextSpellID = ID.RapidFire
-break
-end
-
-if (IsSpellKnown(20594) and HGD_getSpellCD(20594) <= 0)
-or (IsSpellKnown(26297) and HGD_getSpellCD(26297) <= 0)
-or (IsSpellKnown(20572) and HGD_getSpellCD(20572) <= 0)
-or (HGD_getItemCD(13) <= 0)
-or (HGD_getItemCD(14) <= 0)
-or (CallofWildCD <= 0) then
-NextSpellID = -100
-break
-end
-
-if KillCommandCD <= 0 and KillCommandDur <= 0 then
-NextSpellID = ID.KillCommand
-break
-end
-
-if ReadinessCD <= 0 and SerpentStingDur > 0 and RapidFireCD > 0 and KillCommandCD > 0
-and SilencingShotCD > 0 and ChimeraShotCD > 0 and ExpTrapCD > 0 and MultiShotCD > 0 then
-NextSpellID = ID.Readiness
-break
-end
-
-end
-
---[2026-10-13 #4倒置修复: 斩杀期杀戮射击优先于毒蛇钉刺刷新(对齐参考 杀戮射击组>维持钉刺组);
--- 非斩杀期KS门控(hp<20)不命中, 行为不变]
-if TarHpPct < 20 and KillShotCD <= CW and HGD_canAfford(ID.KillShot) then
-NextSpellID = ID.KillShot
-break
-end
-
---[2026-11-01 装备自适应: DOT刷新窗口根据装备调整 - 不再等到完全消失]
-if SerpentStingDur <= getAdaptiveRefreshWindow() and (GetTime() - LastSerpentStingTime > 2) and HGD_canAfford(ID.SerpentSting) then
-NextSpellID = ID.SerpentSting
-break
-end
-
---[2026-11-04 清单对齐: 沉默射击不占GCD, 移除独立推荐位, 已并入急速射击/奇美拉射击宏]
-local function scorePick()
-local best, bestScore = nil, -1
-local function consider(id, score)
-if score > bestScore then best, bestScore = id, score end
-end
-
-if SerpentStingDur > 0 and ChimeraShotCD <= CW and HGD_canAfford(ID.ChimeraShot) then
-consider(ID.ChimeraShot, 800)
-end
-
---[2026-11-04 清单对齐: 顺序对齐"奇美拉→瞄准→陷阱", 瞄准750>陷阱700(原陷阱750>瞄准700)]
-if HGDParam.config.autoTrap and (TargetSpeed == 0) and ExpTrapCD <= CW and ExpTrapDur <= 0 and HGD_canAfford(ID.ExpTrap) then
-consider(ID.ExpTrap, 700)
-end
-
-if isAOETiming then
-if MultiShotCD <= CW and HGD_canAfford(ID.MultiShot) then
-consider(ID.MultiShot, 700)
-end
-else
-if AimedShotCD <= CW and HGD_canAfford(ID.AimedShot) then
-consider(ID.AimedShot, 750)
-end
-end
-
---[2026-11-04 清单对齐: 奥术射击移动分支(文件无破甲变量仅移动)替代瞄准/稳固, 优先级低于奇美拉/瞄准高于稳固填充]
-if IsMoving and ArcaneShotCD <= CW and HGD_canAfford(ID.ArcaneShot) then
-consider(ID.ArcaneShot, 600)
-end
-
-if isBoss and inCombat and HGDParam.config.autoBurst then
-if HGD_getItemCD(10) <= 0 then
-consider(-112, 650)
-end
-end
-if best then return best end
-
-local haste2 = UnitSpellHaste("player") or 0
-local SteadyShotCT2 = select(4, GetSpellInfo(ID.SteadyShot)) or 0
-SteadyShotCT2 = SteadyShotCT2 / (1000 + 10*haste2)
-if math.min(ChimeraShotCD, AimedShotCD) > 0.5*SteadyShotCT2 and HGD_canAfford(ID.SteadyShot) then
-return ID.SteadyShot
-end
-return nil
-end
-local pickScore = scorePick()
-if pickScore then
-NextSpellID = pickScore
-break
-end
-end
-return NextSpellID or 9999990
-end
-
-local Manager = CreateFrame("Frame", "HuaGuDuo_MarksmanHunter_Manager")
---[2026-10-08 v2.0 Bug修复: 恢复COMBAT_LOG_EVENT_UNFILTERED事件]
-Manager:RegisterEvent("COMBAT_LOG_EVENT_UNFILTERED")
-Manager:SetScript("OnEvent", function(_, event, ...)
-if event == "COMBAT_LOG_EVENT_UNFILTERED" then
-local _, subEvent, _, srcGUID, _, _, _, destGUID, _, _, _, spellID = CombatLogGetCurrentEventInfo()
-if srcGUID ~= UnitGUID("player") then return end
-if subEvent == "SPELL_CAST_SUCCESS" then
-if spellID == ID.SerpentSting then
-LastSerpentStingTime = GetTime()
-
-end
-elseif subEvent == "SPELL_DAMAGE" or subEvent == "SPELL_MISSED" then
-if spellID == ID.MultiShot then
-isAOETiming = false
-end
-if spellID == ID.ExpTrapBuf and isAOETiming == false and destGUID ~= UnitGUID("target") then
-isAOETiming = true
-end
-end
-end
-end)
-
-HuaGuDuo.APL_MarksmanHunter = {
-enabled = true,
-ActionList = ActionList,
-Callback = Callback,
-Name = "射击猎人",
-config = config,
-Specials = {},
-key = "HUNTER:MARKSMANSHIP",
-debug = function() return "射击猎人" end,
+HuaGuDuo.APL_MM = {
+    enabled = true,
+    ActionList = ActionList,
+    Callback = APLCallback_MM,
+    Name = "射击猎人",
+    config = config,
+    Specials = {
+        { 9000001, "爆发(急速射击)", "auto" },
+    },
+    debug = function()
+        return string.format("集中=%d 稳固聚焦=%s 神射手=%s 毒蛇=%.0fs 血量=%.0f%%",
+            UnitPower("player", 2) or 0, tostring(haveBuff(AuraId.SteadyFocus)),
+            tostring(haveBuff(AuraId.MasterMarksman)), debuffRemain(AuraId.SerpentSting),
+            Engine.targetHpPct("target"))
+    end,
 }
+HuaGuDuo.APL_MM.key = "HUNTER:MARKSMANSHIP"
 HuaGuDuo.APLs = HuaGuDuo.APLs or {}
 HuaGuDuo.APLs.HUNTER = HuaGuDuo.APLs.HUNTER or {}
-HuaGuDuo.APLs.HUNTER.MARKSMANSHIP = HuaGuDuo.APL_MarksmanHunter
-return HuaGuDuo.APL_MarksmanHunter
-
+HuaGuDuo.APLs.HUNTER.MARKSMANSHIP = HuaGuDuo.APL_MM
+return HuaGuDuo.APL_MM

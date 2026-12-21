@@ -1,395 +1,193 @@
 local Engine = HuaGuDuo.Engine
+local U = HuaGuDuo.APLUtil     -- 公共判定层(HGD_APLUtil.lua, TOC 已先加载)
+--[[
+  狂暴战 Fury APL（MoP 5.5.4 / 社区5.4 + 社区循环模板）
+  循环来源: 5.5.4数据/WARRIOR.md 优先级 + 模板/WarriorFury.lua 法术ID核对
+  资源: 怒气(SPELL_POWER=1)。核心: 嗜血卡CD触发激怒(12880)、怒击(85288/层数buff131116)
+        留层给巨人窗口、血之气息(46916)免费狂风打击、巨人打击(86346)破甲窗口爆发、斩杀期怒全给斩杀。
+]]
+
 HuaGuDuo = HuaGuDuo or {}
 local HuaGuDuo = HuaGuDuo
-if HuaGuDuo.APL_FuryWarrior then return HuaGuDuo.APL_FuryWarrior end
-local config = { autoBomb=true,autoBurst=true,autoPummel=true }
-local hgd_env = { config = config }
-local HGDParam = hgd_env
+if HuaGuDuo.APL_Fury then return HuaGuDuo.APL_Fury end
 
-local dwUsed = false
-
-local S = {
-HeroicStrike = 47450,
-Bloodthirst = 23881,
-Whirlwind = 1680,
-Slam = 47475,
-Execute = 47471,
-Bloodrage = 2687,
-BerserkerRage = 18499,
-Recklessness = 1719,
-Cleave = 47520,
-Intercept = 20252,
-Charge = 11578,
-HeroicThrow = 57755,
-ShatteringThrow = 64382,
-DeathWish = 12292,
-Pummel = 6552,
-Bloodsurge = 46916,
---[2026-11-04 清单对齐: 补猝死检测(与武器战一致)]
-SuddenDeath = 52437,
-BURST_MACRO_ID = 9999998,
+local config = {
+    autoBurst = true,   -- 专精爆发总开关（必含）
+    useAoE = true,      -- AOE(>=2目标)自动用旋风斩叠血肉劈开
 }
 
-local S_HS = {
-Bloodthirst = -100000-S.Bloodthirst,
-Whirlwind = -100000-S.Whirlwind,
-Slam = -100000-S.Slam,
-Execute = -100000-S.Execute,
+local HGDParam = { config = config }
+
+-- 阈值常量(中文注释)
+local EXECUTE_PCT = 20   -- 斩杀线
+local HS_RAGE     = 90   -- 英勇打击泄怒线
+local AOE_WHIRL   = 2    -- 旋风(AOE)目标数
+local AOE_STORM   = 3    -- 剑刃风暴/风暴之锤目标数
+
+local SpellId = {
+    Bloodthirst   = 23881,  -- 嗜血（标志技，产怒/触发激怒）
+    RagingBlow    = 85288,  -- 怒击（激怒期间可用，最多2层）
+    WildStrike    = 100130, -- 狂风打击（filler，血之气息免费）
+    ColossusSmash = 86346,  -- 巨人打击（破甲窗口）
+    Execute       = 5308,    -- 斩杀（<20%）
+    Whirlwind     = 1680,   -- 旋风（AOE叠血肉劈开）
+    HeroicStrike  = 78,      -- 英勇打击（满怒泄怒）
+    BattleShout   = 6673,    -- 战斗怒吼（AP buff）
+    Bladestorm    = 46924,   -- 剑刃风暴（天赋爆发）
+    DragonRoar    = 118000,  -- 巨龙怒吼（天赋爆发）
+    Bloodbath     = 12292,   -- 浴血奋战（天赋爆发）
+    StormBolt     = 107570,  -- 风暴之锤（天赋）
+    SkullBanner   = 114203,  -- 骷髅旗（团队爆发对齐）
+}
+local AuraId = {
+    ColossusSmash    = 86346,  -- 巨人打击 目标破甲debuff
+    RagingBlowStacks = 131116, -- 怒击层数buff（激怒触发，最多2层）
+    Enrage           = 12880,  -- 激怒（自身物理增伤）
+    Bloodsurge       = 46916,  -- 血之气息（下次狂风免费）
+    BattleShout      = 6673,   -- 战斗怒吼buff
+    Recklessness     = 1719,   -- 鲁莽(BUFF)
 }
 
-local S_CL = {
-Bloodthirst = -200000-S.Bloodthirst,
-Whirlwind = -200000-S.Whirlwind,
-Slam = -200000-S.Slam,
-Execute = -200000-S.Execute,
-}
-
-local BurstMacroBody = "/cast 死亡之愿\\n"..Engine.getBurstDynamicPart().."/use 通用热力工程炸药\\n/use [@player] 萨隆邪铁炸弹"
+local burstDb = HuaGuDuoDB
+local BurstMacroBody = "/cqs\n"
+if not (burstDb and burstDb.autoBurst == false) then
+    BurstMacroBody = BurstMacroBody .. "/cast 鲁莽\n"
+end
+BurstMacroBody = BurstMacroBody .. Engine.getBurstDynamicPart() .. "/cqs"
 
 local ActionList = {
-
-{ S_HS.Bloodthirst, "macro", "/cast 嗜血\\n/cast !英勇打击", GetSpellTexture("嗜血") },
-{ S_HS.Whirlwind, "macro", "/cast 旋风斩\\n/cast !英勇打击", GetSpellTexture("旋风斩") },
-{ S_HS.Slam, "macro", "/cast !英勇打击\\n/cast 猛击", GetSpellTexture("猛击") },
-{ S_HS.Execute, "macro", "/cast !英勇打击\\n/cast 斩杀", GetSpellTexture("斩杀") },
-
-{ S_CL.Bloodthirst, "macro", "/cast 嗜血\\n/cast !顺劈斩", GetSpellTexture("嗜血") },
-{ S_CL.Whirlwind, "macro", "/cast 旋风斩\\n/cast !顺劈斩", GetSpellTexture("旋风斩") },
-{ S_CL.Slam, "macro", "/cast !顺劈斩\\n/cast 猛击", GetSpellTexture("猛击") },
-{ S_CL.Execute, "macro", "/cast !顺劈斩\\n/cast 斩杀", GetSpellTexture("斩杀") },
-
-{ S.Bloodthirst, "macro", "/cast 嗜血\\n/stopcasting", GetSpellTexture("嗜血") },
-{ S.Whirlwind, "macro", "/cast 旋风斩\\n/stopcasting", GetSpellTexture("旋风斩") },
-{ S.Slam, "macro", "/cast 猛击\\n/stopcasting", GetSpellTexture("猛击") },
-{ S.Execute, "macro", "/cast 斩杀\\n/stopcasting", GetSpellTexture("斩杀") },
-{ S.BURST_MACRO_ID, "macro", BurstMacroBody, GetSpellTexture("死亡之愿") },
-{ S.Pummel, "spell", "拳击" },
-{ S.Bloodrage, "spell", "血性狂暴" },
-{ S.HeroicStrike, "spell", "英勇打击" },
-{ S.Cleave, "spell", "顺劈斩" },
-{ S.BerserkerRage, "spell", "狂暴之怒" },
-{ S.Recklessness, "spell", "鲁莽" },
-{ S.Intercept, "macro", "/cast [stance:1/2] !狂暴姿态\\n/cast 拦截", GetSpellTexture("拦截") },
-{ S.Charge, "macro", "/cast [stance:2/3] !战斗姿态\\n/cast 冲锋", GetSpellTexture("冲锋") },
-{ S.HeroicThrow, "spell", "英勇投掷" },
-{ S.ShatteringThrow, "spell", "碎裂投掷" },
-{ S.DeathWish, "spell", "死亡之愿" },
---[2026-11-21 校准: 狂暴战维持战斗怒吼, 花咕朵此前无任何怒吼行]
-{ 47436, "macro", "/cast 战斗怒吼", GetSpellTexture("战斗怒吼") },
-{ 6603, "macro", "/startattack" },
-{ -6603, "macro", "/stopcasting\\n/startattack", GetSpellTexture(6603) },
-{ -112, "item", 10 },
-{ -100, "macro", "/cqs\\n/use 通用热力工程炸药\\n/use [@player] 萨隆邪铁炸弹\\n/cqs", 133035 },
-{ 2458, "spell", "狂暴姿态" }
+    { 9000001, "macro", BurstMacroBody, GetSpellTexture("鲁莽") },
+    { SpellId.BattleShout,   "spell", "战斗怒吼" },
+    { SpellId.ColossusSmash, "spell", "巨人打击" },
+    { SpellId.Bloodthirst,   "spell", "嗜血" },
+    { SpellId.RagingBlow,    "spell", "怒击" },
+    { SpellId.WildStrike,    "spell", "狂风打击" },
+    { SpellId.Execute,       "spell", "斩杀" },
+    { SpellId.Whirlwind,     "spell", "旋风" },
+    { SpellId.HeroicStrike,  "spell", "英勇打击" },
+    { SpellId.Bladestorm,    "spell", "剑刃风暴" },
+    { SpellId.DragonRoar,    "spell", "巨龙怒吼" },
+    { SpellId.Bloodbath,     "spell", "浴血奋战" },
+    { SpellId.StormBolt,     "spell", "风暴之锤" },
+    { SpellId.SkullBanner,   "spell", "骷髅旗" },
+    { 6603, "macro", "/startattack" },
 }
 
-local function getHPPercent(unit)
-unit = unit or "target"
-if not UnitExists(unit) then return 0 end
-local m = UnitHealthMax(unit)
-if m == 0 then return 0 end
-return (UnitHealth(unit) / m) * 100
+local function APLCallback_Fury()
+    -- 无目标兜底(协议)
+    if not U.targetValid() then return 6603 end
+
+    local tHp = U.hpPct()
+    local rage = U.rage()
+    local csRem = U.debuff(AuraId.ColossusSmash)
+    local csUp = csRem > 0
+    local rb = select(2, U.buff(AuraId.RagingBlowStacks))   -- 怒击可用层数
+    local surge = U.buff(AuraId.Bloodsurge) > 0
+    local aoe = (config.useAoE and U.aoe()) or 0            -- 近战默认 9.9 码
+
+    --[2026-11-03 资源规划: 巨人打击CD<=6s且窗口未开时预存怒气, 不提前泄怒]
+    local csCd = Engine.getSpellCD(SpellId.ColossusSmash) or 0
+    local pooling = (not csUp) and csCd > 0 and csCd <= 6 and tHp >= EXECUTE_PCT
+
+    -- 1) 战斗怒吼buff断则补
+    if U.buff(AuraId.BattleShout) < 1 and U.ready(SpellId.BattleShout) then
+        return SpellId.BattleShout
+    end
+
+    -- 2) 巨人打击: 目标无破甲时开窗口(最高优先)
+    if csRem <= 0 and U.ready(SpellId.ColossusSmash) then
+        return SpellId.ColossusSmash
+    end
+
+    -- 3) 斩杀期(<20%): 怒气全给斩杀
+    if tHp < EXECUTE_PCT and rage >= 30 and U.ready(SpellId.Execute) then
+        return SpellId.Execute
+    end
+
+    -- 4) 嗜血卡CD（产怒/触发激怒与怒击层数）
+    if U.ready(SpellId.Bloodthirst) then
+        return SpellId.Bloodthirst
+    end
+
+    -- 5) 怒击: 巨人窗口内有层数即打; 窗口外攒到2层才打(留1层给巨人窗口)
+    if csUp and rb >= 1 and U.ready(SpellId.RagingBlow) then
+        return SpellId.RagingBlow
+    end
+    if rb >= 2 and U.ready(SpellId.RagingBlow) then
+        return SpellId.RagingBlow
+    end
+
+    -- 6) 血之气息proc: 免费狂风打击优先, 不浪费proc
+    if surge and U.ready(SpellId.WildStrike) then
+        return SpellId.WildStrike
+    end
+
+    -- 7) 天赋爆发: 浴血奋战(窗口/鲁莽) / 风暴之锤(窗口或3+目标)
+    if U.known(SpellId.Bloodbath) and U.ready(SpellId.Bloodbath)
+       and (csUp or U.buff(AuraId.Recklessness) > 0) then
+        return SpellId.Bloodbath
+    end
+    if U.known(SpellId.StormBolt) and U.ready(SpellId.StormBolt)
+       and (csUp or aoe >= AOE_STORM) then
+        return SpellId.StormBolt
+    end
+
+    -- 8) 多目标 2+: 旋风叠血肉劈开
+    if aoe >= AOE_WHIRL and U.ready(SpellId.Whirlwind) then
+        return SpellId.Whirlwind
+    end
+
+    -- 9) 窗口内狂风填充
+    if csUp and rage >= 20 and U.ready(SpellId.WildStrike) then
+        return SpellId.WildStrike
+    end
+
+    -- 10) 天赋爆发: 剑刃风暴(3+目标或窗口内) / 巨龙怒吼(窗口内或3+目标)
+    if U.known(SpellId.Bladestorm) and U.ready(SpellId.Bladestorm)
+       and (aoe >= AOE_STORM or csUp or U.buff(AuraId.Recklessness) > 0) then
+        return SpellId.Bladestorm
+    end
+    if U.known(SpellId.DragonRoar) and U.ready(SpellId.DragonRoar) and (csUp or aoe >= AOE_STORM) then
+        return SpellId.DragonRoar
+    end
+
+    -- 11) 骷髅旗: 与巨人窗口/鲁莽对齐
+    if U.known(SpellId.SkullBanner) and U.ready(SpellId.SkullBanner)
+       and (csUp or U.buff(AuraId.Recklessness) > 0) then
+        return SpellId.SkullBanner
+    end
+
+    -- 12) 狂风打击filler: 预存期不打; 怒气逼近上限(>=90)无视预存强泄防溢出
+    if (not pooling and rage >= 45) or rage >= 90 then
+        if U.ready(SpellId.WildStrike) then return SpellId.WildStrike end
+    end
+
+    -- 13) 英勇打击泄怒(off-GCD): 预存期不泄; 怒>=90防溢出
+    if not pooling and rage >= HS_RAGE and U.ready(SpellId.HeroicStrike) then
+        return SpellId.HeroicStrike
+    end
+
+    return 6603
 end
 
-local SwingTimer = {
-baseSpeed = 0,
-lastSwing = 0,
-pauseTotal = 0,
-isPaused = false
+HuaGuDuo.APL_Fury = {
+    enabled = true,
+    ActionList = ActionList,
+    Callback = APLCallback_Fury,
+    Name = "狂怒战士",
+    config = config,
+    Specials = {
+        { 9000001, "爆发(鲁莽)", "auto" },
+    },
+    debug = function()
+        return string.format("怒气=%d 巨人窗口=%s 怒击层=%d 激怒=%s 血之气息=%s 血量=%.0f%%",
+            U.rage(), tostring(U.debuff(AuraId.ColossusSmash) > 0),
+            select(2, U.buff(AuraId.RagingBlowStacks)), tostring(U.buff(AuraId.Enrage) > 0),
+            tostring(U.buff(AuraId.Bloodsurge) > 0), U.hpPct())
+    end,
 }
-
-local function getSwingRemain()
-SwingTimer.baseSpeed = UnitAttackSpeed("player") or SwingTimer.baseSpeed
-local remain = SwingTimer.baseSpeed - (GetTime() - SwingTimer.lastSwing - SwingTimer.pauseTotal)
-return math.max(0, remain)
-end
-
-local Manager = CreateFrame("Frame", "HuaGuDuo_FuryWarrior_Manager")
-Manager:SetScript("OnUpdate", function(_, elapsed)
-if SwingTimer.isPaused then
-SwingTimer.pauseTotal = SwingTimer.pauseTotal + elapsed
-end
-end)
---[2026-10-08 v2.0 Bug修复: 恢复COMBAT_LOG_EVENT_UNFILTERED事件]
-Manager:RegisterEvent("COMBAT_LOG_EVENT_UNFILTERED")
---[2026-11-13 性能: 只关心玩家自己的施法, 改单位事件过滤, 团本里不再被团员施法唤醒]
-Manager:RegisterUnitEvent("UNIT_SPELLCAST_START", "player")
-Manager:RegisterUnitEvent("UNIT_SPELLCAST_STOP", "player")
-Manager:RegisterUnitEvent("UNIT_SPELLCAST_INTERRUPTED", "player")
-Manager:RegisterEvent("PLAYER_REGEN_ENABLED")
-Manager:SetScript("OnEvent", function(_, event, ...)
-if event == "COMBAT_LOG_EVENT_UNFILTERED" then
---[2026-10-20 M7修复: isOffHand参数位置按子事件区分(retail CLEU签名, CombatLogGetCurrentEventInfo含时间戳):
--- SWING_DAMAGE第21位(amount@12,overkill,school,resisted,blocked,absorbed,critical,glancing,crushing,isOffHand),
--- SWING_MISSED第13位(missType@12,isOffHand). 原统一取第24位恒nil→副手挥砍也刷新主手挥砍计时]
-local subEvent = select(2, CombatLogGetCurrentEventInfo())
-if subEvent ~= "SWING_DAMAGE" and subEvent ~= "SWING_MISSED" then return end
-local srcGUID = select(4, CombatLogGetCurrentEventInfo())
-if srcGUID ~= UnitGUID("player") then return end
-local isOffHand
-if subEvent == "SWING_DAMAGE" then
-isOffHand = select(21, CombatLogGetCurrentEventInfo())
-else
-isOffHand = select(13, CombatLogGetCurrentEventInfo())
-end
-if not isOffHand then
-SwingTimer.lastSwing = GetTime()
-SwingTimer.pauseTotal = 0
-SwingTimer.isPaused = false
-end
-elseif event == "UNIT_SPELLCAST_START" then
-if ... == "player" then
-SwingTimer.isPaused = true
-end
-elseif event == "UNIT_SPELLCAST_STOP" or event == "UNIT_SPELLCAST_INTERRUPTED" then
-if ... == "player" then
-SwingTimer.isPaused = false
-end
-elseif event == "PLAYER_REGEN_ENABLED" then
-SwingTimer.lastSwing = GetTime()
-SwingTimer.pauseTotal = 0
-SwingTimer.isPaused = false
-end
-end)
-
-local function hasFear()
---[2026-10-10 Bug修复: C_LossOfControl为时光服魔改API, 若客户端缺失会每帧崩溃; 加守卫降级为false(不恐惧)]
-if not C_LossOfControl or not C_LossOfControl.GetActiveLossOfControlDataCountByUnit then return false end
-local count = C_LossOfControl.GetActiveLossOfControlDataCountByUnit("player") or 0
-for i = 1, count do
-local data = C_LossOfControl.GetActiveLossOfControlDataByUnit("player", i)
-if data and data.locType and data.locType == "FEAR" then
-return true
-end
-end
-return false
-end
-
-local function TargetIsCasting()
-local name, _, _, _, _, _, _, notInterruptible = UnitCastingInfo("target")
-if name and not notInterruptible then
-return true
-end
-local channelName, _, _, _, _, _, notInterruptible2 = UnitChannelInfo("target")
-if channelName and not notInterruptible2 then
-return true
-end
-return false
-end
-
-local function getNearbyCount()
-
-return Engine.getAOECount()
-end
-
-local function APLCallback_FuryWarrior()
-
-local inCombat = UnitAffectingCombat("player")
-
-if not inCombat then
-dwUsed = false
-end
-
-local win = (tonumber(GetCVar("SpellQueueWindow")) or 400)/1000
-local gcdRemain = HGD_getSpellCD(61304) or 0
-local function cd(id)
-return HGD_cdOf(id, gcdRemain)
-end
-local rage = UnitPower("player", 1) or 0
-local hp = getHPPercent("target")
-
-local intoCleaveMode = (getNearbyCount() >= 2)
-
-local hasBS = (math.max(0, (HGD_getBuff("player", S.Bloodsurge, "HELPFUL|PLAYER") or 0) - gcdRemain) > 0)
---[2026-11-04 清单对齐: 猝死proc检测(仿武器战写法), 桥接第2返回值为层数]
-local sdDur, sdStacks = HGD_getBuff("player", S.SuddenDeath, "HELPFUL|PLAYER")
-local hasSD = (math.max(0, (sdDur or 0) - gcdRemain) > 0)
-sdStacks = sdStacks or 0
-local isBoss = ((HuaGuDuo.Engine.inEncounter() or IsResting()) and (UnitLevel("target") == -1 or UnitLevel("target") > 80))
-local inMeleeRange = (IsSpellInRange("嗜血", "target") == 1)
-
-local bt = cd(S.Bloodthirst)
-local ww = cd(S.Whirlwind)
-local rk = cd(S.Recklessness)
-local ic = cd(S.Intercept)
-local ht = cd(S.HeroicThrow)
-local br = cd(S.Bloodrage)
-local bz = cd(S.BerserkerRage)
-local dw = cd(S.DeathWish)
-local st = cd(S.ShatteringThrow)
-local pm = cd(S.Pummel)
-
-if not dwUsed and dw > 90 then
-dwUsed = true
-end
-
-if not inCombat and not inMeleeRange and GetShapeshiftForm() == 1 and (IsSpellInRange("冲锋", "target") == 1) then
-local chargeCD = cd(S.Charge)
-if chargeCD <= win then
-return S.Charge
-end
-end
-
-if GetShapeshiftForm() ~= 3 then
-return 2458
-end
-
---[2026-11-21 校准: 战斗怒吼维护(buff剩余<=3s且无CD时优先补)]
-if (HGD_getBuff("player", 47436, "HELPFUL") or 0) <= 3 and cd(47436) <= win then
-return 47436
-end
-
-if not UnitExists("target") or UnitIsDeadOrGhost("target") then
-return 6603
-end
-
-if HGDParam.config.autoPummel and inMeleeRange and pm <= 0 and rage >= 10 and TargetIsCasting() then
-return S.Pummel
-end
-
-if rage < 70 and br <= win then
-return S.Bloodrage
-end
-
-if bz <= win and hasFear() then
-return S.BerserkerRage
-end
-
-if ic <= win and rage >= 10 and not inMeleeRange and (IsSpellInRange("拦截", "target") == 1) then
-return S.Intercept
-end
-
---[2026-10-13 #4倒置修复: 碎裂投掷上移至英勇投掷之前(对齐参考 爆发与旋风组>收尾组);
--- 原结构脱近战位时先英勇投掷再碎裂]
---[2026-11-04 清单对齐: 碎裂投掷对齐爆发, 仅死亡之愿/鲁莽激活中推荐(10秒团队增伤窗口)]
-local dwActive = (HGD_getBuff("player", "死亡之愿", "HELPFUL|PLAYER") or 0) > 0
-local rkActive = (HGD_getBuff("player", "鲁莽", "HELPFUL|PLAYER") or 0) > 0
-if HGDParam.config.autoBurst and isBoss and st <= win and (dwActive or rkActive) and (math.max(0, (HGD_getDebuff("target", S.ShatteringThrow, "HARMFUL") or 0) - gcdRemain) <= 0) and rage >= 25 then
-return S.ShatteringThrow
-end
-
-if isBoss and ht <= win and not inMeleeRange then
-return S.HeroicThrow
-end
-
-if HGDParam.config.autoBurst and isBoss and inMeleeRange then
-
-if dw <= win and not dwUsed
-and ((GetNumGroupMembers() < 2) or ((HGD_getBuff("player", 2825, "HELPFUL") or 0) > 0) or ((HGD_getBuff("player", 32182, "HELPFUL") or 0) > 0)) then
-return S.BURST_MACRO_ID
-end
-
-if dwUsed and rk <= win then
-return S.Recklessness
-end
-
-if (HGD_getItemCD(10) <= 0) then
-return -112
-end
-
-if HGDParam.config.autoBomb
-and ((GetItemCount(41119) > 0 and HGD_getItemCD(41119) <= 0)
-or (GetItemCount(42641) > 0 and HGD_getItemCD(42641) <= 0)) then
-return -100
-end
-end
-
-local function autoSelectSpell(id)
---[2026-11-01 装备自适应: 根据急速调整英勇打击/顺劈斩怒气阈值]
-local haste = Engine.getHastePercent() or 0
-local rageThreshold = 45 - math.floor(haste / 5)
-rageThreshold = math.max(30, rageThreshold)
-if rage >= rageThreshold then
-if intoCleaveMode then
-return -200000 - id
-else
-return -100000 - id
-end
-end
-return id
-end
-
-local SwingRemain = getSwingRemain()
-local function scorePick()
-local best, bestScore = 6603, -1
-local function consider(id, score, useAuto)
-if score > bestScore then best, bestScore = id, score end
-end
-
-if bt <= win then
-consider(S.Bloodthirst, 800, true)
-end
-
-if ww <= win and bt > win then
-consider(S.Whirlwind, 750, true)
-end
-
-if hasBS and bt > win and ww > win then
-consider(S.Slam, 700, true)
-end
-
---[2026-11-01 装备自适应: 放宽Execute条件 - 高装等时更早使用斩杀]
-local gearScore = Engine.getGearScore() or 0
-local executeRageThreshold = 60
-local executeCDThreshold = 1.5
-if gearScore > 250 then
-executeRageThreshold = 45
-executeCDThreshold = 1.0
-elseif gearScore > 225 then
-executeRageThreshold = 50
-executeCDThreshold = 1.2
-end
-
-if hp < 20 and not hasBS and bt >= executeCDThreshold and ww >= executeCDThreshold and rage >= executeRageThreshold then
-consider(S.Execute, 650, true)
-end
-
---[2026-11-04 清单对齐: 猝死proc存在时斩杀提分至850(高于嗜血800), 不设bt/ww冷却门槛;
--- 嗜血与斩杀同就绪时hasSD斩杀优先, 两层机制允许先嗜血后立即斩杀不丢斩杀]
-if hasSD and rage >= 15 then
-consider(S.Execute, 850, true)
-end
-
-if rage < 30 and SwingRemain < 0.3 then
-if IsCurrentSpell(S.HeroicStrike) or IsCurrentSpell(S.Cleave) then
-return -6603
-else
-return 6603
-end
-end
-
---[2026-10-11 v3.0 英勇打击/顺劈斩怒气阈值修正: WotLK英勇打击耗15怒(非12),
--- 原阈值rage>=12会导致12-14怒时推荐后fizzle→卡死连击. 顺劈斩耗20怒]
-if rage >= 15 and not intoCleaveMode and SwingRemain >= 0.3 then
-if not IsCurrentSpell(S.HeroicStrike) then
-consider(S.HeroicStrike, 500, false)
-end
-end
-
-if rage >= 20 and intoCleaveMode and SwingRemain >= 0.3 then
-if not IsCurrentSpell(S.Cleave) then
-consider(S.Cleave, 450, false)
-end
-end
-if best == 6603 then return 6603 end
-if best == S.HeroicStrike or best == S.Cleave then return best end
-return autoSelectSpell(best)
-end
-return scorePick()
-end
-
-HuaGuDuo.APL_FuryWarrior = {
-enabled = true,
-ActionList = ActionList,
-Callback = APLCallback_FuryWarrior,
-Name = "狂怒战士",
-config = config,
-Specials = {},
-key = "WARRIOR:FURY",
-debug = function() return "狂怒战士" end,
-}
+HuaGuDuo.APL_Fury.key = "WARRIOR:FURY"
 HuaGuDuo.APLs = HuaGuDuo.APLs or {}
 HuaGuDuo.APLs.WARRIOR = HuaGuDuo.APLs.WARRIOR or {}
-HuaGuDuo.APLs.WARRIOR.FURY = HuaGuDuo.APL_FuryWarrior
-return HuaGuDuo.APL_FuryWarrior
-
+HuaGuDuo.APLs.WARRIOR.FURY = HuaGuDuo.APL_Fury
+return HuaGuDuo.APL_Fury

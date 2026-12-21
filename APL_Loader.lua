@@ -28,9 +28,14 @@ HuaGuDuo.BurstDefs = {
 ["ROGUE:SUBTLETY"] = { {"autoBurst","暗影爆发"} },
 ["DRUID:BALANCE"] = { {"ForceOfNature","自然之力"}, {"Innervate","激活"}, {"Starfall","星辰坠落"} },
 ["DRUID:FERAL"] = { {"autoFirstBerserk","狂暴"} },
+["DRUID:GUARDIAN"] = { {"autoBurst","守护爆发"} },
+["DRUID:RESTORATION"] = {},
 ["PRIEST:SHADOW"] = { {"autoBurst","暗影爆发"}, {"auto_shadow_fiend","暗影魔"} },
 ["SHAMAN:ELEMENTAL"] = { {"auto_burst","元素掌握"}, {"auto_volcano","火山"} },
 ["SHAMAN:ENHANCEMENT"] = { {"useFeralSpirit","野性之魂"} },
+["MONK:BREWMASTER"] = { {"autoBurst","酒仙爆发(壮胆酒/迷踪酒)"} },
+["MONK:WINDWALKER"] = { {"autoBurst","踏风爆发(风火雷电/白虎)"} },
+["MONK:MISTWEAVER"] = { {"autoBurst","织雾爆发(雷光聚神茶)"} },
 
 ["DEATHKNIGHT:BLOOD"] = {},
 ["PALADIN:HOLY"] = {},
@@ -43,11 +48,6 @@ HuaGuDuo.BurstDefs = {
 HuaGuDuo.DecisionMap = {
 
 autoInterrupt = { "自动打断", true },
---[2026-11-24 法师决策字段本地化: 原动态开关直接显示英文 key, 补中文映射.]
-autoBinglengxuemai = { "冰冷血脉", true },
-autoFirstBurst = { "首轮爆发", true },
-autoJingxiang = { "镜像", true },
-autoJisulengque = { "急速冷却", true },
 autoKick = { "自动脚踢", true },
 autoPummel = { "自动拳击", true },
 auto_windshear = { "自动风剪", true },
@@ -60,8 +60,6 @@ smart_chainlightning = { "闪电链AOE", true },
 autoBomb = { "工程炸弹", false },
 
 enableSealTwisting = { "圣印舞", false },
---[2026-11-24 文案本地化: 惩戒 enableDivinePrayer 原显示英文 key, 补中文映射; 对应引导技能"祈求圣光".]
-enableDivinePrayer = { "祈求圣光", true },
 autoMetaUtility = { "恶魔变形工具", false },
 useDeathCoil = { "死亡缠绕", true },
 usePestilence = { "传染", true },
@@ -125,6 +123,8 @@ ROGUE = {
 DRUID = {
 ["平衡"] = "BALANCE",
 ["野性战斗"] = "FERAL",
+["野性"] = "FERAL",
+["守护"] = "GUARDIAN",
 ["恢复"] = "RESTORATION",
 },
 WARLOCK = {
@@ -136,6 +136,12 @@ MAGE = {
 ["奥术"] = "ARCANE",
 ["火焰"] = "FIRE",
 ["冰霜"] = "FROST",
+},
+MONK = {
+["酒仙"] = "BREWMASTER",
+["酿酒"] = "BREWMASTER",
+["踏风"] = "WINDWALKER",
+["织雾"] = "MISTWEAVER",
 },
 }
 
@@ -150,6 +156,7 @@ ROGUE = "ASSASSINATION",
 DRUID = "BALANCE",
 WARLOCK = "DEMONOLOGY",
 MAGE = "FROST",
+MONK = "WINDWALKER",
 }
 
 function APLLoader.GetDefaultSpecKey()
@@ -166,63 +173,71 @@ local SPEC_SPELLS = {
 PALADIN = {
 --[2026-10-11 专精识别修复: 原特征技能(35395十字军打击/23922战士盾牌猛击/20473圣光术)
 -- 全是全职业通学或错误ID, pairs遍历顺序导致奶骑/防骑被误判. 改用专精独占天赋技能]
-["惩戒"] = { 53385 },  -- 神圣风暴(惩戒51点天赋)
-["防护"] = { 48952 },  -- 神圣之盾(防护天赋)
-["神圣"] = { 53563 },  -- 圣光道标(神圣51点天赋)
+--[熊猫人 5.5.4: 追加各专精真实特征技能ID, 与旧ID并集, 两代客户端都能认]
+["惩戒"] = { 53385, 85256 },  -- 神圣风暴 / 十字军打击(惩戒)
+["防护"] = { 48952, 53600, 31935 },  -- 神圣之盾 / 正义盾击 / 复仇者之盾
+["神圣"] = { 53563, 82326 },  -- 圣光道标 / 圣光术(神圣)
 },
 WARRIOR = {
-["武器"] = { 47486 },
-["狂怒"] = { 23881 }, --[2026-10-08 v0.2 Bug修复: 天赋页名修正]
+["武器"] = { 47486, 12294 },  -- 致死打击
+["狂怒"] = { 23881, 23881 }, --[2026-10-08 v0.2 Bug修复: 天赋页名修正]
 ["狂暴"] = { 23881 },
-["防护"] = { 47498 },
+["防护"] = { 47498, 23922 },  -- 盾牌猛击
 },
 HUNTER = {
-["野兽控制"] = { 19574 },
-["射击"] = { 53209 },
-["生存"] = { 60053 },
+["野兽控制"] = { 19574, 217200 },  -- 狂野怒火 / 杀戮命令
+["射击"] = { 53209, 56641 },  -- 奇美拉射击 / 瞄准射击
+["生存"] = { 60053, 53301 },  -- 爆炸射击
 },
 DEATHKNIGHT = {
 --[2026-10-20 H1修复: 原特征49998死亡打击为DK三系通学技能, pairs随机序下冰/邪DK
 -- 会被误判为鲜血. 改用鲜血专精独占天赋技能: 49028符文刃舞(51点)+55050心脏打击(鲜血树)]
-["鲜血"] = { 49028, 55050 },
-["冰霜"] = { 55268 },
-["邪恶"] = { 55271 },
+["鲜血"] = { 49028, 55050, 49028 },
+["冰霜"] = { 55268, 49184 },  -- 冰霜打击 / 凛风冲击
+["邪恶"] = { 55271, 55090 },  -- 天灾打击
 },
 SHAMAN = {
 --[2026-10-11 奶萨误判为元素修复: 原特征技能(60043烈焰震击/17364风怒武器)是全职业通学
 -- 技能, 任何萨满都命中"元素"条目→奶萨/增强萨被误判为元素. 改用专精独占天赋技能:
 -- 元素51点雷霆风暴/增强51点野性之魂/恢复激流+大地之盾]
-["元素"] = { 59159, 51490 },  -- 雷霆风暴(元素51点天赋, 含低rank兜底)
-["增强"] = { 51533 },  -- 野性之魂(增强51点天赋)
+["元素"] = { 59159, 51490, 51505 },  -- 雷霆风暴 / 熔岩爆裂(元素)
+["增强"] = { 51533, 17364 },  -- 野性之魂 / 风暴打击
 ["恢复"] = { 61301, 49284, 61295, 974 },  -- 激流/大地之盾(恢复天赋, 含低rank兜底)
 },
 PRIEST = {
-["戒律"] = { 53007 },
-["神圣"] = { 47788 },
-["暗影"] = { 48160 },
+["戒律"] = { 53007, 47540 },  -- 忏悔 / 苦修
+["神圣"] = { 47788, 596 },  -- 守护之魂 / 圣言术:宁
+["暗影"] = { 48160, 34914 },  -- 心灵震爆 / 吸血鬼之触(暗影)
 },
 ROGUE = {
-["刺杀"] = { 48666 },
-["战斗"] = { 13877 },
-["敏锐"] = { 51713 },
+["刺杀"] = { 48666, 1329 },  -- 毁伤
+["战斗"] = { 13877, 13750 },  -- 剑刃乱舞 / 冲动
+["敏锐"] = { 51713, 53 },  -- 暗影之舞 / 背刺
 },
 DRUID = {
-["平衡"] = { 53201 },
-["野性战斗"] = { 50334 },
-["恢复"] = { 18562, 33891 },
+["平衡"] = { 53201, 78674 },  -- 星辰坠落 / 枭兽形态
+["野性战斗"] = { 50334, 22568 },  -- 狂暴 / 凶猛撕咬
+["野性"] = { 50334, 33876 },
+["守护"] = { 5487, 1126, 16979 },  -- 熊形态 / 精灵之火(野性) / 冲锋
+["恢复"] = { 18562, 33891 },  -- 迅捷治愈 / 生命之树
 },
 WARLOCK = {
 --[2026-10-21 专精识别修复: 原特征48193非痛苦可学技能, IsSpellKnown恒false→痛苦专精识别
--- 静默降级到天赋页回退(登录早期易失败). 改用痛苦51点天赋鬼影缠身48181(实测注册确认),
+-- 静默降级到天赋页回退(登录早期易失败). 改用痛苦51点天赋鬼影缠身48181(Hekili注册确认),
 -- 痛苦无常最高级47843作兜底]
-["痛苦"] = { 48181, 47843 },
-["恶魔学识"] = { 47241 },
-["毁灭"] = { 59172 },
+["痛苦"] = { 48181, 47843, 30108 },  -- 鬼影缠身 / 痛苦无常
+["恶魔学识"] = { 47241, 111771 },  -- 恶魔变形 / 古尔丹之手
+["毁灭"] = { 59172, 50796 },  -- 混乱之箭 / 燃烧
 },
 MAGE = {
-["奥术"] = { 42897 },
-["火焰"] = { 11129 },
-["冰霜"] = { 44572 },
+["奥术"] = { 42897, 44425 },  -- 奥术冲击 / 奥术弹幕
+["火焰"] = { 11129, 133 },  -- 燃烧 / 炎爆术
+["冰霜"] = { 44572, 44614 },  -- 深度冻结 / 寒冰箭?(霜火之箭)
+},
+MONK = {
+["酒仙"] = { 115181, 115308 },  -- 火焰之息 / 迷踪酒
+["踏风"] = { 107428, 116740 },  -- 旭日东升踢 / 虎眼酒
+["织雾"] = { 115151, 115294 },  -- 复苏之雾 / 法力茶
 },
 }
 
@@ -236,9 +251,10 @@ DEATHKNIGHT = { "鲜血", "冰霜", "邪恶" },
 SHAMAN = { "元素", "增强", "恢复" },
 PRIEST = { "戒律", "神圣", "暗影" },
 ROGUE = { "刺杀", "战斗", "敏锐" },
-DRUID = { "平衡", "野性战斗", "恢复" },
+DRUID = { "平衡", "野性", "守护", "恢复" },
 WARLOCK = { "痛苦", "恶魔学识", "毁灭" },
 MAGE = { "奥术", "火焰", "冰霜" },
+MONK = { "酒仙", "踏风", "织雾" },
 }
 
 function APLLoader.GetSpecNameByGroup(group)
@@ -308,8 +324,31 @@ end
 return nil
 end
 
+--[熊猫人 5.5.4 专精识别: GetSpecialization/GetSpecInfo 返回权威 specID, 一次即可定专精,
+-- 比靠天赋页点数/特征技能稳; 时光服无此 API 时返回 nil, 自动走下方旧路径]
+function APLLoader.GetSpecKeyByAPI()
+local E = HuaGuDuo.Expansion
+if not E or not E.GetSpecIndex then return nil end
+local idx = E.GetSpecIndex()
+if not idx then return nil end
+local specID = E.GetSpecInfo and E.GetSpecInfo(idx)
+if not specID then return nil end
+local key = E.GetSpecKeyByID(specID)
+if not key then return nil end
+local cls, tok = key:match("^(.-):(.*)$")
+if cls and tok and HuaGuDuo.APLs and HuaGuDuo.APLs[cls] and HuaGuDuo.APLs[cls][tok] then
+return key
+end
+return nil
+end
+
 function APLLoader.GetSpecKeyForGroup(group)
 local class = APLLoader.GetClassToken()
+local active = APLLoader.GetActiveGroup()
+if group == nil or group == active then
+local apiKey = APLLoader.GetSpecKeyByAPI()
+if apiKey then return apiKey end
+end
 local specName = APLLoader.GetSpecNameByGroup(group)
 if class == "" or not specName then return nil end
 local map = SPEC_MAP[class]
@@ -330,7 +369,7 @@ end
 return 1
 end
 
---[2026-11-01 校准: 天赋页点数(指纹二级权重)——按页名与专精名互相包含匹配,
+--[2026-11-01 BDPVE校准: 天赋页点数(指纹二级权重)——按页名与专精名互相包含匹配,
 -- 与GetSpecNameByGroup口径一致; API未就绪/无点数时返回0, 不影响主判定]
 local function specTalentPoints(specName, group)
 if not (GetNumTalentTabs and GetTalentTabInfo) then return 0 end
@@ -366,7 +405,7 @@ if E and E.isKnownSpell then return E.isKnownSpell(spellID) end
 return IsSpellKnown(spellID)
 end
 
---[2026-11-01 校准: 专精识别改为"天赋点数+特征技能"指纹加权.
+--[2026-11-01 BDPVE校准: 专精识别改为"天赋点数+特征技能"指纹加权(对标BDPVE 20_Registry).
 -- 原实现对非法/骑/德职业用 pairs 遍历特征表, 命中即返回: 混合天赋/多特征技能同时可学时
 -- 结果取决于哈希遍历顺序, 同一角色可能在不同登录/不同Lua状态下识别成不同专精.
 -- 现改为: 以天赋页点数为主权重(切专精瞬间即可判定, 不依赖技能书别名索引是否已刷新),
@@ -426,6 +465,8 @@ return nil
 end
 
 function APLLoader.GetSpecKey()
+local apiKey = APLLoader.GetSpecKeyByAPI()
+if apiKey then return apiKey end
 local class = APLLoader.GetClassToken()
 local specName = APLLoader.GetSpecName()
 --[2026-10-20 导入修复: 特征技能识别失败(专精独占天赋技能未解锁——如惩戒51点神圣风暴/奶骑51点圣光道标,
@@ -441,6 +482,16 @@ end
 
 function APLLoader.Select()
 local class = APLLoader.GetClassToken()
+
+--[熊猫人 5.5.4: 优先走 GetSpecialization 权威 specID]
+local apiKey = APLLoader.GetSpecKeyByAPI()
+if apiKey then
+local cls, tok = apiKey:match("^(.-):(.*)$")
+if cls and tok and HuaGuDuo.APLs and HuaGuDuo.APLs[cls] and HuaGuDuo.APLs[cls][tok] then
+HuaGuDuo.APL = HuaGuDuo.APLs[cls][tok]
+return HuaGuDuo.APL, tok
+end
+end
 
 local specName = APLLoader.GetSpecNameByGroup(APLLoader.GetActiveGroup())
 if not specName then specName = APLLoader.GetSpecName() end
@@ -526,7 +577,7 @@ print(" GetSpecKey=" .. tostring(APLLoader.GetSpecKey()))
 print(" 循环挂载=" .. (HuaGuDuo.APL and "已挂载" or "未挂载"))
 end
 
---[2026-10-21 登录时序加固: 加载期Select全程pcall——登录早期专精识别API
+--[2026-10-21 登录时序加固(移植自跟随版): 加载期Select全程pcall——登录早期专精识别API
 -- (IsSpellKnown/天赋页)未就绪时若抛错, 会中断本文件加载导致HuaGuDuo.APLLoader不存在,
 -- UI周期Check静默空转、整插件只能/reload恢复; pcall兜底后即使本次失败,
 -- 登录后由UI.lua的2秒周期APLLoader.Check自愈重选]
@@ -569,9 +620,13 @@ end
 end
 
 local sgF = CreateFrame("Frame")
-sgF:RegisterEvent("ACTIVE_TALENT_GROUP_CHANGED")
-sgF:SetScript("OnEvent", function(self, ev)
+--[2026-11-02 熊猫人移植: 现代客户端的专精切换事件是 PLAYER_SPECIALIZATION_CHANGED,
+-- 旧的 ACTIVE_TALENT_GROUP_CHANGED 可能不存在。两个都按存在性检测注册]
+pcall(sgF.RegisterEvent, sgF, "ACTIVE_TALENT_GROUP_CHANGED")
+pcall(sgF.RegisterEvent, sgF, "PLAYER_SPECIALIZATION_CHANGED")
+sgF:SetScript("OnEvent", function(self, ev, unit)
 
+if unit and unit ~= "player" then return end
 HuaGuDuo._skipCheckUntil = GetTime() + 3
 local group = APLLoader.GetActiveGroup()
 
@@ -606,7 +661,7 @@ local rtF = CreateFrame("Frame")
 rtF:RegisterEvent("PLAYER_LOGIN")
 rtF:SetScript("OnEvent", function(self, ev)
 self:UnregisterEvent(ev)
---[2026-10-21 登录时序加固: PLAYER_LOGIN重选同样pcall兜底,
+--[2026-10-21 登录时序加固(移植自跟随版): PLAYER_LOGIN重选同样pcall兜底,
 -- 防登录早期天赋/法术数据未就绪时PreloadSpecGroups/Select抛错丢失重选机会]
 pcall(function()
 APLLoader.PreloadSpecGroups()

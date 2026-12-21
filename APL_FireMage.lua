@@ -1,231 +1,182 @@
-
+--[[
+  火焰法师 Fire APL (MoP 5.5.4 / 深调优: 统一走公共判定层 HGD_APLUtil)
+  循环来源: 5.5.4数据/MAGE.md §二 + 社区模板/MageFire.lua
+  优先级: 炽热急速瞬发炎爆 -> 燃烧(炎爆落地后点燃池峰值) -> 热力迸发炼狱冲击
+          -> 活体炸弹按爆炸节奏补 -> 多目标烈焰风暴/炼狱冲击传染 -> 火球填充
+  燃烧口径: 不在"有热力迸发"时开; 仅在"炽热急速炎爆已落地且炽热急速已消耗"的窗口开,
+           再用炼狱冲击传染炸弹, 与手打点燃池节奏一致。
+]]
 
 HuaGuDuo = HuaGuDuo or {}
 local HuaGuDuo = HuaGuDuo
-if HuaGuDuo.APL_FireMage then return HuaGuDuo.APL_FireMage end
-
-local config = { autoBurst = true, useFrostfire = false, SmartAOE = true, autoInterrupt = true }
-local HGDParam = { config = config }
-local hgd_env = { config = config }
+if HuaGuDuo.APL_Fire then return HuaGuDuo.APL_Fire end
 
 local Engine = HuaGuDuo.Engine
+local U = HuaGuDuo.APLUtil
 
---[2026-11-01 装备自适应: 根据急速/装备等级动态调整阈值]
-local function getAdaptiveAOEThreshold(base)
-local haste = Engine.getHastePercent() or 0
-local gearScore = Engine.getGearScore() or 0
-local reduction = haste / 100 * 0.25
-if gearScore > 250 then reduction = reduction + 0.15 end
-return math.max(2, math.floor(base * (1 - reduction)))
+local config = {
+    autoBurst = true,    -- 燃烧爆发总开关
+    useScorchMoving = true, -- 移动时灼烧补易伤
+}
+
+local HGDParam = { config = config }
+
+-- 阈值常量(文件内常量, 不新增用户开关)
+local PYRO_LAND     = 0.8   -- 瞬发炎爆落地约 0.8s(GCD 内)
+local COMBUST_WIN   = 3.0   -- 炎爆落地后燃烧窗口(超时视为点燃池已衰)
+local BOMB_DURATION = 12    -- 活体炸弹持续
+local BOMB_TICKS    = 12    -- 活体炸弹跳刀(每 1s 一跳)
+local BOMB_TAIL     = 0.5   -- 只允许到期爆炸后的 0.5s 内补(禁止覆盖爆炸伤害)
+local AOE_FLAME     = 4     -- 4+ 目标烈焰风暴
+local AOE_SPREAD    = 2     -- 2+ 目标炼狱冲击传染
+
+-- 技能ID (5.5.4数据/MAGE.md §二 + hekili MageFire.lua)
+local SpellId = {
+    Fireball     = 133,    -- 火球术
+    Pyroblast    = 11366,  -- 炎爆术
+    Scorch      = 2948,   -- 灼烧
+    FireBlast   = 2136,  -- 火焰冲击
+    Combustion  = 11129,  -- 燃烧
+    LivingBomb  = 44457,  -- 活体炸弹
+    DragonsBreath = 31661, -- 龙息术
+    Flamestrike = 2120,    -- 烈焰风暴 (多目标)
+    InfernoBlast = 108853, -- 炼狱冲击 (热力迸发转炽热急速, 多目标传染DoT)
+}
+
+local AuraId = {
+    HotStreak   = 48108,  -- 炽热急速 玩家Buff (下一炎爆瞬发) (社区模板实证)
+    HeatingUp   = 48107,  -- 热力迸发 玩家Buff (社区模板实证; research标48109)
+    LivingBombDot = 44457,
+    CombustionDot = 11129,
+}
+
+-- 爆发宏 (§3 模板)
+local burstDb = HuaGuDuoDB
+local burstMacroOn = not (burstDb and burstDb.autoBurst == false)
+local BurstMacroBody = "/cqs\n"
+if burstMacroOn then
+    BurstMacroBody = BurstMacroBody .. "/cast 燃烧\n"
 end
-
-local BurstMacroID = 9990001
-local BurstMacro = "/cqs\\n/cast 燃烧\\n"..HuaGuDuo.Engine.getBurstDynamicPart().."/cqs"
+BurstMacroBody = BurstMacroBody .. HuaGuDuo.Engine.getBurstDynamicPart() .. "/cqs"
 
 local ActionList = {
-{ 11129, "macro", "/cast 燃烧", GetSpellTexture("燃烧") },
-{ 55342, "macro", "/cast 镜像", GetSpellTexture("镜像") },
-{ 55360, "macro", "/cast 活动炸弹", GetSpellTexture("活动炸弹") },
---[2026-10-13 APL校准: 42859/42873条目ID与宏交叉错位拨正(灼烧=42859, 火焰冲击=42873); 注意Executor对无括号无换行的/cast宏会降级为按row[1]的ID施放, 旧错位ID导致推荐灼烧实际施放火焰冲击、反之亦然]
-{ 42859, "macro", "/cast 灼烧", GetSpellTexture("灼烧") },
---[2026-11-03 技能标错修复: 炎爆术原填42832, 客户端DBC中42832=火球术(rank13), 炎爆术=42891; ID错位会导致canUse/冷却判定落到火球术]
-{ 42891, "macro", "/cast 炎爆术", GetSpellTexture("炎爆术") },
-{ 42833, "macro", "/cast 火球术", GetSpellTexture("火球术") },
---[2026-11-03 技能标错修复: 客户端名称为"霜火之箭"(47610), 旧名"冰霜火球"不存在→/cast失败]
-{ 47610, "macro", "/cast 霜火之箭", GetSpellTexture("霜火之箭") },
-{ 42873, "macro", "/cast 火焰冲击", GetSpellTexture("火焰冲击") },
---[2026-10-13 APL校准: 补AOE技能条目, 对齐mage/fire_aoe.apl; 烈焰风暴地面技能用[@cursor]直放]
-{ 42926, "macro", "/cast [@cursor] 烈焰风暴", GetSpellTexture("烈焰风暴") },
-{ 42950, "macro", "/cast 龙息术", GetSpellTexture("龙息术") },
-{ 42945, "macro", "/cast 冲击波", GetSpellTexture("冲击波") },
-{ 42921, "macro", "/cast 魔爆术", GetSpellTexture("魔爆术") },
-{ BurstMacroID, "macro", BurstMacro, GetSpellTexture("燃烧") },
---[2026-11-01 校准: 补齐缺失的打断技能(各专精统一ShouldInterrupt口径), 单rank技能]
-{ 2139, "spell", "法术反制" },
---[2026-11-21 校准: 火法维持熔岩护甲, 花咕朵此前无护甲行(冰法有)]
-{ 43046, "macro", "/cast 熔岩护甲", GetSpellTexture("熔岩护甲") },
-{ 6603, "macro", "/targetenemy [dead][noharm]\\n/startattack" },
+    { 9000001, "macro", BurstMacroBody, GetSpellTexture("燃烧") },
+    { SpellId.Combustion,  "spell", "燃烧" },
+    { SpellId.LivingBomb, "spell", "活体炸弹" },
+    { SpellId.Pyroblast,   "spell", "炎爆术" },
+    { SpellId.Scorch,      "spell", "灼烧" },
+    { SpellId.Flamestrike, "macro", "/cast [@cursor] " .. (GetSpellInfo(SpellId.Flamestrike) or "烈焰风暴") }, -- 地面指向技
+    { SpellId.InfernoBlast,"spell", "炼狱冲击" },
+    { SpellId.FireBlast,   "spell", "火焰冲击" },
+    { SpellId.Fireball,    "spell", "火球术" },
+    { 6603, "macro", "/startattack" },
 }
 
-local function APLCallback()
-local win = (tonumber(GetCVar("SpellQueueWindow")) or 400)/1000
-local GCD = HGD_getSpellCD(61304) or 0
-local isCombat = UnitAffectingCombat("player")
-local isMoving = GetUnitSpeed("player") > 0
-local hpPct = 100
-if UnitExists("target") then
-local chp = UnitHealth("target")
-local mhp = UnitHealthMax("target")
-if mhp > 0 then hpPct = math.floor((chp / mhp) * 1000) / 10 end
-end
-local targetDeadTime = HGD_getTargetDeadTime() or 999
-local isBoss = ((HuaGuDuo.Engine.inEncounter() or IsResting()) and (UnitLevel("target") == -1 or UnitLevel("target") > 80))
+-- 燃烧窗口状态: 记录"炽热急速炎爆"推荐时刻, 炎爆落地且炽热急速被消耗后才开燃烧
+local Combust = { pyroAt = 0 }
 
-local function remBuff(id)
-return math.max(0, (HGD_getBuff("player", id, "HELPFUL|PLAYER") or 0) - GCD)
-end
-local function remDebuff(id)
-return math.max(0, (HGD_getDebuff("target", id, "HARMFUL|PLAYER") or 0) - GCD)
-end
-local function cd(id)
-return HGD_cdOf(id, GCD)
+-- 活体炸弹: 只在爆炸后补(remain<=0 的边界), 用 dotRefresh 兜住判定口径
+local function bombNeedsRefresh()
+    if not U.known(SpellId.LivingBomb) then return false end
+    local remain = U.debuff(AuraId.LivingBombDot)
+    return remain <= BOMB_TAIL
+        and U.dotRefresh(remain, BOMB_DURATION, BOMB_TICKS, 0)
 end
 
---[2026-11-21 校准: 熔岩护甲维护(buff剩余<=3s且无CD时补, 30min长效不会战斗内反复刷)]
-if remBuff(43046) <= 3 and cd(43046) <= win then
-return 43046
+local function APLCallback_Fire()
+    if not U.targetValid() then return 6603 end
+
+    local hot     = U.buff(AuraId.HotStreak)
+    local heating = U.buff(AuraId.HeatingUp)
+    local lbRemain = U.debuff(AuraId.LivingBombDot)
+    local aoe     = U.aoe(30)
+    local now     = GetTime()
+
+    local NextSpellID = 6603
+
+    for i = 1, 1 do
+        -- 1) 炽热急速: 瞬发炎爆最高优先, 并记录落地时刻供燃烧窗口使用
+        if hot > 0 then
+            Combust.pyroAt = now
+            NextSpellID = SpellId.Pyroblast
+            break
+        end
+
+        -- 2) 燃烧: 仅"炎爆已落地 + 炽热急速已消耗"的点燃池峰值窗口开(走爆发宏)
+        if config.autoBurst and U.ready(SpellId.Combustion)
+           and Combust.pyroAt > 0
+           and (now - Combust.pyroAt) >= PYRO_LAND
+           and (now - Combust.pyroAt) <= COMBUST_WIN then
+            Combust.pyroAt = 0
+            NextSpellID = burstMacroOn and 9000001 or SpellId.Combustion
+            break
+        end
+
+        -- 3) 热力迸发: 炼狱冲击必爆转炽热急速(手打核心节奏)
+        if heating > 0 and U.known(SpellId.InfernoBlast) and U.ready(SpellId.InfernoBlast) then
+            NextSpellID = SpellId.InfernoBlast
+            break
+        end
+
+        -- 4) 活体炸弹: 到期爆炸后再补, 禁止提前覆盖
+        if bombNeedsRefresh() then
+            NextSpellID = SpellId.LivingBomb
+            break
+        end
+
+        -- 5) 多目标(4+): 烈焰风暴
+        if aoe >= AOE_FLAME then
+            NextSpellID = SpellId.Flamestrike
+            break
+        end
+
+        -- 6) 多目标(2~3): 炼狱冲击传染活体炸弹(炸弹已在场才传染)
+        if aoe >= AOE_SPREAD and lbRemain > 0
+           and U.known(SpellId.InfernoBlast) and U.ready(SpellId.InfernoBlast) then
+            NextSpellID = SpellId.InfernoBlast
+            break
+        end
+
+        -- 7) 移动: 灼烧(可移动施放) > 火焰冲击(天赋) > 灼烧兜底
+        if U.moving() then
+            if config.useScorchMoving then
+                NextSpellID = SpellId.Scorch
+            elseif U.known(SpellId.FireBlast) and U.ready(SpellId.FireBlast) then
+                NextSpellID = SpellId.FireBlast
+            else
+                NextSpellID = SpellId.Scorch
+            end
+            break
+        end
+
+        -- 8) 填充: 火球术
+        NextSpellID = SpellId.Fireball
+        break
+    end
+
+    return NextSpellID
 end
 
---[2026-11-01 校准: 目标可打断判定(ShouldInterrupt口径: 施法或引导且非免疫打断)]
-local function TargetIsCasting()
-local name, _, _, _, _, _, _, notInterruptible = UnitCastingInfo("target")
-if name and not notInterruptible then return true end
-local channelName, _, _, _, _, _, notInterruptible2 = UnitChannelInfo("target")
-if channelName and not notInterruptible2 then return true end
-return false
-end
-
-local hotStreak = remBuff(48108) > 0
---[2026-11-04 清单对齐: 火焰冲撞(Fireball!, 免费读条炎爆buff)检测, 按ID 48108经HGD_getBuff桥读取]
-local fireballProc = remBuff(48108) > 0
---[2026-11-24 回归修复: 活体炸弹双ID检测 — 本端"活动炸弹"实际施放/光环ID为44457,
--- 旧版只查55360, 客户端ID不一致时读不到DoT→每GCD重放炸弹并剪裁DoT(实测活动炸弹8次/剪裁12).
--- 两个ID取最大值, 两种客户端编号都成立]
-local livingBomb = math.max(remDebuff(55360), remDebuff(44457))
---[2026-10-13 APL校准: 灼烧debuff曾误用42873(火焰冲击ID), 作debuff恒0导致灼烧恒补]
---[2026-11-03 火球术不施放修复: 12873是旧版(TBC)火焰易伤ID, WotLK 3.3.5实际是22959;
---   ID查不到时灼烧永远"没叠易伤"→一直补灼烧、永远轮不到火球术. 主ID未命中(<=4)再按WotLK ID/名称兜底,
---   debuff已存在时只查一次, 避免每帧多次全光环扫描]
-local scald = remDebuff(12873)
-if scald <= 4 then
-local s = remDebuff(22959)
-if s > scald then scald = s end
-if scald <= 4 then
-s = remDebuff("强化灼烧")
-if s > scald then scald = s end
-if scald <= 4 then
-s = remDebuff("火焰易伤")
-if s > scald then scald = s end
-end
-end
-end
-
---[2026-11-03 火球术不施放修复: 没学霜火之箭时不能推荐47610, 否则推荐被canUse清空→界面卡住不出技能]
-local frostfireKnown = false
-do
-local rid = Engine.resolveID and Engine.resolveID(47610)
-if rid and rid > 0 then
-frostfireKnown = true
-elseif Engine.resolveIDByName and Engine.resolveIDByName("霜火之箭") then
-frostfireKnown = true
-end
-end
-
-if not isCombat or not UnitExists("target") or not UnitCanAttack("player", "target") or UnitIsDead("target") then
-if not isCombat and not IsMounted() then
-
-if cd(55342) <= win and hpPct < 90 then return 55342 end
-end
-
-if UnitExists("target") and UnitCanAttack("player", "target") and not UnitIsDead("target") then
-return 42833
-end
-return 6603
-end
-
-if HGDParam.config.autoInterrupt and cd(2139) <= win and TargetIsCasting() then return 2139 end
-
---[2026-11-24 回归修复: 自身正在读条活动炸弹时不再重复推荐炸弹 — 施法过程中DoT尚未落地,
--- 判据读不到炸弹→仍推荐炸弹, 客户端排队后落地瞬间重放一发(剪裁DoT). 读条期间返回NOOP避开.
--- 若客户端炸弹为瞬发则本分支永不触发, 无副作用]
-do
-local _, _, _, _, _, _, _, _, cId = UnitCastingInfo("player")
-if cId == 44457 or cId == 55360 then return 6603 end
-end
-
---[2026-11-04 清单对齐: 燃烧门控补全——炸弹不存在或剩余>3s(非快炸)且小括号(hotStreak)出现时才推荐燃烧宏]
-if HGDParam.config.autoBurst and isBoss and cd(BurstMacroID) <= win and targetDeadTime > 20
-and (livingBomb <= 0 or livingBomb > 3) and hotStreak then
-if HuaGuDuo.Engine.hasBurstReady({20599,20594,26297,20572,20554,33697,33702,28730},{10,13,14},{40211,40212,40093}) then return BurstMacroID end
-end
-
---[2026-10-13 APL校准: 补AOE分支, 对齐参考(炸弹维持>一触即燃瞬发烈焰风暴>龙息/冲击波>烈焰风暴维持dot>法术连击炎爆>魔爆填充); 双rank双dot简化为单rank, dot取42925/42926最大值]
-if HGDParam.config.SmartAOE and HuaGuDuo.Engine.getAOECount() >= getAdaptiveAOEThreshold(3) then
-local fsDot = math.max(remDebuff(42925), remDebuff(42926))
-local firestarter = remBuff(54741) > 0
-if livingBomb <= win and cd(55360) <= win and targetDeadTime > 12 then return 55360 end
-if firestarter and fsDot <= win and cd(42926) <= win then return 42926 end
-if fsDot <= win and cd(42950) <= win then return 42950 end
-if fsDot <= win and cd(42945) <= win then return 42945 end
-if fsDot <= 0 and not isMoving and cd(42926) <= win then return 42926 end
---[2026-11-04 清单对齐: 瞬发炎爆ID 42832→42891(42832=火球术rank13, resolveID误映射到火球术行)]
-if hotStreak and cd(42891) <= win then return 42891 end
-if cd(42921) <= win then return 42921 end
-end
-
-local function scorePick()
-local best, bestScore = 6603, -1
-local function consider(id, score)
-if score > bestScore then best, bestScore = id, score end
-end
-
---[2026-11-01 装备自适应: Molten Fury执行阶段 - 目标<20%时灼烧伤害翻倍, 优先使用]
-local isMoltenFury = hpPct < 20
-
-if livingBomb <= win and cd(55360) <= win then
-consider(55360, 800)
-end
-
-if hotStreak and cd(42891) <= win then
-consider(42891, 750)
-end
-
---[2026-11-04 清单对齐: 火焰冲撞buff存在时推荐读条炎爆(优先级仅次于瞬发炎爆)]
-if not isMoving and fireballProc and cd(42891) <= win then
-consider(42891, 740)
-end
-
-if isMoving and cd(42873) <= win then
-consider(42873, 700)
-end
-
---[2026-11-01 Molten Fury: 目标<20%时灼烧优先级大幅提升]
-if isMoltenFury and scald <= 4 and cd(42859) <= win then
-consider(42859, 720)
-elseif scald <= 4 then
-consider(42859, 650)
-end
-
-if cd(42833) <= win then
-if HGDParam.config.useFrostfire and frostfireKnown and cd(47610) <= win then
-consider(47610, 600)
-end
-consider(42833, 550)
-end
-return best
-end
-local pick = scorePick()
-if pick ~= 6603 then return pick end
---[2026-10-11 v3.0 兜底可施放性校验: 原代码无论火球术是否可施放都return 42833,
--- 导致GCD/施法期间持续推荐火球术→fizzle→卡死连击13. 改为按实际状态选择可施放的填充]
-if not isMoving and cd(42833) <= win then return 42833 end
-if isMoving and cd(42873) <= win then return 42873 end
-if UnitCastingInfo("player") or UnitChannelInfo("player") then return 6603 end
-if not isMoving and cd(42833) <= win then return 42833 end
-if isMoving and cd(42873) <= win then return 42873 end
-return 6603
-end
-
-HuaGuDuo.APL_FireMage = {
-enabled = true,
-ActionList = ActionList,
-Callback = APLCallback,
-Name = "火焰法师",
-config = config,
-Specials = { {BurstMacroID, "爆发(燃烧+饰品)", "auto"} },
+HuaGuDuo.APL_Fire = {
+    enabled = true,
+    ActionList = ActionList,
+    Callback = APLCallback_Fire,
+    Name = "火焰法师",
+    config = config,
+    Specials = {
+        { 9000001, "爆发(燃烧)", "auto" },
+    },
+    debug = function()
+        return string.format("炽热急速=%.1fs | 热力迸发=%.1fs | 炸弹=%.1fs | 燃烧CD=%.1fs | 炎爆落地=%.1fs",
+            U.buff(AuraId.HotStreak),
+            U.buff(AuraId.HeatingUp),
+            U.debuff(AuraId.LivingBombDot),
+            Engine.getSpellCD(SpellId.Combustion),
+            Combust.pyroAt > 0 and (GetTime() - Combust.pyroAt) or 0)
+    end,
 }
-HuaGuDuo.APL_FireMage.key = "MAGE:FIRE"
+HuaGuDuo.APL_Fire.key = "MAGE:FIRE"
 HuaGuDuo.APLs = HuaGuDuo.APLs or {}
 HuaGuDuo.APLs.MAGE = HuaGuDuo.APLs.MAGE or {}
-HuaGuDuo.APLs.MAGE.FIRE = HuaGuDuo.APL_FireMage
-return HuaGuDuo.APL_FireMage
+HuaGuDuo.APLs.MAGE.FIRE = HuaGuDuo.APL_Fire
+return HuaGuDuo.APL_Fire

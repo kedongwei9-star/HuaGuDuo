@@ -1,57 +1,61 @@
-## Interface: 38002
+## Interface: 50504
 ## Title: 花咕朵输出助手
-## Notes: 全职业全专精技能循环提示助手
-## Notes-zhCN: 全职业全专精技能循环提示助手
+## Notes: 熊猫人之谜怀旧服 5.5.4 全职业全专精技能循环提示助手（同步时光服 2026-11-04 更新；同步时光服4.5(2026-11-15)；并入时光服核心修复(2026-11-28)）
+## Notes-zhCN: 熊猫人之谜怀旧服 5.5.4 全职业全专精技能循环提示助手（同步时光服 2026-11-04 更新；同步时光服4.5(2026-11-15)；并入时光服核心修复(2026-11-28)）
 ## Author: 大咕咕
-## Version: 4.9.0
-# [2026-11-24] 版本 4.8.0 -> 4.9.0: Titanium Aurora UI/HUD 视觉升级(表现层), 老配置只补不改.
+## Version: 4.6.1-mop
 ## SavedVariables: HuaGuDuoDB
 ## IconTexture: Interface\AddOns\HuaGuDuo\HuaGuDuo.tga
-## OptionalDeps: LibCustomGlow-1.0
 
-# 2026-11-22 内嵌第三方库: 先 LibStub 后 LibCustomGlow, 锁 MINOR 25, 无库时代码降级为纹理闪烁
-Libs\LibStub\LibStub.lua
-Libs\LibCustomGlow-1.0\LibCustomGlow-1.0.lua
-
+HGD_Expansion.lua
 Engine.lua
 AuraQuery.lua
+HGD_HealerCore.lua
 HGD_BossLibrary.lua
 HGD_Mechanism.lua
 HGD_BurstPolicy.lua
-APL_RetPaladin.lua
-APL_ProtPaladin.lua
-APL_HolyPaladin.lua
-APL_ArmsWarrior.lua
-APL_FuryWarrior.lua
-APL_SurvivalHunter.lua
-APL_MarksmanHunter.lua
-APL_BMHunter.lua
+HGD_BehindFinder.lua
+HGD_APLUtil.lua
 APL_BloodDK.lua
 APL_FrostDK.lua
 APL_UnholyDK.lua
-APL_ElementalShaman.lua
-APL_EnhancementShaman.lua
-APL_RestoShaman.lua
-APL_ShadowPriest.lua
+APL_GuardianDruid.lua
+APL_FeralDruid.lua
+APL_BalanceDruid.lua
+APL_RestoDruid.lua
+APL_BMHunter.lua
+APL_MarksmanHunter.lua
+APL_SurvivalHunter.lua
+APL_ArcaneMage.lua
+APL_FireMage.lua
+APL_FrostMage.lua
+APL_BrewmasterMonk.lua
+APL_MistweaverMonk.lua
+APL_WindwalkerMonk.lua
+APL_HolyPaladin.lua
+APL_ProtPaladin.lua
+APL_RetPaladin.lua
 APL_DiscPriest.lua
+APL_HolyPriest.lua
+APL_ShadowPriest.lua
 APL_MutilateRogue.lua
 APL_CombatRogue.lua
 APL_SubRogue.lua
-APL_BalanceDruid.lua
-APL_FeralDruid.lua
-APL_RestoDruid.lua
+APL_ElementalShaman.lua
+APL_EnhancementShaman.lua
+APL_RestoShaman.lua
+APL_AfflictionWarlock.lua
 APL_DemoWarlock.lua
 APL_DestroWarlock.lua
-APL_FrostMage.lua
-APL_FireMage.lua
-APL_ArcaneMage.lua
-APL_AfflictionWarlock.lua
+APL_ArmsWarrior.lua
+APL_FuryWarrior.lua
 APL_ProtWarrior.lua
-APL_HolyPriest.lua
 APL_Loader.lua
-APL_ImportDecode.lua
+HGD_StringDecode.lua
 APL_Importer.lua
 Executor.lua
-HGD_HudModules.lua
-HGD_Glow.lua
+Shadow.lua
+HGD_Profiles.lua
+HGD_CDTimeline.lua
+HGD_APLEditor.lua
 UI.lua

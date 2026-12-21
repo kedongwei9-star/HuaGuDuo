@@ -11,6 +11,7 @@ local HuaGuDuo = HuaGuDuo
 if HuaGuDuo.BurstPolicy then return HuaGuDuo.BurstPolicy end
 
 local Engine = HuaGuDuo.Engine
+local Expansion = HuaGuDuo.Expansion
 local GetTime = GetTime
 local UnitExists = UnitExists
 local UnitIsDeadOrGhost = UnitIsDeadOrGhost
@@ -197,7 +198,16 @@ local function hasTrinketEquipped()
 end
 
 --单人不可能有团队爆发(嗜血/英勇/能量灌注), 此时该条件视为满足, 避免单人内容白等10秒
+--[2026-11-04 熊猫人适配: 5.5.4 现代引擎优先 IsInRaid/IsInGroup/GetNumGroupMembers,
+-- 旧 GetNumRaidMembers/GetNumPartyMembers 可能已移除; 原实现缺 API 时按单人处理,
+-- 会让团队副本里"等团队爆发"条件被误判满足, 策略在副本内失效]
 local function inGroup()
+    if IsInRaid and IsInRaid() then return true end
+    if IsInGroup and IsInGroup() then return true end
+    if GetNumGroupMembers then
+        local ok, v = pcall(GetNumGroupMembers)
+        if ok and (tonumber(v) or 0) > 1 then return true end
+    end
     local n = 0
     if GetNumPartyMembers then
         local ok, v = pcall(GetNumPartyMembers)
@@ -336,8 +346,7 @@ local function targetCasting(spellID)
         if sid == spellID then return true end
     end
     if UnitChannelInfo then
-        -- UnitChannelInfo 第8位=spellID(第9位是 isEmpowered); 读条(UnitCastingInfo)才是第9位
-        local _, _, _, _, _, _, _, sid = UnitChannelInfo(state.unit)
+        local _, _, _, _, _, _, _, _, sid = UnitChannelInfo(state.unit)
         if sid == spellID then return true end
     end
     return false
@@ -557,6 +566,7 @@ function M.ResetHold()
     state.holdStart = nil
     state.lastHold = false
     state.lastReason = ""
+    --[2026-11-15 同步4.5: 状态变更后作废爆发判定缓存(ResetCombat 走本函数, 无需重复清理)]
     M._gbkCache = nil
 end
 
@@ -565,7 +575,6 @@ function M.ResetCombat()
     state.combatStart = nil
     state.lastRaidBurst = nil
     state.lastBurstCast = nil
-    M._gbkCache = nil
     M.ResetHold()
 end
 
@@ -604,7 +613,7 @@ end
 ---本帧需要临时关闭的爆发键: 策略压住=全部; 否则只错峰/急速保护相关的子集.
 ---返回空表表示不干预.
 function M.GetBlockedKeys(apl)
-    --[2026-11-06 性能: 本函数挂在20Hz求值链路上, 但爆发判定(扫光环/饰品/团队buff)粒度
+    --[2026-11-15 同步4.5: 本函数挂在20Hz求值链路上, 但爆发判定(扫光环/饰品/团队buff)粒度
     -- 只需0.2s(爆发CD以分钟计). 结果按专精缓存0.2s, 消除轻微卡顿的每帧固定开销]
     local now = GetTime()
     local ck = apl and apl.key or "?"
@@ -711,14 +720,24 @@ ev:SetScript("OnEvent", function(self, event, ...)
     elseif event == "PLAYER_REGEN_ENABLED" then
         M.ResetCombat()
     elseif event == "UNIT_SPELLCAST_SUCCEEDED" then
-        local unit, spellName, _, _, spellID = ...
-        --兼容客户端返回技能名/技能ID两种形式
-        if type(spellName) == "number" and not spellID then
-            spellID = spellName
-        elseif type(spellID) ~= "number" and type(spellName) == "string" then
-            spellID = Engine and Engine.resolveIDByName and Engine.resolveIDByName(spellName) or nil
+        --[2026-11-04 熊猫人适配: 5.5.4 事件参数为 (unit, castGUID, spellID, castBarID),
+        -- 原 3.3.5 口径 (unit, spellName, rank, lineID, spellID) 在熊猫人会取到 GUID/施法条ID.
+        -- 统一走 Expansion.ParseSpellcastArgs 解析, 名称用 GetSpellInfo 从 spellID 反查]
+        local unit, a2, a3, a4, a5 = ...
+        local spellID
+        if Expansion and Expansion.ParseSpellcastArgs then
+            spellID = Expansion.ParseSpellcastArgs(a2, a3, a4, a5)
+        end
+        if type(spellID) ~= "number" then
+            if type(a2) == "number" then spellID = a2
+            elseif type(a5) == "number" then spellID = a5
+            elseif type(a4) == "number" then spellID = a4 end
         end
         if type(spellID) ~= "number" then return end
+        local spellName = GetSpellInfo and GetSpellInfo(spellID) or nil
+        if type(spellName) ~= "string" and type(a2) == "string" and not a2:find("Cast-", 1, true) then
+            spellName = a2
+        end
         --[2026-11-03 错峰: 记录玩家刚放的爆发技能, 后续 gap 秒内暂缓其他爆发]
         if unit == "player" and type(spellName) == "string" and state.combatStart then
             local cache = refreshLabelCache(HuaGuDuo.APL)

@@ -1,16 +1,16 @@
---[2026-10-14 外部APL导入: 编码导入字符串(!WA:2!...)解码器.
--- 流程: 自定义base64解码 -> zlib(inflate)解压 -> AceSerializer反序列化 -> 递归提取APL代码字符串.
--- 设计原则: 自包含纯Lua实现(不依赖外部插件/LibDeflate); 若运行时存在LibStub注册的
--- LibDeflate/LibSerialize则优先复用(更稳健), 否则走内置实现.
--- 提取策略: 反序列化得到数据表后, 递归搜索所有字符串值, 命中APL特征词
--- (APLCallback / ActionList / SpellId / aura_env.APL) 即认定为APL明文返回.]
+--[2026-11-02 外部模板导入: 社区通用导入串解码器.
+-- 流程: 自定义base64解码 -> deflate解压 -> 序列化反序列化 -> 递归提取模板代码段.
+-- 设计原则: 自包含纯Lua实现(不依赖任何外部库); 若运行时存在 LibStub 注册的
+-- LibDeflate/LibSerialize 则优先复用(更稳健), 否则走内置实现.
+-- 提取策略: 反序列化得到数据表后, 递归搜索所有字符串值, 命中模板特征词
+-- (APLCallback / ActionList / APLActionList) 即认定为模板明文返回.]
 
 local M = {}
 
--- ===== 自定义base64字母表 (LibDeflate EncodeForPrint) =====
+-- ===== 外部导入串的base64字母表 (EncodeForPrint 口径) =====
 -- 顺序: a-z, A-Z, 0-9, (, )  注意数字在字母之后!
 local IMPORT_B64 = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789()"
---[2026-11-15 全APL导入支持: 旧世代导出串(未用LibDeflate)用标准base64字母表.
+--[2026-11-15 同步4.5: 旧世代WeakAuras(2.x, 未用LibDeflate)导出串用标准base64字母表.
 -- 两种字母表索引顺序不同, 单一表解码另一种会静默丢字符→解压失败. 两种都建表, 解压失败时回退重试]
 local STD_B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
 local function makeB64Lookup(alphabet)
@@ -20,13 +20,13 @@ local function makeB64Lookup(alphabet)
 	end
 	return t
 end
-local import_b64_lookup = makeB64Lookup(IMPORT_B64)
+local b64_lookup = makeB64Lookup(IMPORT_B64)
 local std_b64_lookup = makeB64Lookup(STD_B64)
 
 -- 自定义base64解码 -> 字节数组({[1]=byte,...})
--- LibDeflate EncodeForPrint: 每4字符(24bit)->3字节, 首字符占最低6位
-local function importB64Decode(s, lookup)
-	lookup = lookup or import_b64_lookup
+-- EncodeForPrint: 每4字符(24bit)->3字节, 首字符占最低6位
+local function b64Decode(s, lookup)
+	lookup = lookup or b64_lookup
 	local out = {}
 	local cache = 0
 	local bitlen = 0
@@ -46,8 +46,8 @@ local function importB64Decode(s, lookup)
 	return out
 end
 
--- ===== 纯Lua zlib/raw-deflate inflate =====
--- 返回解压后的字节数组. 数据采用LibDeflate:CompressDeflate(raw deflate, 无zlib头).
+-- ===== 纯Lua deflate inflate =====
+-- 返回解压后的字节数组. 外部导入串使用 raw deflate(无zlib头).
 -- 兼容zlib封装: 若首字节为0x78则跳过2字节CMF+FLG.
 local function inflateZlib(data)
 	local pos = 1
@@ -142,7 +142,7 @@ local function inflateZlib(data)
 	local final = 0
 	--[2026-10-19 质检修复G2: 畸形/恶意输入护栏. readBits保持越界补0兼容(合法流末尾半字节需容忍),
 	-- 主循环加双重上限: pos越界(补0超8字节即判非法, 防空stored块死循环)与输出上限(8MB, 防zip炸弹撑爆内存).
-	-- 两处护栏仅拦截畸形数据, 合法WA串解码路径不触及]
+	-- 两处护栏仅拦截畸形数据, 合法导入串解码路径不触及]
 	while final == 0 do
 		if pos > #data + 8 then error("inflate: unexpected end of data") end
 		final = readBits(1)
@@ -264,7 +264,7 @@ local function aceDeserialize(s)
 			return tonumber(num)
 		elseif tchar == "S" then
 			-- string: S<escaped data>  遇未转义^结束(消费该^作为下一字段分隔符)
-			--[2026-11-04 修复: 转义符按标准口径改为"~"(经AceSerializer-3.0源码核实):
+			--[2026-11-04 同步修复: 转义符按AceSerializer官方口径为"~"(已核实):
 			-- ~+char(n+64)=控制字符/空格, ~z=30, ~{=127(DEL), ~|=~自身, ~}=^分隔符.
 			-- 原实现误用反斜杠(\n/\r), legacy串会残留~q字面量且串内~被吞]
 			local str = ""
@@ -322,8 +322,8 @@ local function aceDeserialize(s)
 	return parseValue()
 end
 
--- ===== LibSerialize 反序列化 (编码串使用的二进制格式) =====
--- 格式参考: LibSerialize 标准实现
+-- ===== LibSerialize 反序列化 (二进制格式) =====
+-- 外部导入串使用该二进制序列化格式
 -- 首字节为版本号(=1), 之后为对象流
 local function libDeserialize(input)
 	local inputLen = #input
@@ -463,16 +463,17 @@ local function libDeserialize(input)
 	return results[1]
 end
 
--- ===== 递归提取APL代码字符串 =====
---[2026-10-15 外部APL导入: 编码导入串含多段代码(公共接口+各专精APL), 必须按顺序全部执行.
--- 原findAPLCode只返回第一个匹配(接口文件), 导致VF_get*未定义. 改为收集所有含标记的代码段并按序拼接]
-local APL_MARKERS = { "APLCallback", "ActionList", "aura_env.APL", "local SpellId" }
+-- ===== 递归提取模板代码段 =====
+--[2026-10-15 外部模板导入: 一份导入串可能含多段代码(公共接口+各专精模板), 必须按顺序全部执行.
+-- 原findAPLCode只返回第一个匹配(接口文件), 导致公共接口函数未定义. 改为收集所有含标记的代码段并按序返回]
+--[2026-11-15 同步4.5: 增补 aura_env.APL 标记, 覆盖以该表名组织循环的导入串]
+local IMPORT_MARKERS = { "APLCallback", "ActionList", "aura_env.APL", "APLActionList", "local SpellId" }
 local function findAPLCode(value, seen, list)
 	seen = seen or {}
 	list = list or {}
 	local t = type(value)
 	if t == "string" then
-		for _, m in ipairs(APL_MARKERS) do
+		for _, m in ipairs(IMPORT_MARKERS) do
 			if value:find(m, 1, true) then
 				table.insert(list, value)
 				break
@@ -481,7 +482,7 @@ local function findAPLCode(value, seen, list)
 	elseif t == "table" then
 		if seen[value] then return list end
 		seen[value] = true
-		-- 数组部分按序遍历(保证接口文件先于专精APL执行)
+		-- 数组部分按序遍历(保证公共接口先于专精模板执行)
 		local n = #value
 		for i = 1, n do
 			findAPLCode(value[i], seen, list)
@@ -504,12 +505,15 @@ local function findAPLCode(value, seen, list)
 end
 
 -- ===== 主解码入口 =====
--- 尝试用LibStub注册的库(若已由其他插件加载), 失败则走内置实现
+-- 尝试用LibStub注册的库(若已加载), 失败则走内置实现
+-- 导入串协议前缀: 社区模板通用的 "!WA:N!" 格式(纯外部数据格式标识)
+local IMPORT_PREFIX = "!WA:"
 function M.decodeImportString(input)
 	if type(input) ~= "string" then return nil, "输入非字符串" end
 	-- 去除BOM; 允许前后带说明文字(聊天/网页复制), 从第一个 !WA:n! 开始截取
+	--[2026-11-15 同步4.5: 支持在整段文本里扫描 !WA:%d+! 前缀取出编码体]
 	local s = input:gsub("^\239\187\191", "")
-	if not s:match("^!WA:") then
+	if not s:match("^%s*" .. IMPORT_PREFIX:gsub("%p", "%%%0")) then
 		local p = s:find("!WA:%d+!")
 		if not p then
 			return nil, "非可识别的导入字符串(缺少协议前缀)"
@@ -517,10 +521,10 @@ function M.decodeImportString(input)
 		s = s:sub(p)
 	end
 	s = s:gsub("%s", "")
-	-- 去掉 !WA:2! 前缀
+	-- 去掉前缀
 	local encoded = s:match("^!WA:%d+!(.*)$")
 	if not encoded or encoded == "" then
-		return nil, "导入字符串内容为空"
+		return nil, "导入串内容为空"
 	end
 
 	-- 优先尝试 LibStub 注册的库
@@ -542,10 +546,11 @@ function M.decodeImportString(input)
 		if not succ then return nil, "LibSerialize反序列化失败: " .. tostring(result) end
 		dataTable = result
 	else
-		--[2026-11-15 全APL导入支持: 内置解码先按LibDeflate字母表, 失败再按标准base64字母表重试,
-		-- 覆盖旧世代导出串(见文件头字母表说明)]
+		-- 内置实现
+		--[2026-11-15 同步4.5: 先按LibDeflate字母表, 失败再按标准base64字母表重试,
+		-- 覆盖旧世代WeakAuras导出串(见文件头字母表说明)]
 		local function decodeBuiltin(lookup)
-			local bytes = importB64Decode(encoded, lookup)
+			local bytes = b64Decode(encoded, lookup)
 			local iok, inflated = pcall(inflateZlib, bytes)
 			if not iok then return nil, "解压失败: " .. tostring(inflated) end
 			local str = bytesToString(inflated)
@@ -562,7 +567,7 @@ function M.decodeImportString(input)
 			end
 			return result
 		end
-		local r1, e1 = decodeBuiltin(import_b64_lookup)
+		local r1, e1 = decodeBuiltin(b64_lookup)
 		if r1 then
 			dataTable = r1
 		else
@@ -575,29 +580,29 @@ function M.decodeImportString(input)
 		end
 	end
 
-	-- 递归提取所有APL代码段(按序)
+	-- 递归提取所有模板代码段(按序)
 	local segments = findAPLCode(dataTable)
 	if not segments or #segments == 0 then
-		return nil, "已解码但未找到APL代码(请确认导入内容是否为有效APL)"
+		return nil, "已解码但未找到模板代码(请确认导入内容是否为有效模板)"
 	end
-	--[2026-10-15 外部APL导入: 返回段列表而非拼接字符串.
-	-- 原因: 编码导入串含多段代码, 拼接后局部变量超Lua5.1上限(200).
+	--[2026-10-15 外部模板导入: 返回段列表而非拼接字符串.
+	-- 原因: 一份导入串可含数十段代码, 拼接后局部变量超Lua5.1上限(200).
 	-- APL_Importer需逐段loadstring+setfenv到同一env执行.
-	-- 第二返回值=完整解码数据表(供诊断读取aura config默认值等)]
+	-- 第二返回值=完整解码数据表(供诊断读取配置默认值等)]
 	return segments, dataTable
 end
 
--- 判断输入是否为编码导入字符串
+-- 判断输入是否为外部导入串
 function M.isImportString(input)
 	if type(input) ~= "string" then return false end
 	local s = input:gsub("^\239\187\191", "")
-	if s:match("^%s*!WA:") then return true end
-	--[2026-11-15 全APL导入支持: 允许前后带说明文字/引号(聊天或网页复制), 只要含完整 !WA:n!+正文]
+	if s:match("^%s*" .. IMPORT_PREFIX:gsub("%p", "%%%0")) then return true end
+	--[2026-11-15 同步4.5: 允许前后带说明文字/引号(聊天或网页复制), 只要含完整 !WA:n!+正文]
 	local p, e = s:find("!WA:%d+!")
 	if p and e and (#s - e) >= 16 then return true end
 	return false
 end
 
 HuaGuDuo = HuaGuDuo or {}
-HuaGuDuo.APLDecode = M
+HuaGuDuo.StringDecode = M
 return M

@@ -1,332 +1,200 @@
-local Engine = HuaGuDuo.Engine
 HuaGuDuo = HuaGuDuo or {}
 local HuaGuDuo = HuaGuDuo
+local Engine = HuaGuDuo.Engine
+local U = HuaGuDuo.APLUtil
 if HuaGuDuo.APL_ProtPaladin then return HuaGuDuo.APL_ProtPaladin end
-local config = {
---[2026-11-04 修复: AutoBurst改为小写autoBurst, 与UI.lua:3536 syncBurst写入键apl.config.autoBurst对齐, 此前大写键导致面板"专精爆发"开关对防骑永不生效]
-autoBomb=true, autoBurst=true,
---[2026-11-04 治疗坦克改造: 防骑配置Slot化, 开关默认与现网行为一致]
-autoTaunt=true, autoRangedOpener=true,
-sealSwitchEnabled=false, commandSealAoeCount=3,
-selfSaveHealthPercent=35,
-consecrationManaPercent=30,
-avengersShieldManaPercent=0,
-}
-local hgd_env = { config = config }
-local HGDParam = hgd_env
 
-local function getAdaptiveAOEThreshold(base)
-    local haste = Engine.getHastePercent() or 0
-    local gearScore = Engine.getGearScore() or 0
-    local reduction = haste / 100 * 0.2
-    if gearScore > 250 then reduction = reduction + 0.1 end
-    return math.max(2, math.floor(base * (1 - reduction)))
-end
+-- 防护圣骑士 (MoP 5.5.4) 坦克循环
+-- 机制: 圣能(3豆) 攒豆 -> 正义盾击(防御/泄豆); 复仇者之盾开怪; 荣耀圣令低血自愈;
+--       圣洁护盾/真理圣印维持; 保护之手/牺牲之手/圣盾术/远古列王守卫按危险窗口
+local config = { autoBurst = true, smartAOE = true, autoDefensive = true, autoSeal = true }
+local HGDParam = { config = config }
 
-local function getAdaptiveManaThreshold(base)
-    local gearScore = Engine.getGearScore() or 0
-    if gearScore > 250 then return base - 10 end
-    if gearScore > 225 then return base - 5 end
-    return base
-end
-
-local ConsecrationBlackList = {
-["维扎克斯将军"] = true,
-
-}
-
-local ID = {
-RighteousHammer = 53595,
-RighteousShield = 61411,
-LightJudgement = 20271,
-WisdomJudgement = 53408,
-HolyShield = 48952,
-Consecration = 48819,
-HammerOfWrath = 48806,
-AvengingWrath = 31884,
-RighteousDefense = 31789,
-HandofReckoning = 62124,
-Exorcism = 48801,
-DivinePlea = 54428,
-GreaterSanctuary = 25899,
-Sanctuary = 20911,
-SacredShield = 53601,
-RighteousFury = 25780,
-DevotionAura = 48942,
-SealOfVengeance = 31801,
-SealOfCommand = 20375,
-SealOfWisdom = 20166,
-Forbearance = 25771,
-LightJudgementBuf = 20185,
-WisdomJudgementBuf = 20186,
-AvengersShield = 48826,
-DivineProtection = 498,
-DivineShield = 642,
-ArdentDefender = 66233,
-HandOfFreedom = 1044,
+local S = {
+  ShieldRighteous = 53600,   -- 正义盾击
+  AvengerShield   = 31935,   -- 复仇者之盾
+  CrusaderStrike  = 35395,   -- 十字军打击
+  Judgment        = 20271,   -- 审判
+  HammerRighteous = 53595,   -- 正义之锤
+  Consecration    = 26573,   -- 奉献
+  HolyShock       = 20473,   -- 神圣震击 (防护无此技时由 isKnownSpell 过滤)
+  Rebuke          = 96231,   -- 责难(打断)
+  DivineProtection= 498,     -- 圣佑术
+  DivineShield    = 642,     -- 圣盾术
+  GuardianKings   = 86659,   -- 远古列王守卫
+  LayOnHands      = 633,     -- 圣疗术
+  HandProtection  = 1022,    -- 保护之手 (对焦点)
+  HandSacrifice   = 6940,    -- 牺牲之手 (对焦点)
+  ArdentDefender  = 31850,   -- 坚定防御者(防护天赋)
+  AvengingWrath   = 31884,   -- 复仇之怒
+  SealTruth       = 31801,   -- 真理圣印
+  SealRighteous   = 20154,   -- 正义圣印
+  SealInsight     = 20165,   -- 洞察圣印
+  HammerWrath     = 24275,   -- 愤怒之锤
+  HolyWrath       = 2812,    -- 神圣愤怒
+  WordOfGlory     = 85673,   -- 荣耀圣令 (3豆自愈)
+  SacredShield    = 53601,   -- 圣洁护盾 (自保)
 }
 
-local ActionList = {
-{ ID.RighteousHammer, "spell", "正义之锤" },
-{ ID.RighteousShield, "spell", "正义盾击" },
-{ ID.LightJudgement, "spell", "圣光审判" },
-{ ID.WisdomJudgement, "spell", "智慧审判" },
-{ ID.HolyShield, "spell", "神圣之盾" },
-{ ID.Consecration, "spell", "奉献" },
-{ ID.HammerOfWrath, "spell", "愤怒之锤" },
-{ ID.AvengingWrath, "spell", "复仇之怒" },
-{ ID.Exorcism, "spell", "驱邪术" },
-{ ID.DivinePlea, "spell", "神圣恳求" },
-{ ID.Sanctuary, "macro", "/cast [@player] 庇护祝福", GetSpellTexture("庇护祝福") },
-{ ID.SacredShield, "macro", "/cast [@player] 圣洁护盾", GetSpellTexture("圣洁护盾") },
-{ ID.RighteousFury, "spell", "正义之怒" },
-{ ID.DevotionAura, "spell", "虔诚光环" },
-{ ID.SealOfCommand, "spell", "命令圣印" },
-{ -112, "item", 10 },
-{ -100, "macro", "/use 通用热力工程炸药\\n/use [@player] 萨隆邪铁炸弹", 133035},
---[2026-11-02 防骑技能补齐: 复仇者之盾/圣佑术/圣盾术/炽热防御者/自由之手/清算之手]
-{ ID.AvengersShield, "spell", "复仇者之盾" },
-{ ID.DivineProtection, "spell", "圣佑术" },
-{ ID.DivineShield, "spell", "圣盾术" },
-{ ID.ArdentDefender, "spell", "炽热防御者" },
-{ ID.HandOfFreedom, "spell", "自由之手" },
-{ ID.HandofReckoning, "spell", "清算之手" },
-{ 6603, "macro", "/startattack" },
+local A = {
+  SacredShield   = 53601,
+  SealTruth      = 31801,
+  SealRighteous  = 20154,
+  SealInsight    = 20165,
+  DivineProtection = 498,
+  ArdentDefender = 31850,
+  GuardianKings  = 86659,
+  AvengingWrath  = 31884,
 }
 
-if UnitFactionGroup("player") == "Horde" then
-ID.SealOfVengeance = 348704
-table.insert(ActionList,{ID.SealOfVengeance,"spell","腐蚀圣印"})
-else
-table.insert(ActionList,{ID.SealOfVengeance,"spell","复仇圣印"})
+-- 阈值常量 (写死 + 注释)
+local HP_SELF_HEAL   = 50   -- 低于此血量且满豆: 优先荣耀圣令自愈
+local HP_EMERGENCY   = 35   -- 低于此血量: 交大减伤/圣疗
+local HP_HAND_FOCUS  = 60   -- 焦点低于此血量: 交牺牲之手
+local HP_PROT_FOCUS  = 30   -- 焦点低于此血量: 交保护之手
+local HAMMER_AOE     = 3    -- 正义之锤/神圣愤怒/奉献 目标数下限
+local EXECUTE_PCT    = 20   -- 愤怒之锤斩杀阈值
+local AOE_RANGE      = 8    -- 坦克AOE统计距离(码)
+
+local actionList = {
+  { S.ShieldRighteous, "spell", "正义盾击" },
+  { S.AvengerShield,   "spell", "复仇者之盾" },
+  { S.CrusaderStrike,  "spell", "十字军打击" },
+  { S.Judgment,        "spell", "审判" },
+  { S.HammerRighteous, "spell", "正义之锤" },
+  { S.Consecration,    "spell", "奉献" },
+  { S.HolyShock,       "spell", "神圣震击" },
+  { S.Rebuke,          "spell", "责难" },
+  { S.DivineProtection,"spell", "圣佑术" },
+  { S.DivineShield,    "spell", "圣盾术" },
+  { S.GuardianKings,   "spell", "远古列王守卫" },
+  { S.LayOnHands,      "macro", "/cast [@player] " .. (GetSpellInfo(S.LayOnHands) or "圣疗术") },
+  { S.HandProtection,  "macro", "/cast [@focus,help,nodead] " .. (GetSpellInfo(S.HandProtection) or "保护之手") },
+  { S.HandSacrifice,   "macro", "/cast [@focus,help,nodead] " .. (GetSpellInfo(S.HandSacrifice) or "牺牲之手") },
+  { S.ArdentDefender,  "spell", "坚定防御者" },
+  { S.AvengingWrath,   "spell", "复仇之怒" },
+  { S.SealTruth,       "spell", "真理圣印" },
+  { S.SealRighteous,   "spell", "正义圣印" },
+  { S.SealInsight,     "spell", "洞察圣印" },
+  { S.HammerWrath,     "spell", "愤怒之锤" },
+  { S.HolyWrath,       "spell", "神圣愤怒" },
+  { S.WordOfGlory,     "macro", "/cast [@player] " .. (GetSpellInfo(S.WordOfGlory) or "荣耀圣令") },
+  { S.SacredShield,    "macro", "/cast [@player] " .. (GetSpellInfo(S.SacredShield) or "圣洁护盾") },
+  { 6603, "macro", "/startattack" },
+}
+
+local function cdReady(id, win)
+  return math.max(0, (Engine.getSpellCD(id) or 999) - (Engine.getGCD() or 0)) <= (win or 0)
 end
 
-local function getHPPercent(unit)
-if not UnitExists(unit) then return 100 end
-local cur = UnitHealth(unit)
-local max = UnitHealthMax(unit)
-if max == 0 then return 100 end
-return (cur / max) * 100
+local function buffRemain(id)
+  return math.max(0, (Engine.getBuff("player", id, "HELPFUL|PLAYER") or 0))
 end
 
-local function getAOECount()
-
-return Engine.getAOECount()
+local function hasAnySeal()
+  return buffRemain(A.SealTruth) > 0 or buffRemain(A.SealRighteous) > 0 or buffRemain(A.SealInsight) > 0
 end
 
-local lastreason = ""
-local function recommend(spellId, reason)
-if lastreason ~= reason then
-
-lastreason = reason
-end
-return spellId
+local function known(id)
+  return not Engine.isKnownSpell or Engine.isKnownSpell(id)
 end
 
-local function APLCallback()
-local now = GetTime()
-local CastWindow = (tonumber(GetCVar("SpellQueueWindow")) or 400) / 1000
-local inCombat = UnitAffectingCombat("player")
-local isMoving = (GetUnitSpeed("player") > 0)
-local GCD = HGD_getSpellCD(61304)
-local castingSpellName, _, _, _, endTimeMs = UnitCastingInfo("player")
-if castingSpellName ~= nil then
-GCD = math.max((endTimeMs/1000 - now), GCD)
-end
-local hasTarget = (UnitExists("target") and UnitCanAttack("player", "target") and not UnitIsDead("target"))
-local isLockYou = (UnitExists("target") and UnitExists("targettarget") and UnitIsUnit("targettarget", "player"))
-local CurMPPCT = UnitPower("player", 0) / UnitPowerMax("player", 0) * 100
-local TarHPPCT = getHPPercent("target") or 99
-local AOECount = getAOECount()
-local inBossFight = ((HuaGuDuo.Engine.inEncounter() or IsResting()) and (UnitLevel("target") == -1 or UnitLevel("target") > 80))
-local inMeleeRange = (IsSpellInRange("正义之锤", "target") == 1)
-
-local SealOfVengeanceDur = HGD_getBuff("player", ID.SealOfVengeance, "HELPFUL") or 0
-local SealOfCommandDur = HGD_getBuff("player", ID.SealOfCommand, "HELPFUL") or 0
-local SealOfWisdomDur = HGD_getBuff("player", ID.SealOfWisdom, "HELPFUL") or 0
-local SealDur = math.max(SealOfVengeanceDur, SealOfCommandDur, SealOfWisdomDur)
-local RighteousFuryDur = HGD_getBuff("player", ID.RighteousFury, "HELPFUL") or 0
-local DevotionAuraDur = HGD_getBuff("player", ID.DevotionAura, "HELPFUL") or 0
-local SanctuaryDur = math.max(HGD_getBuff("player", ID.GreaterSanctuary, "HELPFUL") or 0, HGD_getBuff("player", ID.Sanctuary, "HELPFUL") or 0)
-
-local SacredShieldDur = math.max(0, (HGD_getBuff("player", ID.SacredShield, "HELPFUL") or 0) - GCD)
-local DivinePleaDur = math.max(0, (HGD_getBuff("player", ID.DivinePlea, "HELPFUL") or 0) - GCD)
---[2026-11-04 清单对齐: 翅膀(复仇之怒)buff剩余, 用于翅膀期审判第一优先]
-local AvengingWrathDur = HGD_getBuff("player", ID.AvengingWrath, "HELPFUL") or 0
-local ForbearanceDur = HGD_getDebuff("player", ID.Forbearance, "HARMFUL") or 0
-local LightJudgmentDur = math.max(0, (HGD_getDebuff("target", ID.LightJudgementBuf, "HARMFUL") or 0) - GCD)
-local WisdomJudgementDur = math.max(0, (HGD_getDebuff("target", ID.WisdomJudgementBuf, "HARMFUL") or 0) - GCD)
-
-local ExorcismCD = HGD_cdOf(ID.Exorcism, GCD)
-local HolyShieldCD = HGD_cdOf(ID.HolyShield, GCD)
---[2026-10-08 v0.2 APL微调: 修复防骑卡神圣之盾, 检查buff是否已存在]
-local HolyShieldBuffDur = (HGD_getBuff("player", ID.HolyShield, "HELPFUL|PLAYER") or 0)
-local RighteousHammerCD = HGD_cdOf(ID.RighteousHammer, GCD)
-local RighteousShieldCD = HGD_cdOf(ID.RighteousShield, GCD)
-local JudgmentCD = HGD_cdOf(ID.LightJudgement, GCD)
-local ConsecrationCD = HGD_cdOf(ID.Consecration, GCD)
-local HammerOfWrathCD = HGD_cdOf(ID.HammerOfWrath, GCD)
-local DivinePleaCD = HGD_cdOf(ID.DivinePlea, GCD)
-local AvengingWrathCD = HGD_cdOf(ID.AvengingWrath, GCD)
-
-if not inCombat and castingSpellName == "驱邪术" then
-inCombat = true
-isLockYou = true
+local function chargeReady(id, win)
+  return math.max(0, (Engine.getSpellCD(id) or 999) - (Engine.getGCD() or 0)) <= win
 end
 
-if RighteousFuryDur <= 0 then
-return recommend(ID.RighteousFury, "正义之怒")
+local function focusHp()
+  if not UnitExists("focus") or UnitIsDead("focus") then return 100 end
+  return U.hpPct("focus")
 end
 
-if SealDur <= (inCombat and 0 or 600) then
---[2026-11-04 治疗坦克改造: 命令圣印按怪数切换可配, 默认关闭保持复仇圣印]
-if HGDParam.config.sealSwitchEnabled and AOECount >= (HGDParam.config.commandSealAoeCount or 3) then
-return recommend(ID.SealOfCommand, "补命令圣印")
-end
-return recommend(ID.SealOfVengeance, "补圣印")
-end
+local function APLCallback_ProtPaladin()
+  if not U.targetValid() then return 6603 end
 
-if not inCombat then
-if SanctuaryDur <= 420 then
-return recommend(ID.Sanctuary, "战前庇护祝福")
-end
+  local win = (tonumber(GetCVar("SpellQueueWindow")) or 400) / 1000
+  local selfHp = U.hpPct("player")
+  local holy = U.holyPower()
+  local aoe = U.aoe(AOE_RANGE)
+  local bossFight = Engine.inBossFight and Engine.inBossFight() or false
 
-if DevotionAuraDur <= 0 then
-return recommend(ID.DevotionAura, "虔诚光环")
-end
+  -- 1) 圣印维持(防护用真理圣印)
+  if HGDParam.config.autoSeal and not hasAnySeal() and cdReady(S.SealTruth, win) then return S.SealTruth end
 
-if SacredShieldDur < CastWindow then
-return recommend(ID.SacredShield, "战前圣洁护盾")
-end
+  -- 1.5) 圣洁护盾维持(防护主力自保, 断了就补)
+  if buffRemain(A.SacredShield) <= 0 and cdReady(S.SacredShield, win) then return S.SacredShield end
 
---[2026-11-04 治疗坦克改造: 远距离起手预读可关, 默认开启]
-if HGDParam.config.autoRangedOpener ~= false and hasTarget and not inMeleeRange then
-if not isMoving and ExorcismCD <= CastWindow then
-return recommend(ID.Exorcism, "起手预读驱邪")
-end
-if (IsSpellInRange("圣光审判", "target") == 1) and JudgmentCD < CastWindow then
-return recommend(ID.LightJudgement, "起手中距离审判")
-end
-end
-end
+  -- 2) 圣能自愈: <50% 且 3 豆优先荣耀圣令(先保命再泄豆)
+  if selfHp <= HP_SELF_HEAL and holy >= 3 and cdReady(S.WordOfGlory, win) then return S.WordOfGlory end
 
---[2026-10-08 v0.2 Bug修复: 神盾已有buff则不重复推荐]
-if (isLockYou or not inCombat) and HolyShieldCD < CastWindow and HolyShieldBuffDur < CastWindow then
-return recommend(ID.HolyShield, "神盾")
-end
+  -- 3) 危险窗口: 低血量交减伤
+  if selfHp <= HP_EMERGENCY then
+    if cdReady(S.LayOnHands, win) then return S.LayOnHands end
+    if cdReady(S.GuardianKings, win) then return S.GuardianKings end
+    if cdReady(S.ArdentDefender, win) then return S.ArdentDefender end
+    if cdReady(S.DivineProtection, win) then return S.DivineProtection end
+    if cdReady(S.DivineShield, win) then return S.DivineShield end
+  end
 
---[2026-11-02 防骑防御CD链] 圣佑术(50%减伤) > 圣盾术(无敌)
---[2026-11-04 清单对齐: 炽热防御者(66233)为被动免死天赋的触发效果, 非主动技, 已删被动死代码]
-local playerHpPct = getHPPercent("player")
---[2026-11-04 治疗坦克改造: 自保阈值由面板统一配置, 次级技能按档位向下递减排布]
-local selfSaveHp = HGDParam.config.selfSaveHealthPercent or 35
-if playerHpPct <= (selfSaveHp - 10) and HGD_getSpellCD(ID.DivineProtection) <= CastWindow and (HGD_getBuff("player", ID.DivineProtection, "HELPFUL") or 0) <= 0 then
-return recommend(ID.DivineProtection, "圣佑术")
-end
-if playerHpPct <= (selfSaveHp - 20) and ForbearanceDur <= 0 and HGD_getSpellCD(ID.DivineShield) <= CastWindow then
-return recommend(ID.DivineShield, "圣盾术")
-end
+  -- 4) 焦点危险: 保护之手(物理免伤) / 牺牲之手(分摊伤害)
+  if UnitExists("focus") and not UnitIsDead("focus") then
+    local fhp = focusHp()
+    if fhp <= HP_PROT_FOCUS and cdReady(S.HandProtection, win) then return S.HandProtection end
+    if fhp <= HP_HAND_FOCUS and cdReady(S.HandSacrifice, win) then return S.HandSacrifice end
+  end
 
---[2026-11-02 清算之手: 目标未攻击自己时嘲讽(建立/夺回仇恨)]
-if HGDParam.config.autoTaunt ~= false and inCombat and hasTarget and not isLockYou and HGD_cdOf(ID.HandofReckoning, GCD) <= CastWindow then
-return recommend(ID.HandofReckoning, "清算之手嘲讽")
-end
+  -- 5) 打断
+  if UnitCastingInfo("target") and cdReady(S.Rebuke, win) then return S.Rebuke end
 
--- 复仇者之盾: 远程高威胁+沉默, 非近战范围优先投掷(开怪/补仇恨)
---[2026-11-04 清单对齐: 复仇者之盾刷新远古烈王(设计意图标注, 不改行为)]
---[2026-11-04 治疗坦克改造: 复仇者之盾蓝量门控可配, 默认0=不启用(与现网一致)]
-if hasTarget and HGD_cdOf(ID.AvengersShield, GCD) <= CastWindow and not inMeleeRange and CurMPPCT >= (HGDParam.config.avengersShieldManaPercent or 0) then
-return recommend(ID.AvengersShield, "复仇者之盾远程")
-end
+  -- 6) 爆发(BOSS 战对齐)
+  if HGDParam.config.autoBurst and bossFight and buffRemain(A.AvengingWrath) <= 0
+    and cdReady(S.AvengingWrath, win) then
+    return S.AvengingWrath
+  end
 
-if not inMeleeRange then
-if TarHPPCT < 20 and HammerOfWrathCD < CastWindow then
-return recommend(ID.HammerOfWrath, "远距离愤怒之锤")
-end
+  -- 7) 圣能满 3 豆: 血量偏低先荣耀圣令自愈, 否则正义盾击(防御+泄豆防溢出)
+  if holy >= 3 then
+    if selfHp <= 60 and cdReady(S.WordOfGlory, win) then return S.WordOfGlory end
+    if cdReady(S.ShieldRighteous, win) then return S.ShieldRighteous end
+  end
 
-if SacredShieldDur < CastWindow then
-return recommend(ID.SacredShield, "远距离补圣洁护盾")
-end
-end
+  -- 8) 复仇者之盾(开怪/打断/攒豆)
+  if cdReady(S.AvengerShield, win) then return S.AvengerShield end
 
---[2026-11-04 清单对齐: 复仇者之盾近战范围卡CD(高威胁+沉默, 并刷新远古烈王), 移除蓝量宽松条件]
-if HGD_cdOf(ID.AvengersShield, GCD) <= CastWindow then
-return recommend(ID.AvengersShield, "复仇者之盾")
-end
+  -- 9) AOE 3+: 奉献/神圣愤怒/正义之锤
+  if HGDParam.config.smartAOE and aoe >= HAMMER_AOE then
+    if cdReady(S.Consecration, win) then return S.Consecration end
+    if cdReady(S.HolyWrath, win) then return S.HolyWrath end
+    if cdReady(S.HammerRighteous, win) then return S.HammerRighteous end
+  end
 
-if RighteousHammerCD < CastWindow then
-return recommend(ID.RighteousHammer, "正义之锤")
-end
+  -- 10) 攒豆: 十字军打击 > 审判 > 神圣震击(防护无此技则跳过) > 正义之锤
+  if chargeReady(S.CrusaderStrike, win) then return S.CrusaderStrike end
+  if cdReady(S.Judgment, win) then return S.Judgment end
+  if known(S.HolyShock) and cdReady(S.HolyShock, win) then return S.HolyShock end
+  if cdReady(S.HammerRighteous, win) then return S.HammerRighteous end
 
---[2026-11-04 清单对齐: 翅膀期审判第一优先(保留原ConsecrationCD<6.5错位逻辑精神), 奉献仅在审判CD>2s时穿插]
-if AvengingWrathDur > 0 and JudgmentCD < CastWindow and ConsecrationCD < 6.5 then
-if WisdomJudgementDur > 12 and LightJudgmentDur <= 9 then
-return recommend(ID.LightJudgement, "翅膀圣光审判")
-end
-return recommend(ID.WisdomJudgement, "翅膀智慧审判")
-end
+  -- 11) 斩杀期愤怒之锤
+  if U.hpPct("target") < EXECUTE_PCT and cdReady(S.HammerWrath, win) then return S.HammerWrath end
 
-if inMeleeRange and AOECount >= getAdaptiveAOEThreshold(3) and ConsecrationCD < CastWindow and CurMPPCT > getAdaptiveManaThreshold(HGDParam.config.consecrationManaPercent or 30) and (AvengingWrathDur <= 0 or JudgmentCD > 2) then
-return recommend(ID.Consecration, "AOE优先奉献")
-end
+  -- 12) 兜底: 3 豆不浪费(上一轮可能因CD跳过), 否则奉献填充
+  if holy >= 3 and cdReady(S.ShieldRighteous, win) then return S.ShieldRighteous end
+  if cdReady(S.Consecration, win) then return S.Consecration end
 
-if JudgmentCD < CastWindow and ConsecrationCD < 6.5 then
-if WisdomJudgementDur > 12 and LightJudgmentDur <= 9 then
-return recommend(ID.LightJudgement, "圣光审判")
-end
-return recommend(ID.WisdomJudgement, "智慧审判")
-end
-
-if DivinePleaDur <= 0 and DivinePleaCD < CastWindow then
-return recommend(ID.DivinePlea, "维持恳求")
-end
-if HGDParam.config.autoBurst and inMeleeRange and inBossFight then
-if AvengingWrathCD < CastWindow and ForbearanceDur < 90 then
-return recommend(ID.AvengingWrath, "爆发翅膀")
-end
-
-if HGD_getItemCD(10) <= 0 then
-return recommend(-112, "工程手套")
-end
-
-if HGDParam.config.autoBomb
-and ((GetItemCount(41119) > 0 and HGD_getItemCD(41119) <= 0)
-or (GetItemCount(42641) > 0 and HGD_getItemCD(42641) <= 0)) then
-return recommend(-100, "炸弹")
-end
-end
-
-if inMeleeRange and RighteousShieldCD < CastWindow then
-return recommend(ID.RighteousShield, "正义盾击")
-end
-
-if TarHPPCT < 20 and AOECount < 2 and HammerOfWrathCD < CastWindow then
-return recommend(ID.HammerOfWrath, "愤怒之锤")
-end
-
-if inMeleeRange and ConsecrationCD < CastWindow and CurMPPCT > getAdaptiveManaThreshold(HGDParam.config.consecrationManaPercent or 30) and (not ConsecrationBlackList[UnitName("target")]) and (AvengingWrathDur <= 0 or JudgmentCD > 2) then
-return recommend(ID.Consecration, "常规奉献")
-end
-
-if SanctuaryDur <= 30 then
-return recommend(ID.Sanctuary, "战中庇护祝福")
-end
-if SacredShieldDur < CastWindow then
-return recommend(ID.SacredShield, "补圣洁护盾")
-end
-
-return 6603
+  return 6603
 end
 
 HuaGuDuo.APL_ProtPaladin = {
-enabled = true,
-ActionList = ActionList,
-Callback = APLCallback,
-Name = "防护圣骑士",
-config = config,
-Specials = {},
-key = "PALADIN:PROTECTION",
-debug = function() return "防护圣骑士" end,
+  enabled = true,
+  ActionList = actionList,
+  Callback = APLCallback_ProtPaladin,
+  Name = "防护圣骑士",
+  config = config,
+  Specials = {},
+  key = "PALADIN:PROTECTION",
+  debug = function()
+    return string.format("生命=%.0f%% 圣能=%s 盾击CD=%.1fs 焦点生命=%.0f%%",
+      U.hpPct("player"), tostring(U.holyPower()), cdReady(S.ShieldRighteous, 0), focusHp())
+  end,
 }
 HuaGuDuo.APLs = HuaGuDuo.APLs or {}
 HuaGuDuo.APLs.PALADIN = HuaGuDuo.APLs.PALADIN or {}

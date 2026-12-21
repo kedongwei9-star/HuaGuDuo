@@ -1,281 +1,209 @@
-local Engine = HuaGuDuo.Engine
+--[[
+  元素萨 Elemental Shaman APL (MoP 5.5.4 / 循环来源: 社区熊猫人元素 + 社区循环模板)
+  循环来源: 5.5.4数据/SHAMAN.md §一 + 社区模板/ShamanElemental.lua
+  核心: 保持烈焰震击(熔岩爆裂必爆前提) -> 熔岩爆裂 -> 闪电护盾 7 层大地震击(Fulmination) ->
+        2+ 目标闪电链 / 3+ 目标地震术; 升腾/元素掌握/火元素图腾/风暴之鞭对齐;
+        移动中用烈焰震击(需刷新时)/冰霜震击过渡, 不硬读闪电箭
+]]
+
 HuaGuDuo = HuaGuDuo or {}
 local HuaGuDuo = HuaGuDuo
-if HuaGuDuo.APL_ElementalShaman then return HuaGuDuo.APL_ElementalShaman end
-local config = { auto_burst=true, auto_volcano=true, VolcanoAtCursor=false, auto_watershield=true, auto_windshear=true, smart_chainlightning=true, auto_thunderstorm=false }
-local hgd_env = { config = config }
-local HGDParam = hgd_env
+if HuaGuDuo.APL_Elem then return HuaGuDuo.APL_Elem end
 
-local config = hgd_env.config or {}
+local Engine = HuaGuDuo.Engine
+local U = HuaGuDuo.APLUtil
 
-local function getAdaptiveAOEThreshold(base)
-    local haste = Engine.getHastePercent() or 0
-    local gearScore = Engine.getGearScore() or 0
-    local reduction = haste / 100 * 0.2
-    if gearScore > 250 then reduction = reduction + 0.1 end
-    return math.max(2, math.floor(base * (1 - reduction)))
-end
-
-local function getAdaptiveManaThreshold(base)
-    local gearScore = Engine.getGearScore() or 0
-    if gearScore > 250 then return base - 10 end
-    if gearScore > 225 then return base - 5 end
-    return base
-end
-
-local S = {
-FlameShock = 49233,
---[2026-11-20 移动填充: 冰霜震击为瞬发, 移动期唯一可用的震击填充; 原APL无此技能导致移动期只能待机/空放读条]
-FrostShock = 49236,
-LavaBurst = 60043,
-LightningBolt = 49238,
-ChainLightning = 49271,
-FlametongueWeapon = 58790,
-ElementalMastery = 16166,
-Thunderstorm = 59159,
-Volcano = 1320276,
-WaterShield = 57960,
-WindShear = 57994,
-Purge = 8012,
-FireNova = 61657,
-MagmaTotem = 58734,
-SearingTotem = 58704,
-WrathTotem = 57722,
-FireElemental = 2894,
-CallOfElements = 66842, --[2026-10-21 修复#65: WotLK的GetSpellInfo第7位是castTime非法spellID(瞬发为0, Lua中0为真值, or兜底永不生效), 改为固定ID]
-Berserking = 26297,
-BloodFury = 33697,
+local config = {
+    autoBurst = true,        -- 爆发总开关 (升腾+元素掌握+火元素图腾)
+    useChainLightning = true, -- 2+目标用闪电链替代闪电箭
+    useEarthquake = true,     -- 3+目标引导地震术AOE
 }
 
---[2026-10-10 应需求: 火山固定在鼠标位置直接释放, 不再出现绿色范围圈二次确认]
-local VolcanoMacro = "/cqs\\n/cast [@cursor] 火山\\n/use [@cursor,combat,group:raid] 萨隆邪铁炸弹\\n/cqs"
+local HGDParam = { config = config }
+
+-- 技能ID表 (来源: hekili mists/ShamanElemental.lua + 5.5.4数据/SHAMAN.md)
+local SpellId = {
+    LightningBolt        = 403,    -- 闪电箭 (填充)
+    ChainLightning       = 421,    -- 闪电链 (2+目标)
+    LavaBurst            = 51505,  -- 熔岩爆裂 (烈焰震击在场必爆)
+    FlameShock           = 8050,   -- 烈焰震击 (DoT; 注: 8056=冰霜震击)
+    FrostShock           = 8056,   -- 冰霜震击 (移动期瞬发过渡)
+    EarthShock           = 8042,   -- 大地震击 (Fulmination 泄层)
+    SearingTotem         = 3599,   -- 灼热图腾 (火系图腾常驻)
+    FireElementalTotem   = 2894,   -- 火元素图腾 (爆发)
+    UnleashElements      = 73680,  -- 元素释放 (若客户端可学)
+    Earthquake           = 61882,  -- 地震术 (3+目标引导)
+    Ascendance           = 114049, -- 升腾(可施放)
+    ElementalMastery     = 16166,  -- 元素掌握
+    Thunderstorm         = 51490,  -- 雷霆风暴 (回蓝)
+    StormlashTotem       = 120668, -- 风暴之鞭图腾(团队增益, 5分钟CD)
+    LightningShield      = 324,    -- 闪电护盾(可施放)
+}
+
+local AuraId = {
+    LightningShield     = 324,    -- 闪电护盾 玩家buff叠层(Fulmination泄层用)
+    LavaSurge           = 77756,  -- 熔岩奔涌 proc(瞬发熔岩爆裂)
+    AscendanceBuff      = 114050, -- 升腾buff
+    FlameShockDot       = 8050,   -- 烈焰震击 目标DoT(熔岩爆裂必爆前提)
+}
+
+-- 阈值常量 (写死 + 注释, 不暴露用户开关)
+local FS_DURATION   = 30    -- 烈焰震击满持续(秒)
+local FS_TICKS      = 15    -- 烈焰震击总跳数(每跳约2秒, 剩余不足一跳才补)
+local FS_LEAD       = 0.5   -- 刷新提前量(含排队窗口)
+local LS_FULL       = 7     -- 闪电护盾满层: 大地震击(Fulmination)泄层阈值
+local EXECUTE_PCT   = 20    -- 目标将死: 允许低层数补大地震击
+local AOE_CHAIN     = 2     -- 闪电链目标数下限
+local AOE_QUAKE     = 3     -- 地震术目标数下限
+local MANA_QUAKE    = 25    -- 地震术法力下限(%)
+local MANA_THUNDER  = 18    -- 雷霆风暴回蓝触发法力(%)
+
+-- 爆发宏 (§3 模板): 升腾 + 元素掌握 + 火元素图腾 同开
+local burstDb = HuaGuDuoDB
+local BurstMacroBody = "/cqs\n"
+if not (burstDb and burstDb.autoBurst == false) then
+    BurstMacroBody = BurstMacroBody .. "/cast 升腾\n/cast 元素掌握\n/cast 火元素图腾\n"
+end
+BurstMacroBody = BurstMacroBody .. HuaGuDuo.Engine.getBurstDynamicPart() .. "/cqs"
 
 local ActionList = {
---[2026-10-10 Bug修复: 烈焰震击改宏按名施放([]防降级为数字id), 规避本服rank id与49233不匹配导致按了放不出]
-{S.FlameShock, "macro", "/cast [] 烈焰震击", GetSpellTexture("烈焰震击")},
---[2026-11-20 移动填充: 冰霜震击瞬发, 与烈焰震击共享震击CD, 仅在移动期作为填充]
-{S.FrostShock, "spell", "冰霜震击"},
-{S.LavaBurst, "spell", "熔岩爆裂"},
-{S.ChainLightning, "spell", "闪电链"},
-{S.LightningBolt, "spell", "闪电箭"},
-{S.ElementalMastery, "macro", "/cqs\\n/use 10\\n/use 13\\n/use 14\\n/cast 狂暴(种族特长)\\n/cast 血性狂怒(种族特长)\\n/cast 元素掌握\\n/cqs", GetSpellTexture("元素掌握")},
-{S.Thunderstorm, "spell", "雷霆风暴"},
-{S.Volcano, "macro", VolcanoMacro, GetSpellTexture("火山")},
-{S.FlametongueWeapon, "spell", "火舌武器"},
-{S.WaterShield, "spell", "水之护盾"},
-{S.WindShear, "spell", "风剪"},
-{S.Purge, "spell", "净化术"},
---[2026-11-04 清单对齐: 火元素图腾入列(S表已有定义L42, 原未入ActionList无法被推荐)]
-{S.FireElemental, "spell", "火元素图腾"},
-{S.CallOfElements, "spell", "元素的召唤"},
-{6603, "macro", "/targetenemy [dead][noharm]\\n/startattack"},
+    { 9000001, "macro", BurstMacroBody, GetSpellTexture("升腾") },
+    { SpellId.Ascendance,         "spell", "升腾" },
+    { SpellId.ElementalMastery,   "spell", "元素掌握" },
+    { SpellId.FireElementalTotem, "spell", "火元素图腾" },
+    { SpellId.StormlashTotem,     "spell", "风暴之鞭图腾" },
+    { SpellId.LavaBurst,          "spell", "熔岩爆裂" },
+    { SpellId.FlameShock,         "spell", "烈焰震击" },
+    { SpellId.FrostShock,         "spell", "冰霜震击" },
+    { SpellId.EarthShock,         "spell", "大地震击" },
+    { SpellId.UnleashElements,    "spell", "元素释放" },
+    { SpellId.SearingTotem,       "spell", "灼热图腾" },
+    { SpellId.Earthquake,         "macro", "/cast [@cursor] " .. (GetSpellInfo(SpellId.Earthquake) or "地震术") }, -- 地面指向技
+    { SpellId.ChainLightning,     "spell", "闪电链" },
+    { SpellId.LightningBolt,      "spell", "闪电箭" },
+    { SpellId.Thunderstorm,       "spell", "雷霆风暴" },
+    { SpellId.LightningShield,    "spell", "闪电护盾" },
+    { 6603, "macro", "/startattack" },
 }
 
-local function InBurstWindow()
+-- ===== 辅助 =====
+-- 火系图腾是否在场(GetTotemInfo槽位1=火); 无API时按"无图腾"处理
+local function fireTotemActive()
+    if GetTotemInfo then
+        local ok, have = pcall(GetTotemInfo, 1)
+        if ok and have then return true end
+    end
+    return false
+end
 
-local BuffIDs = {
-64701,
-2825,
-32182,
-26297,
-33697,
-54758,
+local function rdy(id)
+    return id and U.ready(id) and U.usable(id)
+end
+
+-- 长 CD 爆发技: 真机 CD 均 >=1 分钟, 旧客户端 CD 查询落空时用 20s 最近施放兜底防连推
+local function bigReady(id)
+    return rdy(id) and not U.recentCast(id, 20)
+end
+
+local function APLCallback_Elem()
+    if not U.targetValid() then return 6603 end
+
+    local aoe        = U.aoe(30)                              -- 远程按 30 码统计多目标
+    local fsRemain   = U.debuff(AuraId.FlameShockDot)          -- 烈焰震击剩余
+    local lsRemain, lsStacks = U.buff(AuraId.LightningShield)  -- 闪电护盾剩余/层数
+    local lavaSurge  = U.buff(AuraId.LavaSurge) > 0            -- 熔岩奔涌 proc
+
+    -- 0. 闪电护盾兜底(无盾先补, 否则无 Fulmination 层数)
+    if lsRemain <= 0 and rdy(SpellId.LightningShield) then
+        return SpellId.LightningShield
+    end
+
+    -- 1. 爆发: 升腾(CD就绪即开, 与火元素/元素掌握同窗口对齐)
+    if config.autoBurst and U.known(SpellId.Ascendance) and bigReady(SpellId.Ascendance) then
+        return SpellId.Ascendance
+    end
+
+    -- 2. 元素掌握: CD就绪即开
+    if config.autoBurst and U.known(SpellId.ElementalMastery) and bigReady(SpellId.ElementalMastery) then
+        return SpellId.ElementalMastery
+    end
+
+    -- 3. 火元素图腾: 爆发窗口CD就绪
+    if config.autoBurst and U.known(SpellId.FireElementalTotem) and bigReady(SpellId.FireElementalTotem) then
+        return SpellId.FireElementalTotem
+    end
+
+    -- 4. 风暴之鞭图腾(风系, 5分钟团队增益): 战斗中CD就绪即铺
+    if U.known(SpellId.StormlashTotem) and bigReady(SpellId.StormlashTotem)
+        and UnitAffectingCombat("player") then
+        return SpellId.StormlashTotem
+    end
+
+    -- 5. 烈焰震击保持: 按剩余跳数刷新(熔岩爆裂必爆前提; 移动中也可瞬发补)
+    if U.dotRefresh(fsRemain, FS_DURATION, FS_TICKS, FS_LEAD) then
+        return SpellId.FlameShock
+    end
+
+    -- 6. 熔岩爆裂: CD就绪且目标有烈焰震击, 或熔岩奔涌 proc(瞬发)
+    if rdy(SpellId.LavaBurst) and (fsRemain > 0 or lavaSurge) then
+        return SpellId.LavaBurst
+    end
+
+    -- 7. 大地震击: 闪电护盾满 7 层泄层(Fulmination); 目标将死时低层也补
+    if lsStacks >= LS_FULL or (U.hpPct("target") <= EXECUTE_PCT and lsStacks >= 1) then
+        if rdy(SpellId.EarthShock) then return SpellId.EarthShock end
+    end
+
+    -- 8. 多目标: 3+ 地震术(法力门控), 2+ 闪电链
+    if config.useEarthquake and aoe >= AOE_QUAKE and U.pct(0) > MANA_QUAKE
+        and rdy(SpellId.Earthquake) then
+        return SpellId.Earthquake
+    end
+    if config.useChainLightning and aoe >= AOE_CHAIN and rdy(SpellId.ChainLightning) then
+        return SpellId.ChainLightning
+    end
+
+    -- 9. 灼热图腾维持(无火系图腾且火元素不在场)
+    if not fireTotemActive() and not UnitExists("pet") and rdy(SpellId.SearingTotem) then
+        return SpellId.SearingTotem
+    end
+
+    -- 10. 回蓝: 法力过低时雷霆风暴
+    if U.pct(0) < MANA_THUNDER and rdy(SpellId.Thunderstorm) then
+        return SpellId.Thunderstorm
+    end
+
+    -- 11. 移动期: 不硬读闪电箭, 用冰霜震击瞬发过渡(烈焰震击已在上方按刷新判定)
+    if U.moving() and U.known(SpellId.FrostShock) and rdy(SpellId.FrostShock) then
+        return SpellId.FrostShock
+    end
+
+    -- 12. 填充: 闪电箭
+    return SpellId.LightningBolt
+end
+
+HuaGuDuo.APL_Elem = {
+    enabled = true,
+    ActionList = ActionList,
+    Callback = APLCallback_Elem,
+    Name = "元素萨满",
+    config = config,
+    Specials = {
+        { 9000001, "爆发(升腾/元素掌握/火元素)", "auto" },
+    },
+    debug = function()
+        local lsR, lsN = U.buff(AuraId.LightningShield)
+        return string.format("烈焰震击DoT=%.1fs | 闪电护盾=%d层(%s) | 熔岩爆裂CD=%.1fs | 升腾CD=%.1fs | 法力=%.0f%% | AOE=%d",
+            U.debuff(AuraId.FlameShockDot),
+            lsN, tostring(lsR > 0),
+            Engine.getSpellCD(SpellId.LavaBurst),
+            Engine.getSpellCD(SpellId.Ascendance),
+            U.pct(0),
+            U.aoe(30))
+    end,
 }
-for _, buffId in ipairs(BuffIDs) do
-if (HGD_getBuff("player", buffId, "HELPFUL") or 0) > 0 then
-return true
-end
-end
-return false
-end
-
-local function HasAllTotems(count)
-if not GetTotemInfo then return false end
-local totemcount = 0
-for slot = 1, 4 do
-local haveTotem, totemName = GetTotemInfo(slot)
-if not haveTotem or not totemName or totemName == "" then
-
-else
-totemcount = totemcount + 1
-end
-end
-return (totemcount >= count)
-end
-
-local function TargetIsCasting()
-local name, _, _, _, _, _, _, notInterruptible = UnitCastingInfo("target")
-if name and not notInterruptible then
-return true
-end
-local channelName, _, _, _, _, _, notInterruptible2 = UnitChannelInfo("target")
-if channelName and not notInterruptible2 then
-return true
-end
-return false
-end
-
-local function GetManaPercent()
-local mana = UnitPower("player", 0)
-local maxMana = UnitPowerMax("player", 0)
-if maxMana == 0 then return 100 end
-return (mana / maxMana) * 100
-end
-
-local function getAOECount(range)
-return Engine.getAOECount(range)
-end
-
-local function APLCallback_ElementalShaman()
-local CastWindow = (tonumber(GetCVar("SpellQueueWindow")) or 400) / 1000
-local GCD = HGD_getSpellCD(61304)
-local now = GetTime()
-local castingSpellName, _, _, _, endTimeMs = UnitCastingInfo("player")
-if castingSpellName ~= nil then
-GCD = math.max((endTimeMs/1000 - now), GCD)
-end
-local inCombat = UnitAffectingCombat("player")
-local inBossFight = ((HuaGuDuo.Engine.inEncounter() or IsResting()) and (UnitLevel("target") == -1 or UnitLevel("target") > 80))
-local flameShockRemain = math.max(0, (HGD_getDebuff("target", S.FlameShock, "HARMFUL|PLAYER") or 0) - GCD)
-local flameShockCD = HGD_cdOf(S.FlameShock, GCD)
---[2026-11-20 移动填充: 冰霜震击CD(与烈焰震击共享震击CD, 取两者最大保证不空放)]
-local frostShockCD = HGD_cdOf(S.FrostShock, GCD)
-local lavaBurstCD = HGD_cdOf(S.LavaBurst, GCD)
-local volcanoCD = HGD_cdOf(S.Volcano, GCD)
-local lavaBurstCT = (select(4, GetSpellInfo("熔岩爆裂")) or 1500) / 1000
-local volcanoCT = (select(4, GetSpellInfo("火山")) or 1500) / 1000
-local chainLightningCD = HGD_cdOf(S.ChainLightning, GCD)
-local fireElementalCD = HGD_cdOf(S.FireElemental, GCD) --[2026-11-04 清单对齐: 火元素图腾CD变量]
-local waterShieldDur = (HGD_getBuff("player", S.WaterShield, "HELPFUL|PLAYER")) or 0
-if castingSpellName == "闪电箭" then
-inCombat = true
-end
-
-if not inCombat then
-
-local hasEnchant, expiration = GetWeaponEnchantInfo()
-if not hasEnchant or (expiration and expiration < 600000) then
-return S.FlametongueWeapon
-end
-
-if waterShieldDur <= 450 then
-return S.WaterShield
-end
-
-if not HasAllTotems(3) then
-return S.CallOfElements
-end
-
-return S.LightningBolt
-end
-
-if not UnitExists("target") or not UnitCanAttack("player", "target") or UnitIsDeadOrGhost("target") then
-return 6603
-end
-
-if config.auto_burst and inBossFight and inCombat then
-
---[2026-10-08 v0.2 Bug修复: 元素掌握在CD时不应被推荐, burstReady只是窗口判定]
---[2026-11-02 G阶段: 元素掌握卡CD放. 原条件lavaBurstCD<=CastWindow且flameShockRemain>15过苛(18s dot仅刷新后3s内满足)→180s仅1次; 参考模板为就绪即用(仅避开饰品/急速叠加, 木桩无此冲突)]
-local emActuallyReady = (HGD_getSpellCD(S.ElementalMastery) <= CastWindow)
-if emActuallyReady then
-return S.ElementalMastery
-end
-end
-
---[2026-10-20 H8修复: 火山分支原用Engine.inBossFight()(需IsEncounterInProgress, 木桩无encounter恒false
--- →火山在首领木桩永不推荐), 与上行153元素掌握及全插件其余12处本地口径((encounter or resting)+首领级)
--- 冲突, 木桩可练爆发. 改用同函数本地inBossFight恢复一致; Engine.inBossFight保留G9语义供导入APL]
-if config.auto_volcano and inBossFight and lavaBurstCD > volcanoCT and volcanoCD <= CastWindow and HGD_canAfford(S.Volcano) then
-return S.Volcano
-end
-
-if config.auto_thunderstorm then
-local manaPercent = GetManaPercent()
-if manaPercent < getAdaptiveManaThreshold(60) and HGD_getSpellCD(S.Thunderstorm) <= CastWindow then
-return S.Thunderstorm
-end
-end
-
-if config.auto_watershield then
-if waterShieldDur == 0 and not InBurstWindow() then
-return S.WaterShield
-end
-end
-
-if config.auto_windshear then
-local casting = TargetIsCasting()
-if casting and HGD_getSpellCD(S.WindShear) <= CastWindow then
-return S.WindShear
-end
-end
-
---[2026-11-02 G阶段: 刷新窗口5-GCD*0.5≈4.25s过宽→180s震击13次剪裁11(dot剩余~4s被覆盖); 收紧至GCD+0.5≈2s, 对齐参考模板dot>2s才许熔岩爆裂的余量]
-local flameShockRefreshWindow = GCD + 0.5
-if flameShockRemain <= flameShockRefreshWindow and flameShockCD <= CastWindow and HGD_canAfford(S.FlameShock) then
-return S.FlameShock
-end
-
-if lavaBurstCD <= 1 and flameShockRemain < (lavaBurstCD + lavaBurstCT) and flameShockCD <= CastWindow and HGD_canAfford(S.FlameShock) then
-return S.FlameShock
-end
-
-if lavaBurstCD <= CastWindow and flameShockRemain > lavaBurstCT and HGD_canAfford(S.LavaBurst) then
-return S.LavaBurst
-end
-
---[2026-11-04 清单对齐: 火元素图腾推荐——Boss战内+CD就绪+当前无火元素在场(图腾槽1按名检测, 在场判断对齐增强APL L492-494配合GetTotemNeeds的写法), 位置熔岩爆裂后填充前]
-if inBossFight and fireElementalCD <= CastWindow and HGD_canAfford(S.FireElemental) then
-local _, fireTotemName = GetTotemInfo(1)
-if fireTotemName ~= "火元素图腾" then
-return S.FireElemental
-end
-end
-
-if config.smart_chainlightning and chainLightningCD <= CastWindow and HGD_canAfford(S.ChainLightning) then
---[2026-11-04 清单对齐: 闪电链AOE分支加蓝量门——蓝%>40%(用文件已有GetManaPercent, UnitPower/UnitPowerMax计算)才许放, 防AOE泄蓝OOM]
-if getAOECount(30) >= getAdaptiveAOEThreshold(2) and GetManaPercent() > 40 then
-return S.ChainLightning
-end
-end
-
--- Movement handling: prioritize instant-cast abilities when moving
-if Engine.isMoving() then
-if flameShockCD <= CastWindow and flameShockRemain <= 3 and HGD_canAfford(S.FlameShock) then
-return S.FlameShock
-end
---[2026-11-20 移动填充: 移动中唯一可用的瞬发震击。原实现回退读条闪电箭, 真实客户端会因移动
--- fizzle(白耗GCD/无输出); 改为冰霜震击, 震击CD中则平砍待机, 绝不推荐读条技能]
-if frostShockCD <= CastWindow and HGD_canAfford(S.FrostShock) then
-return S.FrostShock
-end
-return 6603
-end
-
---[2026-11-03 P1 资源兜底: 闪电箭法力不足时, 雷霆风暴回蓝(CD就绪)否则6603]
-if HGD_canAfford(S.LightningBolt) then
-return S.LightningBolt
-end
-if HGD_getSpellCD(S.Thunderstorm) <= CastWindow and GetManaPercent() < 80 and HGD_canAfford(S.Thunderstorm) then
-return S.Thunderstorm
-end
-if waterShieldDur == 0 then
-return S.WaterShield
-end
-return 6603
-end
-
-HuaGuDuo.APL_ElementalShaman = {
-enabled = true,
-ActionList = ActionList,
-Callback = APLCallback_ElementalShaman,
-Name = "元素萨满",
-config = config,
-Specials = {},
-key = "SHAMAN:ELEMENTAL",
-debug = function() return "元素萨满" end,
-}
+HuaGuDuo.APL_Elem.key = "SHAMAN:ELEMENTAL"
 HuaGuDuo.APLs = HuaGuDuo.APLs or {}
 HuaGuDuo.APLs.SHAMAN = HuaGuDuo.APLs.SHAMAN or {}
-HuaGuDuo.APLs.SHAMAN.ELEMENTAL = HuaGuDuo.APL_ElementalShaman
-return HuaGuDuo.APL_ElementalShaman
+HuaGuDuo.APLs.SHAMAN.ELEMENTAL = HuaGuDuo.APL_Elem
+return HuaGuDuo.APL_Elem

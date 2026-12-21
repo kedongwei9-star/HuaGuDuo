@@ -6,10 +6,13 @@ if HuaGuDuo.Engine then return HuaGuDuo.Engine end
 
 --[2026-11-01 污点修复: 不再向 _G 注入 IsEncounterInProgress 兜底。
 -- 原做法把插件函数挂到正式服同名 API 上, 任何调用该全局的其它插件其执行路径都会被判定为受污染,
--- 战斗中触发 ADDON_ACTION_BLOCKED ... Frame:SetHeight。改为命名空间函数, 仅本插件与导入沙箱使用]
+-- 战斗中触发 ADDON_ACTION_BLOCKED: ... Frame:SetHeight.
+-- 改为命名空间函数, 仅本插件与导入沙箱使用]
 local rawInEncounter = IsEncounterInProgress
 
 local Engine = {}
+--[2026-11-02 熊猫人移植: 版本适配层(HGD_Expansion.lua, TOC 首位加载)]
+local Expansion = HuaGuDuo.Expansion
 
 local UnitBuff = UnitBuff
 local UnitDebuff = UnitDebuff
@@ -26,22 +29,19 @@ local GCD_SPELL = 61304
 --[2026-10-08 v2.0 性能优化: 标量缓存替代table缓存, 减少GC压力]
 local StateCache = { cdVal = {}, cdEpoch = {}, buffVal = {}, buffStack = {}, buffEpoch = {}, itemVal = {}, itemEpoch = {} }
 local cacheEpoch = 0
+--[2026-11-15 同步4.5: 缓存世代号对外只读, 供 Executor 的屏蔽CD缓存/AuraQuery 索引缓存判定是否过期]
+function Engine.getCacheEpoch() return cacheEpoch end
+--[2026-11-15 同步4.5: 光环世代号. 光环变化时自增, AuraQuery 的(单位,过滤)索引缓存据此立即失效]
+local auraGen = 0
+function Engine.getAuraGen() return auraGen end
 local lastCacheCleanup = 0
 local CACHE_CLEANUP_INTERVAL = 30  -- 每30秒清理一次旧缓存
 local CACHE_MAX_SIZE = 500  -- 缓存超过500个key就清空重建
 
---[2026-11-05 性能修复: 对外暴露帧内缓存世代号, 供 AuraQuery 的光环索引缓存复用.
--- 每次 updateRecommend 调用 beginFrame 都会自增, 因此以该值分片的缓存只在"单次求值"内有效,
--- 既能让 APL 内数十次光环查询共用一次扫描, 又不会跨帧读到旧数据]
-function Engine.getCacheEpoch() return cacheEpoch end
-
---[2026-11-05 性能修复: 光环世代号. UNIT_AURA/换目标等"光环内容失效"时自增,
--- 供 AuraQuery 的光环索引缓存判断是否需要重建(即使 beginFrame 未跑也能刷新)]
-local auraGen = 0
-function Engine.getAuraGen() return auraGen end
-
 function Engine.beginFrame()
 cacheEpoch = cacheEpoch + 1
+--[2026-11-02 熊猫人移植: 每帧重置适配层光环缓存, 与 StateCache 同拍]
+if Expansion and Expansion.ResetAuraCache then Expansion.ResetAuraCache() end
 if cacheEpoch > 99999999 then cacheEpoch = 1 end
 
 --[2026-10-08 v2.0 性能优化: 脱战时定期清理旧缓存, 防止内存膨胀, 战斗中不跑]
@@ -75,7 +75,7 @@ end
 local buffCount = 0
 for _ in pairs(StateCache.buffEpoch) do buffCount = buffCount + 1 end
 if buffCount > CACHE_MAX_SIZE then
---[2026-11-05 性能修复: wipe 复用, 避免重建表(脱战时也会触发GC)]
+--[2026-11-15 同步4.5: 用 wipe 复用表, 避免清理期新建表造成GC抖动]
 wipe(StateCache.buffVal)
 wipe(StateCache.buffStack)
 wipe(StateCache.buffEpoch)
@@ -92,7 +92,7 @@ elseif kind == "item" then
 if key then StateCache.itemVal[key] = nil; StateCache.itemEpoch[key] = nil
 else wipe(StateCache.itemVal); wipe(StateCache.itemEpoch) end
 elseif kind == "buff" then
---[2026-11-05 性能修复: 光环世代号自增, 使 AuraQuery 的 (unit,filter) 光环索引缓存立即失效]
+--[2026-11-15 同步4.5: 光环世代号自增, 使 AuraQuery 的(单位,过滤)光环索引缓存立即失效]
 auraGen = auraGen + 1
 if key then
 local prefix = key .. ":"
@@ -100,7 +100,7 @@ for k in pairs(StateCache.buffVal) do
 if k:sub(1, #prefix) == prefix then StateCache.buffVal[k] = nil; StateCache.buffStack[k] = nil; StateCache.buffEpoch[k] = nil end
 end
 else
---[2026-11-05 性能修复: 用 wipe 复用表, 避免每次 SPELL/光环事件都新建3张表造成GC抖动]
+--[2026-11-15 同步4.5: wipe 复用表, 避免每次光环事件新建3张表造成GC抖动]
 wipe(StateCache.buffVal)
 wipe(StateCache.buffStack)
 wipe(StateCache.buffEpoch)
@@ -120,7 +120,19 @@ if not m or not id then return false end
 return m[id] == true
 end
 function Engine.getSpellCD(spellID)
-if not spellID or spellID <= 0 then return 0 end
+if not spellID then return 0 end
+--[2026-11-02 熊猫人移植: 兼容字符串技能名查询(部分APL用名字兜底, 避免ID漂移卡死)]
+if type(spellID) ~= "number" then
+if type(spellID) == "string" and spellID ~= "" and Expansion then
+local s, d = Expansion.GetSpellCooldown(spellID)
+if not d or d <= 1.5 then return 0 end
+local rem = d - (GetTime() - (s or 0))
+if rem < 0 then rem = 0 end
+return rem
+end
+return 0
+end
+if spellID <= 0 then return 0 end
 --[2026-10-21 别名表接入: 先解析到实际可学的ID再查CD/缓存——查错rank会得到0冷却的"假就绪",
 -- 使低rank/泰坦重编号技能被当成永远可用]
 if spellID ~= 6603 and spellID < 8000000 and Engine.resolveID then
@@ -188,24 +200,38 @@ Engine.GCD_BASE = 1.5
 local CASTER_SPECS = { ["MAGE:FROST"]=1,["MAGE:FIRE"]=1,["MAGE:ARCANE"]=1,
 ["WARLOCK:DESTRUCTION"]=1,["WARLOCK:AFFLICTION"]=1,["WARLOCK:DEMONOLOGY"]=1,
 ["PRIEST:SHADOW"]=1,["DRUID:BALANCE"]=1,["SHAMAN:ELEMENTAL"]=1,
-["HUNTER:MARKSMANSHIP"]=1,["HUNTER:SURVIVAL"]=1 }
-local ENERGY_SPECS = { ["ROGUE:COMBAT"]=1,["ROGUE:ASSASSINATION"]=1,["ROGUE:SUBTLETY"]=1,["DRUID:FERAL"]=1 }
+["HUNTER:MARKSMANSHIP"]=1,["HUNTER:SURVIVAL"]=1,["HUNTER:BEASTMASTERY"]=1,
+--[熊猫人 5.5.4: 补武僧/守护专精]
+["MONK:MISTWEAVER"]=1 }
+local ENERGY_SPECS = { ["ROGUE:COMBAT"]=1,["ROGUE:ASSASSINATION"]=1,["ROGUE:SUBTLETY"]=1,["DRUID:FERAL"]=1,
+--[熊猫人: 踏风/酒仙为能量/能量+真气; 守护德为怒气]
+["MONK:WINDWALKER"]=1,["MONK:BREWMASTER"]=1,["DRUID:GUARDIAN"]=1 }
 
 local HEALER_SPECS = { ["PALADIN:HOLY"]=1,["SHAMAN:RESTORATION"]=1,["DRUID:RESTORATION"]=1,
-["PRIEST:DISCIPLINE"]=1,["PRIEST:HOLY"]=1 }
+["PRIEST:DISCIPLINE"]=1,["PRIEST:HOLY"]=1,["MONK:MISTWEAVER"]=1 }
 
---[2026-11-13 性能: 治疗监听开关. healWatch的CLEU处理原本被5个治疗APL在加载期无条件注册,
--- 所有职业/专精都要跑一遍战斗日志解析. 现由applyManagerEvents按当前APL写入本标记,
--- 非治疗专精handler首行早退(治疗专精行为不变)]
+--[2026-11-15 同步4.5 性能: healWatch 的 CLEU 处理原本被各治疗APL在加载期无条件注册,
+-- 所有专精都要跑一遍战斗日志解析. 现由 Executor.applyManagerEvents 按当前APL写入本标记,
+-- 非治疗专精在 handler 首行早退(治疗专精行为不变)]
 function Engine.isHealerSpec(specKey)
 return HEALER_SPECS[specKey or ""] ~= nil
 end
 Engine.healWatchActive = false
 
---[2026-11-19 P2清理: 删除 Engine.getHoldTimeForSpec(全仓无调用方的死代码, 见模型 v2.1 §1.2/§10 P2).
--- 该函数曾用于"专精保持窗口"设计, 实际决策节拍由 Executor 自身节流承担; 保留会让人误以为存在第二套
--- 就绪/保持语义. 专精分档常量 CASTER_SPECS/ENERGY_SPECS/HEALER_SPECS 仍被 getGCDBaseForSpec 与
--- isHealerSpec 使用, 一并保留]
+function Engine.getHoldTimeForSpec(specKey, aplObj)
+
+if aplObj and type(aplObj.holdTime) == "number" and aplObj.holdTime >= 0 then
+return aplObj.holdTime
+end
+specKey = specKey or ""
+if HEALER_SPECS[specKey] then return 0.2 end
+if ENERGY_SPECS[specKey] then return 0.3 end
+if CASTER_SPECS[specKey] then return 0.3 end
+
+local gcdBase = Engine.getGCDBaseForSpec(specKey)
+local win = Engine.getSpellQueueWindow()
+return math.max(0.2, gcdBase - win)
+end
 
 function Engine.getGCDBaseForSpec(specKey)
 specKey = specKey or ""
@@ -259,6 +285,12 @@ end
 function Engine.getCastTime(id)
 --[2026-11-18 重编号/不同rank: 先解析成已学ID再取读条时间, 否则原ID不在DBC时返回0(被当成瞬发)]
 local rid = (Engine.resolveID and Engine.resolveID(id)) or id
+--[2026-11-02 熊猫人移植: 技能信息走适配层(C_Spell.GetSpellInfo 优先, 统一 rank 位识别)]
+if Expansion and Expansion.GetCastTime then
+local t = Expansion.GetCastTime(rid)
+if t and t > 0 then return t end
+return 0
+end
 local _,_,_,ct = GetSpellInfo(rid)
 if not ct or ct <= 0 then return 0 end
 return ct / 1000
@@ -267,11 +299,17 @@ end
 local function hasOnUseSpell(itemID)
 if not itemID then return false end
 local getSpell = (C_Item and C_Item.GetItemSpell) or GetItemSpell
-local ok, name = pcall(getSpell, itemID)
-return ok and name ~= nil and strlen(name) > 0
+if not getSpell then return false end
+local ok, a, b = pcall(getSpell, itemID)
+if not ok then return false end
+--[2026-11-02 熊猫人移植: C_Item.GetItemSpell 可能返回 table 或 spellID(number), 统一判定]
+if type(a) == "table" then a = a.name or a.spellName end
+if type(a) == "string" then return a ~= "" end
+if type(a) == "number" and a > 0 then return true end
+return type(b) == "string" and b ~= ""
 end
 
---[2026-11-01 校准: 物品失败熔断状态 (30秒, 物品使用失败后跳过)]
+--[2026-11-01 BDPVE校准: 物品失败熔断状态 (30秒, 对标BDPVE 10_Potion SKIP_SEC)]
 Engine.ITEM_FAIL_SKIP = 30
 Engine.itemFuseUntil = {}
 
@@ -293,7 +331,7 @@ end
 return rem
 end
 
---[2026-11-01 校准: /use 物品名 → itemID 映射(宏文本只能拿到名字, APL熔断按ID判定).
+--[2026-11-01 BDPVE校准: /use 物品名 → itemID 映射(宏文本只能拿到名字, APL熔断按ID判定).
 -- 只登记APL里会以宏形式自动使用的消耗品, 未登记的物品不参与熔断(不影响原有行为)]
 Engine.USE_ITEM_IDS = {
 ["萨隆邪铁炸弹"] = 41119,
@@ -306,7 +344,7 @@ Engine.USE_ITEM_IDS = {
 
 function Engine.getItemCD(itemID)
 if not itemID then return 0 end
---[2026-11-01 校准: 物品失败熔断(SKIP_SEC=30秒).
+--[2026-11-01 BDPVE校准: 物品失败熔断(对标BDPVE 10_Potion 的 SKIP_SEC).
 -- 原先APL只用"背包有货+物品CD已好"判断可推荐, 但物品可能因距离/LoS/形态/战斗中禁用
 -- 等原因使用失败, 数量不变但APL每帧继续推荐 → 按键反复空转. 使用失败后此处假装物品
 -- 仍在CD, APL所有 `HGD_getItemCD(id) <= 0` 门自然失效, 到期自动恢复]
@@ -394,6 +432,13 @@ StateCache.equipHit[itemID] = { v = found, e = cacheEpoch }
 return found
 end
 
+--[2026-11-02 熊猫人移植: 已学判定统一走适配层级联(C_SpellBook.IsSpellKnown → IsPlayerSpell → IsSpellKnown)]
+local function rawKnownSpell(id)
+if Expansion and Expansion.IsSpellKnown then return Expansion.IsSpellKnown(id) end
+local ok, knownRaw = pcall(IsSpellKnown, id)
+return ok and (knownRaw == true or knownRaw == 1)
+end
+
 function Engine.isSpellKnown(spellID)
 if not spellID or spellID <= 0 then return false end
 --[2026-10-21 别名表接入: 走名称桥解析到实际可学ID——APL里写死的旧rank/泰坦重编号ID
@@ -403,9 +448,7 @@ spellID = Engine.resolveID(spellID) or spellID
 end
 local cc = StateCache.known and StateCache.known[spellID]
 if cc and cc.e == cacheEpoch then return cc.v end
-local ok, knownRaw = pcall(IsSpellKnown, spellID)
-
-local known = ok and (knownRaw == true or knownRaw == 1)
+local known = rawKnownSpell(spellID)
 if not StateCache.known then StateCache.known = {} end
 StateCache.known[spellID] = { v = known, e = cacheEpoch }
 return known
@@ -426,6 +469,10 @@ end
 
 function Engine.hasDispellableDebuff(unit, types)
 if not unit or not types or #types == 0 then return false end
+--[2026-11-02 熊猫人移植: 驱散类型读取统一走适配层, 不再依赖 UnitAura 元组第4位]
+if Expansion and Expansion.HasDispellableDebuff then
+return Expansion.HasDispellableDebuff(unit, types)
+end
 for i = 1, 40 do
 --[2026-10-15 光环元组修复: retail布局驱散类型在#4(原#5读到的是duration数值, 恒不等于类型串→本函数恒false);
 -- 列表尾改按#1名称判断, 避免无驱散类型的光环提前截断遍历]
@@ -478,6 +525,10 @@ end
 
 local function findAura(unit, auraID, filter, isDebuff)
 if not UnitExists(unit) or not auraID then return nil end
+--[2026-11-02 熊猫人移植: 光环查询统一走适配层(C_UnitAuras 规范化字段 + 元组布局自动识别)]
+if Expansion and Expansion.FindAura then
+return Expansion.FindAura(unit, auraID, filter, isDebuff)
+end
 local scan = isDebuff and UnitDebuff or UnitBuff
 local baseFilter = normalizeFilter(filter)
 
@@ -592,6 +643,15 @@ local ALIAS_PET_IDS = { [53401]=true, [53582]=true, [64495]=true, [55499]=true, 
 
 local function aliasRebuild()
 local idx = {}
+--[2026-11-02 熊猫人移植: 法术书枚举走适配层(C_SpellBook 优先, 旧 GetSpellTabInfo 兜底)]
+if Expansion and Expansion.EnumerateSpellBook then
+local ok, table0 = pcall(Expansion.EnumerateSpellBook)
+if ok and type(table0) == "table" and next(table0) then
+aliasNames = table0
+aliasCache = {}
+return
+end
+end
 local book = BOOKTYPE_SPELL or "spell"
 local numTabs = 0
 if GetNumSpellTabs then
@@ -643,7 +703,7 @@ if cached == false then return nil end
 return cached
 end
 local resolved = nil
-if IsSpellKnown(id) then
+if rawKnownSpell(id) then
 resolved = id
 elseif ALIAS_PET_IDS[id] and UnitExists("pet") and GetSpellInfo(id) then
 resolved = id
@@ -880,7 +940,7 @@ return 999
 end
 
 --[2026-10-08 v0.2 性能优化: AOE计数改为精确距离检测，阈值8码]
---[2026-11-01 校准: AOE命中监听(AOEJustHappened).
+--[2026-11-01 BDPVE校准: AOE命中监听(对标BDPVE 21_Base AOEJustHappened).
 -- 记录本专精常见AOE技能最近一次成功施放, 用于多目标数量抖动时保持AOE模式]
 Engine.AOE_CAST_IDS = {
 [47520] = true, [1680] = true, [44949] = true,        -- 顺劈斩/旋风斩
@@ -943,7 +1003,7 @@ end
 end
 end
 Engine._aoeRawCount = count
---[2026-11-01 校准: AOE粘滞——AOE技能施放后1.5秒内若多目标数量回落(怪物死亡/名牌被裁剪),
+--[2026-11-01 BDPVE校准: AOE粘滞——AOE技能施放后1.5秒内若多目标数量回落(怪物死亡/名牌被裁剪),
 -- 保持施放当拍的数量峰值, 避免阈值3在 3→2 之间反复抖动导致推荐在AOE与单体之间跳变。
 -- 仅在施放当拍数量≥2时生效, 单体BOSS永远不触发]
 if count >= 2 then
@@ -956,7 +1016,7 @@ end
 return count
 end
 
---[2026-11-01 校准: 统一的移动判定——优先GetUnitSpeed,
+--[2026-11-01 BDPVE校准: 统一的移动判定(对标BDPVE 12_Mobility)——优先GetUnitSpeed,
 -- 3.3.5无IsPlayerMoving时也不会报错; 供Executor位移熔断复用]
 function Engine.isMoving()
 if GetUnitSpeed then
@@ -995,7 +1055,13 @@ if not id or id <= 0 then return 0 end
 if id ~= 6603 and id < 8000000 and Engine.resolveID then
 id = Engine.resolveID(id) or id
 end
-local start, duration = GetSpellCooldown(id)
+--[2026-11-02 熊猫人移植: 5.5.4 全局 GetSpellCooldown 为旧签名(法术书槽位), 优先走适配层 C_Spell 封装]
+local start, duration = 0, 0
+if Expansion and Expansion.GetSpellCooldown then
+start, duration = Expansion.GetSpellCooldown(id)
+else
+start, duration = GetSpellCooldown(id)
+end
 if duration and duration > 0 then
 local rem = start + duration - GetTime()
 if rem > 0 then return rem end
@@ -1012,7 +1078,7 @@ function Engine.pickBurstPotion()
 local pt = UnitPowerType and UnitPowerType("player") or 1
 local order = (pt == 0) and BURST_POTION_MANA or BURST_POTION_PHYS
 for _, pid in ipairs(order) do
---[2026-11-01 校准: 熔断期内不再把该药水写进爆发宏, 避免每条爆发宏都带一条无效/use]
+--[2026-11-01 BDPVE校准: 熔断期内不再把该药水写进爆发宏, 避免每条爆发宏都带一条无效/use]
 if GetItemCount(pid, true) > 0 and Engine.getItemFuseRemain(pid) <= 0 then return pid end
 end
 return nil
@@ -1028,8 +1094,7 @@ end
 
 --[2026-10-12 修复: /use 10为手套附魔, 改由"手套附魔"开关(useGlovesAuto)控制, 与"主动饰品"解耦;
 -- 饰品(13/14)仍由autoTrinket控制, 保证两个开关各自独立生效]
---[2026-11-12 清理: 手套开关只认 decisionFlags.useGlovesAuto(顶层旧字段已由UI迁移删除)]
-local glovesOn = not (db and db.decisionFlags and db.decisionFlags.useGlovesAuto == false)
+local glovesOn = not (db and (db.useGlovesAuto == false or (db.decisionFlags and db.decisionFlags.useGlovesAuto == false)))
 if glovesOn then
 local itemID = GetInventoryItemID("player", 10)
 if itemID and hasOnUseSpell(itemID) then parts[#parts + 1] = "/use 10" end
@@ -1067,8 +1132,7 @@ end
 if trinketSlots then
 	--[2026-10-25 U3修复: 槽位10=手套附魔, 应由useGlovesAuto门控; 原实现统一套autoTrinket,
 	-- 用户关闭"手套附魔"后爆发提示音仍因手套就绪触发(hasAnyBurstReady传入{10,13,14})]
-	--[2026-11-12 清理: 与 getBurstDynamicPart 同口径, 只认 decisionFlags]
-	local glovesOff = db and db.decisionFlags and db.decisionFlags.useGlovesAuto == false
+	local glovesOff = db and (db.useGlovesAuto == false or (db.decisionFlags and db.decisionFlags.useGlovesAuto == false))
 	for _, slot in ipairs(trinketSlots) do
 	local switchOff = (slot == 10 and glovesOff) or (slot ~= 10 and db and db.autoTrinket == false)
 	if not switchOff then
@@ -1133,10 +1197,11 @@ local function ensureHealWatch()
 if healWatchFrame then return end
 healWatchFrame = CreateFrame("Frame")
 healWatchFrame:RegisterEvent("COMBAT_LOG_EVENT_UNFILTERED")
-healWatchFrame:SetScript("OnEvent", function(_, _, _, subevent, _, sourceGUID,
-_, _, _, destGUID, _, destFlags, _, spellId)
---[2026-11-13 性能: 非治疗专精早退, 避免所有职业每条战斗日志都跑治疗监听]
+healWatchFrame:SetScript("OnEvent", function()
+--[2026-11-15 同步4.5 + 熊猫人移植修复: 5.5.4 不再把 CLEU 参数塞进事件回调(原实现 subevent 恒nil,
+-- 导致"目标正在被治疗"预测完全失效). 统一走 CombatLogGetCurrentEventInfo, 并按治疗开关早退]
 if not Engine.healWatchActive then return end
+local _, subevent, _, sourceGUID, _, _, _, destGUID, _, destFlags, _, spellId = CombatLogGetCurrentEventInfo()
 if subevent ~= "SPELL_CAST_START" then return end
 if not sourceGUID or sourceGUID == UnitGUID("player") then return end
 if not destGUID or not spellId or not healSpells[spellId] then return end
@@ -1205,6 +1270,39 @@ if predicted > m then predicted = m end
 return (predicted / m) * 100
 end
 
+--[2026-11-03 资源规划: DK符文状态统计。5.5.4 客户端 GetRuneCooldown(slot) -> (start,duration,isReady),]
+--[GetRuneType(slot) -> 1血/2冰/3邪/4死亡。符文槽固定: 1,2=血 3,4=冰 5,6=邪。]
+--[返回: blood/frost/unholy/death=各系就绪数(死亡符文单列), total=就绪总数,]
+--[xxFull=true 表示该系两枚都就绪(正在浪费回复, 应尽快消费), 以及 oblitPair]
+--[(冰+邪各1的成对可用判定, 死亡符文可顶替) 供湮灭/死亡打击用。]
+function Engine.getRuneState()
+local st = { blood=0, frost=0, unholy=0, death=0, total=0,
+bloodFull=false, frostFull=false, unholyFull=false, oblitPair=false }
+if not GetRuneCooldown then return st end
+for slot = 1, 6 do
+local ok, start, duration, isReady = pcall(GetRuneCooldown, slot)
+if ok and isReady then
+local t = GetRuneType and GetRuneType(slot) or 0
+if t == 4 then st.death = st.death + 1
+elseif t == 1 then st.blood = st.blood + 1
+elseif t == 2 then st.frost = st.frost + 1
+elseif t == 3 then st.unholy = st.unholy + 1 end
+st.total = st.total + 1
+end
+end
+st.bloodFull = st.blood >= 2
+st.frostFull = st.frost >= 2
+st.unholyFull = st.unholy >= 2
+-- 冰+邪成对判定(死亡符文作万能): 扣除1枚万能补缺口后两边都>=1
+local d = st.death
+local f = st.frost
+local u = st.unholy
+if f < 1 and d > 0 then f = 1; d = d - 1 end
+if u < 1 and d > 0 then u = 1; d = d - 1 end
+st.oblitPair = (f >= 1 and u >= 1)
+return st
+end
+
 function Engine.pickByScore(candidates)
 if not candidates or #candidates == 0 then return nil end
 local best, bestScore = candidates[1].id, candidates[1].score
@@ -1218,12 +1316,21 @@ end
 function Engine.inEncounter()
 --[2026-11-01 污点修复: 客户端缺失正式服 IsEncounterInProgress 时返回 false, 不再挂全局兜底]
 if rawInEncounter then return rawInEncounter() and true or false end
+--[2026-11-02 熊猫人移植: MoP 5.5.4 客户端没有 IsEncounterInProgress。降级判据:
+-- 目标为 BOSS(UnitLevel == -1) 或 处于副本实例 即视为"首领战斗环境", 避免进副本后判定失效]
+local boss = UnitExists("target") and UnitLevel("target") == -1
+if boss then return true end
+if IsInInstance then
+local ok, inInstance = pcall(IsInInstance)
+if ok and inInstance then return true end
+end
 return false
 end
 
 function Engine.inBossFight()
 --[2026-10-19 质检修复G9: 移除IsResting混入, 休息区不应判定为BOSS战]
-local boss = UnitExists("target") and (UnitLevel("target") == -1 or UnitLevel("target") > 80)
+--[2026-11-02 熊猫人移植: BOSS 等级 -1 为通用判据; 满级 90 的精英首领也纳入]
+local boss = UnitExists("target") and (UnitLevel("target") == -1 or UnitLevel("target") > 85)
 return Engine.inEncounter() and boss
 end
 
