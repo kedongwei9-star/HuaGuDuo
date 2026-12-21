@@ -1,4 +1,10 @@
-
+--[[
+  神圣牧师 Holy Priest APL（燃烧的远征周年服 2.5.x）
+  参考: wowsims/tbc priest/holy 治疗优先级；TBC 法术等级表(TalentEmuX bcc.lua)
+  核心: 愈合祷言弹跳 / 恢复hot / 治疗之环小队团补 / 快速治疗 / 强效治疗术 /
+        治疗祷言 / 绝望祷言自保 / 驱散魔法·祛病术。
+  说明: TBC 无守护之魂、无神圣赞美诗(WotLK 技能已移除)；治疗之环只作用于本小队。
+]]
 
 HuaGuDuo = HuaGuDuo or {}
 local HuaGuDuo = HuaGuDuo
@@ -8,428 +14,339 @@ local Engine = HuaGuDuo.Engine
 if Engine and Engine.enableHealWatch then Engine.enableHealWatch() end
 
 local config = {
-tankHealth = 40000,
-ghHealthPercent = 45,
-flashHealthPercent = 60,
-renewHealthPercent = 80,
-circleHealthPercent = 70,
-gsHealthPercent = 35,
+    autoBurst = true,
+    autoCleanse = true,
+    autoFortitude = true,
+    prayerOfMending = true,
+    circleOfHealing = true,
+    prayerOfHealing = true,
+    renewPct = 90,
+    flashHealPct = 55,
+    greaterHealPct = 30,
+    circlePct = 70,
+    prayerCount = 3,
+    desperatePct = 30,
+    useBindingHeal = true,
+    bindingHealPct = 80,
+    useHolyNova = true,
+    holyNovaCount = 3,
+    holyNovaMana = 40,
 }
 
-local hgd_env = { config = config }
+local HGDParam = { config = config }
 
-local S = {
-POM = 48113,
---[2026-11-03 技能标错修复: 48174/48069在客户端DBC中不存在; 恢复=48068, 联结治疗=48120]
-RENEW = 48068,
---[2026-11-03 技能标错修复: 48078是神圣新星; 治疗之环=48089]
-CIRCLE = 48089,
-FLASH = 48071,
-BINDING = 48120,
---[2026-11-03 技能标错修复: 原48073(神圣之灵)被当成治疗祷言, 治疗祷言实为48072]
-PRAYER = 48072,
---[2026-11-03 技能标错修复: 原48072(治疗祷言)被当成强效治疗, 强效治疗术实为48063]
-GREATER = 48063,
-GS = 47788,
-DISPEL = 527,
-SHADOWFIEND = 34433,
-INNERFIRE = 48168,
-DIVINEHYMN = 64844,
-FEARWARD = 6346,
+local Spell = {
+    GreaterHeal = 25213,
+    GreaterHealR2 = 10963,   -- 强效治疗术 rank2(lvl46) 降级用
+    GreaterHealR1 = 2060,    -- 强效治疗术 rank1(lvl40) 降级用
+    FlashHeal = 25235,
+    Renew = 25222,
+    BindingHeal = 32546,     -- 联结治疗(同时治疗目标与自身)
+    HolyNova = 25331,        -- 神圣新星 rank7
+    PrayerOfHealing = 25308,
+    CircleOfHealing = 34866,
+    PrayerOfMending = 33076,
+    DesperatePrayer = 25437,
+    DispelMagic = 988,
+    AbolishDisease = 528,
+    PowerWordFortitude = 25389,
+    InnerFocus = 14751,
+    PowerInfusion = 10060,
 }
 
-local SKey = { POM="POM", RENEW="RENEW", CIRCLE="CIRCLE", FLASH="FLASH",
-BINDING="BINDING", PRAYER="PRAYER", GREATER="GREATER", GS="GS", DISPEL="DISPEL",
-SHADOWFIEND="SHADOWFIEND", INNERFIRE="INNERFIRE", DIVINEHYMN="DIVINEHYMN", FEARWARD="FEARWARD" }
-
-local C = { tankHealth=40000, ghHealthPercent=45, flashHealthPercent=60,
-renewHealthPercent=80, circleHealthPercent=70, gsHealthPercent=30,
-autoGuard=true, autoDispel=false, autoShadowfiend=true, autoShadowfiendManaPercent=40,
-autoInnerFire=true, autoDivineHymn=true, divineHymnHealthPercent=50, autoFearWard=false,
---[2026-11-04 治疗坦克改造: 准备阶段(Prep)配置. 无掉血目标时先补焦点恢复/愈合祷言]
-enablePrepPhase=true, autoPrecastOnTank=true, prepBuffRemainThreshold=8, prepManaLimit=30 }
-if hgd_env.config then
-for k, v in pairs(hgd_env.config) do C[k] = v end
-end
---[2026-11-04 治疗坦克改造: config与C同一张表, 面板开关写入apl.config后即时生效]
-config = C
-
-local function getAdaptiveAOEThreshold(base)
-    local haste = Engine.getHastePercent() or 0
-    local gearScore = Engine.getGearScore() or 0
-    local reduction = haste / 100 * 0.2
-    if gearScore > 250 then reduction = reduction + 0.1 end
-    return math.max(2, math.floor(base * (1 - reduction)))
-end
-
-local function getAdaptiveManaThreshold(base)
-    local gearScore = Engine.getGearScore() or 0
-    if gearScore > 250 then return base - 10 end
-    if gearScore > 225 then return base - 5 end
-    return base
-end
-
-local function isMoving()
-    return GetUnitSpeed("player") > 0
-end
-
---[2026-10-08 v2.0 配置系统: 从SavedVariables读取血量阈值配置]
---[2026-10-21 修复: 本文件先于UI.lua加载, 加载期HuaGuDuoDB尚未由SavedVariables回填,
--- 原`local db = HuaGuDuoDB`恒捕获nil, `if db then`静默跳过, 阈值配置从未生效.
--- 改为applyThresholds函数: 加载期尝试一次, PLAYER_LOGIN时(SV已回填)再应用一次,
--- 并挂载到APL表供UI滑块改动后即时回灌]
-local function applyThresholds(db)
-if type(db) ~= "table" then return end
-if db.healThreshold_flash then C.flashHealthPercent = db.healThreshold_flash end
-if db.healThreshold_tank then C.tankHealth = db.healThreshold_tank end
-end
-applyThresholds(_G.HuaGuDuoDB)
-do
-local threshF = CreateFrame("Frame")
-threshF:RegisterEvent("PLAYER_LOGIN")
-threshF:SetScript("OnEvent", function(self)
-self:UnregisterEvent("PLAYER_LOGIN")
-applyThresholds(_G.HuaGuDuoDB)
-end)
-end
-
-local function spellName(id, fallback)
-return GetSpellInfo(id) or fallback
-end
-local spellNames = {
-POM = spellName(S.POM, "愈合祷言"), RENEW = spellName(S.RENEW, "恢复"),
-CIRCLE = spellName(S.CIRCLE, "治疗之环"), FLASH = spellName(S.FLASH, "快速治疗"),
-BINDING = spellName(S.BINDING, "联结治疗"), PRAYER = spellName(S.PRAYER, "治疗祷言"),
---[2026-11-03 引用一致性修复: 48063客户端名为"强效治疗术", 原显示回退串"强效治疗"在索引中不存在]
-GREATER = spellName(S.GREATER, "强效治疗术"), GS = spellName(S.GS, "守护之魂"),
-DISPEL = "驱散魔法",
+local SName = {
+    GreaterHeal = "强效治疗术",
+    GreaterHealR2 = "强效治疗术(等级 2)",
+    GreaterHealR1 = "强效治疗术(等级 1)",
+    FlashHeal = "快速治疗",
+    Renew = "恢复",
+    BindingHeal = "联结治疗",
+    HolyNova = "神圣新星",
+    DesperatePrayer = "绝望祷言",
+    DispelMagic = "驱散魔法",
+    AbolishDisease = "祛病术",
+    PowerWordFortitude = "真言术：韧",
+    InnerFocus = "专注",
+    PowerInfusion = "能量灌注",
+    PrayerOfHealing = "治疗祷言",
+    CircleOfHealing = "治疗之环",
+    PrayerOfMending = "愈合祷言",
 }
 
-local units = { "player" }
-for i = 1, 4 do table.insert(units, "party" .. i) end
-for i = 1, 25 do table.insert(units, "raid" .. i) end
+local ICON_FALLBACK = "Interface\\Icons\\INV_Misc_QuestionMark"
+local NL = string.char(92) .. "n"
 
-local initializedId = 8580000
+local idBase = 8380000
 local actionIds = {}
-local actionList = {}
---[2026-11-05 技能自动释放开关(治疗专精): 本APL的行ID是"单位宏"合成ID(8580001起), 与真实技能ID
--- 不同域, Executor那套按真实ID的CD屏蔽匹配不到它们(也不能匹配, 否则spellReady会整体判死).
--- 这里在"取行动行"这一层按行ID过滤: 该行被关闭就返回nil, 由APL自身的次优分支接手(spellReady
--- 已同步按技能级屏蔽, 所以优先级链会自然落到下一个可用的治疗)]
-local keyOfSpell = {}
-local function keyOff(key)
-local m = HGD_castOffMask
-if not m or not key then return false end
---[actionIds[key] 对"单位宏"是多目标表, 对单行技能(暗影魔/守护之魂等)是裸行ID数字, 两种都要判]
-local rows = actionIds[key]
-if type(rows) == "table" then
-for _, rid in pairs(rows) do
-if m[rid] then return true end
-end
-elseif type(rows) == "number" then
-if m[rows] then return true end
-end
-return false
-end
-local function action(key, unit)
-if keyOff(key) then return nil end
-if unit then return actionIds[key] and actionIds[key][unit] end
-return actionIds[key]
-end
-local function addUnitMacro(key, spellId, macroSpellName, unit)
-actionIds[key] = actionIds[key] or {}
-local id = initializedId + (#actionList + 1)
-actionIds[key][unit] = id
-if spellId then keyOfSpell[spellId] = key end
-local macroText = "/cast [@" .. unit .. ",help,nodead] " .. macroSpellName
-table.insert(actionList, {id, "macro", macroText, GetSpellTexture(spellId)})
-end
-for _, unit in ipairs(units) do
-for key, sid in pairs(S) do
---[2026-11-02 修复: S含SHADOWFIEND/INNERFIRE/DIVINEHYMN/FEARWARD, 但spellNames只登记了
---随单位变体的9个技能; 原实现按pairs(S)全量遍历, 取到这些键时spellNames[key]=nil,
---addUnitMacro内字符串拼接报错(APL_HolyPriest.lua:110 attempt to concatenate nil),
---导致整个神圣牧师APL文件加载中断. 这4个技能已在下方的target/player专项宏中单独注册]
-if spellNames[key] then
-addUnitMacro(SKey[key], sid, spellNames[key], unit)
-end
-end
-end
-addUnitMacro(SKey.DISPEL, S.DISPEL, "驱散魔法", "target")
--- 暗影魔需要敌对目标, 不能使用通用addUnitMacro(help条件)
-actionIds.SHADOWFIEND = actionIds.SHADOWFIEND or {}
-do
-  local id = initializedId + (#actionList + 1)
-  actionIds.SHADOWFIEND["target"] = id
-  table.insert(actionList, {id, "macro", "/cast [@target,harm,nodead] 暗影魔", GetSpellTexture("暗影魔")})
-end
-addUnitMacro(SKey.INNERFIRE, S.INNERFIRE, "心灵之火", "player", GetSpellTexture("心灵之火"))
-addUnitMacro(SKey.DIVINEHYMN, S.DIVINEHYMN, "神圣赞美诗", "player", GetSpellTexture("神圣赞美诗"))
-addUnitMacro(SKey.FEARWARD, S.FEARWARD, "防护恐惧结界", "player", GetSpellTexture("防护恐惧结界"))
-actionIds.NOOP = initializedId + 200000
-table.insert(actionList, {actionIds.NOOP, "macro", "/stopmacro", GetSpellTexture(47536)})
+local ActionList = {}
 
-local function hasBuff(unit, spellId, name)
-local n = GetSpellInfo(spellId) or name
-if not n then return false end
-return HGD_GetUnitBuff(unit, n) ~= nil
+local function addUnitMacro(key, unit, spellName, preLine, iconName)
+    actionIds[key] = actionIds[key] or {}
+    local id = idBase + (#ActionList + 1)
+    actionIds[key][unit] = id
+    local text
+    if preLine then
+        text = preLine .. NL .. "/cast [@" .. unit .. ",help,nodead] " .. spellName
+    else
+        text = "/cast [@" .. unit .. ",help,nodead] " .. spellName
+    end
+    local icon = GetSpellTexture(spellName)
+    if not icon and iconName then icon = GetSpellTexture(iconName) end
+    ActionList[#ActionList + 1] = { id, "macro", text, icon or ICON_FALLBACK }
 end
-local function spellReady(spellId)
---[2026-11-05 技能自动释放开关: 被关闭的技能在本APL内视为不可用, 让优先级链自然跳到下一分支]
-if keyOfSpell[spellId] and keyOff(keyOfSpell[spellId]) then return false end
---[2026-11-16 重编号/不同rank: APL写的是原ID, 客户端只认本角色已学ID; 直接查原ID可能拿到
--- enabled=0 → 该技能永远"不可用"(治疗系表现为某个治疗从不施放). 按名称桥解析后再查, 已知ID直通]
-local rid = Engine and Engine.resolveID and Engine.resolveID(spellId)
-if rid and rid ~= spellId then spellId = rid end
-local start, duration, enabled = GetSpellCooldown(spellId)
-if enabled == 0 then return false end
-if start and start > 0 and duration and duration > 0 then
-if duration <= 1.5 then return true end
-return (start + duration - GetTime()) <= 0
+
+local units = { "player", "focus" }
+for i = 1, 4 do units[#units + 1] = "party" .. i end
+for i = 1, 40 do units[#units + 1] = "raid" .. i end
+units[#units + 1] = "targettarget"
+
+for _, u in ipairs(units) do
+    addUnitMacro("GreaterHeal", u, SName.GreaterHeal)
+    addUnitMacro("GreaterHealR2", u, SName.GreaterHealR2, nil, SName.GreaterHeal)
+    addUnitMacro("GreaterHealR1", u, SName.GreaterHealR1, nil, SName.GreaterHeal)
+    addUnitMacro("FlashHeal", u, SName.FlashHeal)
+    addUnitMacro("Renew", u, SName.Renew)
+    addUnitMacro("BindingHeal", u, SName.BindingHeal)
+    addUnitMacro("PrayerOfMending", u, SName.PrayerOfMending)
+    addUnitMacro("CircleOfHealing", u, SName.CircleOfHealing)
+    addUnitMacro("IFGreaterHeal", u, SName.GreaterHeal, "/cast " .. SName.InnerFocus)
+    addUnitMacro("DispelMagic", u, SName.DispelMagic)
+    addUnitMacro("AbolishDisease", u, SName.AbolishDisease)
 end
-return true
+
+local function addSelfMacro(key, spellName)
+    actionIds[key] = actionIds[key] or {}
+    local id = idBase + (#ActionList + 1)
+    actionIds[key].self = id
+    ActionList[#ActionList + 1] = { id, "macro", "/cast " .. spellName, GetSpellTexture(spellName) or ICON_FALLBACK }
+end
+
+addSelfMacro("PrayerOfHealing", SName.PrayerOfHealing)
+addSelfMacro("DesperatePrayer", SName.DesperatePrayer)
+addSelfMacro("Fortitude", SName.PowerWordFortitude)
+addSelfMacro("HolyNova", SName.HolyNova)
+
+local BurstBody = "" .. NL
+if not (HuaGuDuoDB and HuaGuDuoDB.autoBurst == false) then
+    BurstBody = BurstBody .. "/cast " .. SName.PowerInfusion .. NL
+end
+BurstBody = BurstBody .. Engine.getBurstDynamicPart() .. ""
+
+local BurstRowID = 9000001
+ActionList[#ActionList + 1] = { BurstRowID, "macro", BurstBody, GetSpellTexture(SName.PowerInfusion) or ICON_FALLBACK }
+ActionList[#ActionList + 1] = { 6603, "macro", "/startattack" }
+
+-- ===== 辅助 =====
+local function cd(id)
+    return Engine.getSpellCD(id) or 0
+end
+local function winSec()
+    return Engine.getSpellQueueWindow and Engine.getSpellQueueWindow()
+        or ((tonumber(GetCVar("SpellQueueWindow")) or 400) / 1000)
+end
+local function ready(id)
+    return Engine.isSpellKnown(id) and Engine.isUsable(id) and cd(id) <= winSec()
+end
+-- 任一 rank 学会且可用即可(避免只学会降级 rank 时高 rank 门控把治疗分支整段卡死)
+local function readyAny(ids)
+    for i = 1, #ids do
+        local id = ids[i]
+        if Engine.isSpellKnown(id) and Engine.isUsable(id) and cd(id) <= winSec() then return true end
+    end
+    return false
+end
+local function manaPct()
+    return tonumber(Engine.manaPct(0)) or 100
+end
+-- 强效治疗术可用的 rank 清单(满级 rank 可能尚未学会, 不能只用它做门控)
+local GreaterHealRanks = { Spell.GreaterHeal, Spell.GreaterHealR2, Spell.GreaterHealR1 }
+local lastHolyNova = 0
+local function hpPct(unit)
+    if not UnitExists(unit) then return 100 end
+    if UnitIsDead and UnitIsDead(unit) then return 100 end
+    local max = UnitHealthMax(unit)
+    if not max or max <= 0 then return 100 end
+    local p = UnitHealth(unit) / max * 100
+    if p < 0 then return 0 end
+    if p > 100 then return 100 end
+    return p
 end
 local function inRange(unit)
-if unit == "player" then return not UnitIsDeadOrGhost(unit) end
-if not UnitExists(unit) or not UnitIsConnected(unit) or not UnitIsFriend("player", unit) or UnitIsDeadOrGhost(unit) then
-return false
+    if UnitIsUnit(unit, "player") then return true end
+    if UnitInRange then return UnitInRange(unit) and true or false end
+    return true
 end
-local range = IsSpellInRange(spellNames.FLASH, unit)
-if range ~= nil then return range == 1 end
-return true
+local function beingHealed(unit)
+    if not (Engine.isTargetBeingHealed and UnitGUID) then return false end
+    return Engine.isTargetBeingHealed(UnitGUID(unit))
 end
-local function hpPercent(unit)
-local hp = UnitHealth(unit)
-local mhp = UnitHealthMax(unit)
-return mhp > 0 and (hp / mhp) * 100 or 100
+local function groupUnits()
+    local t = { "player" }
+    if IsInRaid and IsInRaid() then
+        local n = (GetNumRaidMembers and GetNumRaidMembers()) or 0
+        for i = 1, n do t[#t + 1] = "raid" .. i end
+    elseif IsInGroup and IsInGroup() then
+        local n = (GetNumPartyMembers and GetNumPartyMembers()) or 0
+        for i = 1, n do t[#t + 1] = "party" .. i end
+    end
+    if UnitExists("targettarget") and UnitIsFriend("player", "targettarget") then
+        t[#t + 1] = "targettarget"
+    end
+    return t
 end
-
-local function cdReady(name)
-local s, d = GetSpellCooldown(name)
-return (not d or d <= 0) or (GetTime() >= (s or 0) + d)
+local function scan()
+    local lowUnit, lowPct, injured = nil, 101, 0
+    for _, u in ipairs(groupUnits()) do
+        if UnitExists(u) and inRange(u) and not beingHealed(u) then
+            local p = hpPct(u)
+            if p < 100 then injured = injured + 1 end
+            if p < lowPct then lowUnit, lowPct = u, p end
+        end
+    end
+    return lowUnit, lowPct, injured
 end
-
-local function supportRelease()
--- 心灵之火: 保持自身增益(+法伤+护甲, 神牧核心被动)
-if C.autoInnerFire and cdReady("心灵之火") then
-if HGD_GetUnitBuff("player", "心灵之火") == nil then
-return action(SKey.INNERFIRE, "player")
+local function hasAura(unit, id)
+    return (Engine.getBuff(unit, id) or 0) > 0
 end
+local function inPartyOnly()
+    return not (IsInRaid and IsInRaid())
 end
-
--- 暗影魔: 法力低于阈值时召唤回蓝(神牧核心回蓝手段)
-if C.autoShadowfiend and cdReady("暗影魔") then
-local mpMax = UnitPowerMax("player", 0)
-if mpMax > 0 and (UnitPower("player", 0) / mpMax * 100) <= getAdaptiveManaThreshold(C.autoShadowfiendManaPercent) then
-if UnitExists("target") and UnitCanAttack("player", "target") then
-return action(SKey.SHADOWFIEND, "target")
+-- 强效治疗术降级: 蓝<35% 用 r2, 蓝<25% 用 r1; 仅该 rank 已学才用
+local function pickGreaterHeal(unit, mana)
+    if mana < 25 then
+        if Engine.isSpellKnown(Spell.GreaterHealR1) and actionIds.GreaterHealR1 and actionIds.GreaterHealR1[unit] then
+            return actionIds.GreaterHealR1[unit]
+        end
+        if Engine.isSpellKnown(Spell.GreaterHealR2) and actionIds.GreaterHealR2 and actionIds.GreaterHealR2[unit] then
+            return actionIds.GreaterHealR2[unit]
+        end
+    elseif mana < 35 then
+        if Engine.isSpellKnown(Spell.GreaterHealR2) and actionIds.GreaterHealR2 and actionIds.GreaterHealR2[unit] then
+            return actionIds.GreaterHealR2[unit]
+        end
+    end
+    return actionIds.GreaterHeal[unit]
 end
-end
-end
-
--- 防护恐惧结界: 自身无buff时补(免恐)
-if C.autoFearWard and cdReady("防护恐惧结界") then
-if HGD_GetUnitBuff("player", "防护恐惧结界") == nil then
-return action(SKey.FEARWARD, "player")
-end
-end
-
--- 守护之魂: 紧急保命CD(40%减伤+死亡时回满血), 任何友军血量低于阈值时优先释放
-if C.autoGuard and cdReady("守护之魂") and spellReady(S.GS) then
-for _, unit in ipairs(units) do
-if UnitExists(unit) and not UnitIsDeadOrGhost(unit) and UnitIsFriend("player", unit) then
-local mhp = UnitHealthMax(unit)
-if mhp > 0 then
-local p = UnitHealth(unit) / mhp * 100
-if p <= C.gsHealthPercent then
-return action(SKey.GS, unit)
-end
-end
-end
-end
-end
-
--- 神圣赞美诗: 3人以上重伤时群体大疗(引导,需站定, 神牧最强团抬)
-if C.autoDivineHymn and cdReady("神圣赞美诗") and not isMoving() then
-local injured = 0
-for _, unit in ipairs(units) do
-if UnitExists(unit) and not UnitIsDeadOrGhost(unit) then
-local p = UnitHealth(unit) / UnitHealthMax(unit) * 100
-if p < C.divineHymnHealthPercent then injured = injured + 1 end
-end
-end
-if injured >= 3 then
-return action(SKey.DIVINEHYMN, "player")
-end
+local function findDispel(typeName)
+    if not (config.autoCleanse and Engine.hasDispellableDebuff) then return nil end
+    for _, u in ipairs(groupUnits()) do
+        if UnitExists(u) and inRange(u) and Engine.hasDispellableDebuff(u, { typeName }) then
+            return u
+        end
+    end
+    return nil
 end
 
-if C.autoDispel and cdReady("驱散魔法") and UnitExists("target")
-and UnitCanAssist("player", "target") and Engine.hasDispellableDebuff("target", {"Magic"}) then
-return action(SKey.DISPEL, "target")
-end
-return nil
-end
-
-local function runRaid(isParty)
-local sr = supportRelease()
-if sr then return sr end
-local raidMax = isParty and 5 or 25
-local prefix = isParty and "party" or "raid"
-local maxHpUnit = ""
-local maxHp = 0
-local list = {}
-for i = 1, raidMax do
-local unit = (isParty and i == 1) and "player" or (isParty and prefix .. (i-1) or prefix .. i)
-if UnitExists(unit) and inRange(unit) then
-local m = UnitHealthMax(unit)
-if m > maxHp then maxHp = m; maxHpUnit = unit end
-
-if not Engine.isTargetBeingHealed(UnitGUID(unit)) then
-table.insert(list, unit)
-end
-end
-end
-
-local lowestHp = 100
-local lowestUnit = ""
-local lowestNoPom = 100
-local lowestNoPomUnit = ""
-local injuredCount = 0
-local lowestTank = 100
-local lowestTankUnit = ""
-for _, unit in ipairs(list) do
-local p = hpPercent(unit)
-if p < lowestHp then lowestHp = p; lowestUnit = unit end
-if not hasBuff(unit, S.POM, "愈合祷言") and p < lowestNoPom then
-lowestNoPom = p; lowestNoPomUnit = unit
-end
-if p < C.circleHealthPercent then injuredCount = injuredCount + 1 end
-local m = UnitHealthMax(unit)
-if m >= C.tankHealth and p < lowestTank then lowestTank = p; lowestTankUnit = unit end
-end
-
--- [专家级神牧优先级] 守护之魂(已在supportRelease处理) > 治疗之环(AOE) > 愈合祷言
--- > 强效治疗(坦克/重伤) > 快速治疗/联结治疗(急救) > 恢复(HOT) > 治疗祷言(AOE读条)
--- 治疗之环: 3人以上低于阈值时群体瞬发治疗(神牧核心AOE, 无CD瞬发)
-if injuredCount >= getAdaptiveAOEThreshold(3) and spellReady(S.CIRCLE) then
-return action(SKey.CIRCLE, "player")
+local function pickHeal(lowUnit, lowPct, injured)
+    if not lowUnit or lowPct >= 100 then return nil end
+    local mana = manaPct()
+    -- 1) 愈合祷言：目标无该 buff 时丢出（10s CD，弹跳治疗）
+    if config.prayerOfMending and lowPct < 85 and ready(Spell.PrayerOfMending)
+        and not hasAura(lowUnit, Spell.PrayerOfMending)
+        and actionIds.PrayerOfMending[lowUnit] then
+        return actionIds.PrayerOfMending[lowUnit]
+    end
+    -- 2) 恢复 hot
+    if lowPct < config.renewPct and ready(Spell.Renew)
+        and not hasAura(lowUnit, Spell.Renew) and actionIds.Renew[lowUnit] then
+        return actionIds.Renew[lowUnit]
+    end
+    -- 2.5) 联结治疗：自身与目标都受伤时一次治两个, 效率最高
+    if config.useBindingHeal and lowPct < config.bindingHealPct and hpPct("player") < config.bindingHealPct
+        and ready(Spell.BindingHeal) and actionIds.BindingHeal[lowUnit] then
+        return actionIds.BindingHeal[lowUnit]
+    end
+    -- 3) 治疗之环：小队多人受伤（只作用于本小队）
+    if config.circleOfHealing and injured >= 3 and lowPct < config.circlePct
+        and inPartyOnly() and ready(Spell.CircleOfHealing)
+        and actionIds.CircleOfHealing[lowUnit] then
+        return actionIds.CircleOfHealing[lowUnit]
+    end
+    -- 4) 心灵专注 + 强效治疗术
+    if lowPct < config.greaterHealPct and readyAny(GreaterHealRanks)
+        and ready(Spell.InnerFocus) and actionIds.IFGreaterHeal[lowUnit] then
+        return actionIds.IFGreaterHeal[lowUnit]
+    end
+    -- 5) 快速治疗
+    if lowPct < config.flashHealPct and ready(Spell.FlashHeal)
+        and actionIds.FlashHeal[lowUnit] then
+        return actionIds.FlashHeal[lowUnit]
+    end
+    -- 6) 强效治疗术: 蓝<35% 降 r2, 蓝<25% 降 r1
+    if lowPct < config.greaterHealPct and readyAny(GreaterHealRanks)
+        and pickGreaterHeal(lowUnit, mana) then
+        return pickGreaterHeal(lowUnit, mana)
+    end
+    -- 7) 治疗祷言
+    if config.prayerOfHealing and injured >= config.prayerCount and lowPct < 75
+        and inPartyOnly() and ready(Spell.PrayerOfHealing) then
+        return actionIds.PrayerOfHealing.self
+    end
+    return nil
 end
 
--- 愈合祷言: 无祷言的重伤目标(智能弹跳,优先消耗CD)
-if lowestNoPomUnit ~= "" and lowestNoPom < C.circleHealthPercent and spellReady(S.POM) then
-return action(SKey.POM, lowestNoPomUnit)
-end
+local function APLCallback_HolyPriest()
+    if select(2, UnitClass("player")) ~= "PRIEST" then return 6603 end
 
--- 强效治疗: 坦克或重伤目标低于强效阈值时使用(高效单体大疗, 比快速省蓝)
-if lowestTankUnit ~= "" and lowestTank < C.ghHealthPercent and spellReady(S.GREATER) and not isMoving() then
-return action(SKey.GREATER, lowestTankUnit)
-end
-if lowestUnit ~= "" and lowestHp < C.ghHealthPercent and spellReady(S.GREATER) and not isMoving() then
-return action(SKey.GREATER, lowestUnit)
-end
+    local lowUnit, lowPct, injured = scan()
 
---[2026-11-04 清单对齐: 圣光涌动免费快疗(瞬发不耗蓝), 置顶于单点快疗之前, 目标沿用最低血逻辑]
-if lowestUnit ~= "" and lowestHp < C.flashHealthPercent and not keyOff(SKey.FLASH) and HGD_GetUnitBuff("player", "圣光涌动") ~= nil then
-return action(SKey.FLASH, lowestUnit)
-end
+    local heal = pickHeal(lowUnit, lowPct, injured)
+    if heal then return heal end
 
--- 快速治疗/联结治疗: 紧急情况(血量低于快速阈值, 移动中也可用快速)
-if lowestUnit ~= "" and lowestHp < C.flashHealthPercent then
-if spellReady(S.FLASH) then return action(SKey.FLASH, lowestUnit) end
-if spellReady(S.BINDING) and not isMoving() then return action(SKey.BINDING, lowestUnit) end
-end
+    -- 神圣新星：3人以上受伤且蓝>40% 时群体小治疗(自身为圆心), 本地 2s 节流
+    local now = GetTime()
+    if config.useHolyNova and injured >= config.holyNovaCount and manaPct() > config.holyNovaMana
+        and ready(Spell.HolyNova) and (now - lastHolyNova) >= 2 then
+        lastHolyNova = now
+        return actionIds.HolyNova.self
+    end
 
--- 恢复: 无祷言且低于恢复阈值的目标上HOT(持续治疗, 移动中可用)
-if lowestNoPomUnit ~= "" and lowestNoPom < C.renewHealthPercent and spellReady(S.RENEW) then
-return action(SKey.RENEW, lowestNoPomUnit)
-end
+    -- 自保: 绝望祷言
+    if hpPct("player") < config.desperatePct and ready(Spell.DesperatePrayer) then
+        return actionIds.DesperatePrayer.self
+    end
 
---[2026-11-04 清单对齐: 好运3层预读治疗祷言(读条大幅提速), 达祷言分支阈值时提前推荐, 层数取HGD_getBuff桥接第2返回值]
-local _, serendipityStack = HGD_getBuff("player", "好运")
-if (serendipityStack or 0) >= 3 and injuredCount >= getAdaptiveAOEThreshold(3) and spellReady(S.PRAYER) and not isMoving() then
-return action(SKey.PRAYER, "player")
-end
+    -- 驱散
+    local magicUnit = findDispel("Magic")
+    if magicUnit and ready(Spell.DispelMagic) and actionIds.DispelMagic[magicUnit] then
+        return actionIds.DispelMagic[magicUnit]
+    end
+    local diseaseUnit = findDispel("Disease")
+    if diseaseUnit and ready(Spell.AbolishDisease) and actionIds.AbolishDisease[diseaseUnit] then
+        return actionIds.AbolishDisease[diseaseUnit]
+    end
 
--- 治疗祷言: 3人以上受伤且治疗之环CD时的群体读条治疗
-if injuredCount >= getAdaptiveAOEThreshold(3) and spellReady(S.PRAYER) and not isMoving() then
-return action(SKey.PRAYER, "player")
-end
-return action("NOOP")
-end
+    -- 真言术：韧维持
+    if config.autoFortitude and (Engine.getBuff("player", Spell.PowerWordFortitude) or 0) <= 0
+        and ready(Spell.PowerWordFortitude) then
+        return actionIds.Fortitude.self
+    end
 
---[2026-11-04 治疗坦克改造: 神牧准备链. 治疗链无目标时, 对焦点补愈合祷言/恢复]
-local function prepManaPercent()
-local mpMax = UnitPowerMax("player", 0)
-if not mpMax or mpMax <= 0 then return 100 end
-return UnitPower("player", 0) / mpMax * 100
-end
+    -- 爆发: 能量灌注
+    if config.autoBurst and injured >= 2 and lowPct < 60 and ready(Spell.PowerInfusion) then
+        return BurstRowID
+    end
 
---[2026-11-04 治疗坦克改造: 本系动作行未含focus, 有焦点且已注册则优先焦点, 否则取最大生命队友(坦克)]
-local function prepUnit(key)
-local rows = actionIds[key]
-if not rows then return nil end
-if rows["focus"] and UnitExists("focus") and UnitIsFriend("player", "focus") and not UnitIsDeadOrGhost("focus") then
-return "focus"
-end
-local best, bestHp = nil, 0
-for _, u in ipairs(units) do
-if u ~= "player" and rows[u] and UnitExists(u) and UnitIsFriend("player", u) and not UnitIsDeadOrGhost(u) then
-local mhp = UnitHealthMax(u) or 0
-if mhp > bestHp then bestHp = mhp; best = u end
-end
-end
-return best
-end
-
-local function prepRelease()
-if C.enablePrepPhase == false then return nil end
-if C.autoPrecastOnTank == false then return nil end
-if prepManaPercent() < (C.prepManaLimit or 30) then return nil end
-local unit = prepUnit(SKey.RENEW)
-if not unit then return nil end
-if not hasBuff(unit, S.POM, "愈合祷言", true) and spellReady(S.POM) then
-return action(SKey.POM, unit)
-end
-if not hasBuff(unit, S.RENEW, "恢复", true) and spellReady(S.RENEW) then
-return action(SKey.RENEW, unit)
-end
-return nil
-end
-
-local function callbackHealer()
-if select(2, UnitClass("player")) ~= "PRIEST" then return action("NOOP") end
-local isParty = (not IsInGroup()) or (not IsInRaid())
-local id = runRaid(isParty)
---[2026-11-04 治疗坦克改造: 治疗链无目标(待机)时先走准备链, 准备链也无事可做才保留NOOP兜底]
-if id == action("NOOP") then
-local pr = prepRelease()
-if pr then return pr end
-end
-return id
-end
-
--- [2026-11-02 治疗响应优化] 移除0.5s硬节流——治疗需要对坦克掉血即时反应,
--- Executor已通过GCD窗口控制求值频率, APL层只需返回当前最优技能即可。
-local lastActionID = 0
-local function APLCallback()
-local GCD = HGD_getSpellCD(61304)
-local CastWindow = (tonumber(GetCVar("SpellQueueWindow")) or 400)/1000
-if GCD <= CastWindow then
-lastActionID = callbackHealer()
-end
-return lastActionID
+    return 6603
 end
 
 HuaGuDuo.APL_HolyPriest = {
-enabled = true,
-ActionList = actionList,
-Callback = APLCallback,
-applyThresholds = applyThresholds,
-Name = "神圣牧师",
-config = config,
-Specials = {},
+    enabled = true,
+    ActionList = ActionList,
+    Callback = APLCallback_HolyPriest,
+    Name = "神圣牧(TBC 愈合祷言/治疗之环/快疗)",
+    config = config,
+    Specials = {
+        { BurstRowID, "爆发(能量灌注)", "auto" },
+    },
+    debug = function()
+        local u, p, n = scan()
+        return string.format("最低单位=%s 血量=%.0f%% 受伤人数=%d 法力=%.0f%%",
+            tostring(u), p, n, Engine.manaPct(0) or 0)
+    end,
 }
 HuaGuDuo.APL_HolyPriest.key = "PRIEST:HOLY"
+
 HuaGuDuo.APLs = HuaGuDuo.APLs or {}
 HuaGuDuo.APLs.PRIEST = HuaGuDuo.APLs.PRIEST or {}
 HuaGuDuo.APLs.PRIEST.HOLY = HuaGuDuo.APL_HolyPriest

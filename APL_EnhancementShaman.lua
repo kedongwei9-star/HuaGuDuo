@@ -1,578 +1,239 @@
-local Engine = HuaGuDuo.Engine
+--[[
+  增强萨满 Enhancement Shaman APL（燃烧的远征周年服 2.5.x / TBC）
+  参考: wowsims/tbc shaman enhancement + Hekili-TBC 增强萨；技能ID经 TalentEmuX/Data/bcc.lua 校验
+  TBC 真实机制:
+    - 风暴打击(17364, 10s CD) 为主优先级, 命中后获得"风暴打击"debuff(+20%自然伤害)；
+    - 地震术(25454, 6s CD) 与烈焰/冰霜震击共享震击CD；AOE 用闪电链(25442)；
+    - 萨满之怒(30823, 2min) 回蓝；嗜血/英勇(2825/32182) 按阵营；
+    - 火图腾槽 灼热(25533)/熔岩(25552) 用 GetTotemInfo(1) 管理, 不重复插图腾；
+    - 无熔岩猛击/野性之魂/漩涡武器(WLK机制)；双持法伤/攻强混合, 默认以物理为主。
+]]
 HuaGuDuo = HuaGuDuo or {}
 local HuaGuDuo = HuaGuDuo
-if HuaGuDuo.APL_EnhancementShaman then return HuaGuDuo.APL_EnhancementShaman end
+if HuaGuDuo.APL_Enhancement then return HuaGuDuo.APL_Enhancement end
 
-local config = { useFeralSpirit=true, useFireElemental=true, autoKick=true, autoBomb=true, smartAOE=true, shamanisticRageThreshold=30 }
-local hgd_env = { config = config }
-local HGDParam = hgd_env
+local Engine = HuaGuDuo.Engine
 
---[2026-11-16 修复开关失效: 原实现在加载期把 hgd_env.config 复制成独立的 Config 快照,
--- 而面板/存档回灌只写 apl.config(=hgd_env.config), 快照永不更新 → 智能AOE/自动打断/
--- 工程炸弹/火元素/萨满之怒阈值 在界面上改了不生效, 必须改文件重载才生效.
--- 现回调统一直读实时配置(HGDParam.config), 删除快照表与仅供快照使用的 b/n 转换函数]
-
-local function getAdaptiveAOEThreshold(base)
-    local haste = Engine.getHastePercent() or 0
-    local gearScore = Engine.getGearScore() or 0
-    local reduction = haste / 100 * 0.2
-    if gearScore > 250 then reduction = reduction + 0.1 end
-    return math.max(2, math.floor(base * (1 - reduction)))
-end
-
-local function getAdaptiveManaThreshold(base)
-    local gearScore = Engine.getGearScore() or 0
-    if gearScore > 250 then return base - 10 end
-    if gearScore > 225 then return base - 5 end
-    return base
-end
-
-local SPELL = {
-LavaLash = 1272856,
-LavaLash2 = 60103,
-Stormstrike = 17364,
-LavaBurst = 60043,
-FlameShock = 49233,
-LightningBolt = 49238,
-ChainLightning = 49271,
-EarthShock = 49231,
-FireNova = 61657,
-MagmaTotem = 58734,
-LightningShield = 49281,
-FeralSpirit = 51533,
-FireElemental = 2894,
-CallOfElements = 66842, --[2026-10-21 修复#65: WotLK的GetSpellInfo第7位是castTime非法spellID(瞬发为0, Lua中0为真值, or兜底永不生效), 改为固定ID]
-ShamanisticRage = 30823,
-WindShear = 57994,
-WindfuryWeapon = 58804,
-FTWeapon = 58790,
-FTWeapon9 = 58789,
-
+local config = {
+    autoBurst = true,
+    autoLust = false,          -- 嗜血/英勇是团队CD, 默认关闭, 由团长/玩家手动开
+    useStormstrike = true,
+    useChainLightning = true,  -- 2+目标
+    useSearingTotem = true,
+    useTotems = true,          -- 空气/大地/水槽图腾维护
+    useWaterShield = true,     -- 水之护盾常驻回蓝
+    aoeThreshold = 3,
+    shamanisticRageAt = 50,    -- 法力低于该百分比用萨满之怒(2min)
 }
 
-local AURA = {
-MaelstromWeapon = 1283511,
-MaelstromWeapon2 = 53817,
-LightningShield = 49281,
+local WAParam = { config = config }
 
+local SpellId = {
+    Stormstrike     = 17364, -- 风暴打击
+    EarthShock      = 25454, -- 地震术 rank8
+    FlameShock      = 25457, -- 烈焰震击 rank8
+    FrostShock      = 25464, -- 冰霜震击 rank6
+    ChainLightning  = 25442, -- 闪电链 rank6
+    LightningBolt   = 25449, -- 闪电箭 rank12 (远程补刀)
+    ShamanisticRage = 30823, -- 萨满之怒
+    SearingTotem    = 25533, -- 灼热图腾
+    MagmaTotem      = 25552, -- 熔岩图腾
+    WindfuryTotem   = 25587, -- 风怒图腾(空气槽)
+    GraceOfAir      = 25359, -- 风之优雅图腾(空气槽兜底)
+    StrengthOfEarth = 25528, -- 大地之力图腾(大地槽)
+    ManaSpring      = 25570, -- 法力之泉图腾(水槽)
+    WaterShield     = 33736, -- 水之护盾 r2
+    Bloodlust       = 2825,
+    Heroism         = 32182,
 }
+
+local AuraId = {
+    StormstrikeDebuff = 17364,
+    WaterShield = 33736,
+}
+
+local burstDb = HuaGuDuoDB
+local SrMacro = ""
+local LustMacro = ""
+if not (burstDb and burstDb.autoBurst == false) then
+    SrMacro = "/cast 萨满之怒\n"
+    if UnitFactionGroup and UnitFactionGroup("player") == "Horde" then
+        LustMacro = "/cast 嗜血\n"
+    else
+        LustMacro = "/cast 英勇\n"
+    end
+end
+SrMacro = SrMacro .. Engine.getBurstDynamicPart() .. ""
 
 local ActionList = {
---[2026-11-03 技能ID错用修复: 1272856客户端名实为"熔岩强击"(泰坦重编号版), 原行ID与施放名
--- "熔岩猛击"(60103)不符. 学会60103的角色canUse(1272856)失败→熔岩猛击永不推荐(卡技能);
--- 学会1272856的角色反之. 两变体各置一行(ID↔施放名一致), 回调按isKnownSpell选已学版本]
-{SPELL.LavaLash, "spell", "熔岩强击"},
-{SPELL.LavaLash2, "spell", "熔岩猛击"},
-{SPELL.Stormstrike, "spell", "风暴打击"},
-{SPELL.LavaBurst, "spell", "熔岩爆裂"},
-{SPELL.FlameShock, "spell", "烈焰震击"},
-{SPELL.LightningBolt, "spell", "闪电箭"},
-{SPELL.ChainLightning, "spell", "闪电链"},
-{SPELL.EarthShock, "spell", "大地震击"},
-{SPELL.FireNova, "spell", "火焰新星"},
-{SPELL.MagmaTotem, "spell", "熔岩图腾"},
-{SPELL.LightningShield, "spell", "闪电之盾"},
-{SPELL.FeralSpirit, "macro", "/cast 狂暴(种族特长)\\n/cast 血性狂怒(种族特长)\\n/cast 石像形态(种族特长)\\n/use 10\\n/use 13\\n/use 14\\n/cast 野性狼魂\\n/petdefensive\\n/petattack", GetSpellTexture("野性狼魂")},
-{SPELL.FireElemental, "spell", "火元素图腾"},
-{SPELL.CallOfElements, "spell", "元素的召唤"},
-{SPELL.ShamanisticRage, "spell", "萨满之怒"},
-{SPELL.WindShear, "spell", "风剪"},
-{SPELL.WindfuryWeapon, "spell", "风怒武器"},
-{SPELL.FTWeapon, "macro", "/use [@none] 火舌武器\\n/use 17\\n/click StaticPopup1Button1", GetSpellTexture("火舌武器")},
-{SPELL.FTWeapon9, "macro", "/use [@none] 火舌武器(等级 9)\\n/use 16\\n/click StaticPopup1Button1", GetSpellTexture("火舌武器")},
-{-112, "item", 10},
-{-100, "macro", "/cqs\\n/use 通用热力工程炸药\\n/use [@player] 萨隆邪铁炸弹\\n/cqs", 133035},
-
-{6603, "macro", "/startattack\\n/petattack [combat]"},
-
+    { 9000001, "macro", SrMacro, GetSpellTexture(SpellId.ShamanisticRage) },
+    { 9000002, "macro", LustMacro, GetSpellTexture(SpellId.Bloodlust) },
+    { SpellId.Stormstrike,  "spell", "风暴打击" },
+    { SpellId.EarthShock,   "spell", "地震术" },
+    { SpellId.FlameShock,   "spell", "烈焰震击" },
+    { SpellId.FrostShock,   "spell", "冰霜震击" },
+    { SpellId.ChainLightning, "spell", "闪电链" },
+    { SpellId.LightningBolt,  "spell", "闪电箭" },
+    { SpellId.SearingTotem, "spell", "灼热图腾" },
+    { SpellId.MagmaTotem,   "spell", "熔岩图腾" },
+    { SpellId.WindfuryTotem, "spell", "风怒图腾" },
+    { SpellId.GraceOfAir,   "spell", "风之优雅图腾" },
+    { SpellId.StrengthOfEarth, "spell", "大地之力图腾" },
+    { SpellId.ManaSpring,   "spell", "法力之泉图腾" },
+    { SpellId.WaterShield,  "spell", "水之护盾" },
+    { 6603, "macro", "/startattack" },
 }
 
---[2026-11-03 熔岩猛击双变体选择: 已学泰坦版(1272856熔岩强击)优先, 否则退回WotLK版(60103熔岩猛击)]
-local function lavaLashID()
-if Engine.isKnownSpell and Engine.isKnownSpell(SPELL.LavaLash) then return SPELL.LavaLash end
-return SPELL.LavaLash2
+-- ===== 辅助 =====
+local function cd(id)
+    return Engine.getSpellCD(id) or 0
+end
+local function winSec()
+    return (Engine.getSpellQueueWindow and Engine.getSpellQueueWindow())
+        or ((tonumber(GetCVar("SpellQueueWindow")) or 400) / 1000)
+end
+local function ready(id)
+    return Engine.isUsable(id) and cd(id) <= winSec()
+end
+local function aoeCount(range)
+    return tonumber(Engine.getAOECount and Engine.getAOECount(range)) or 0
+end
+local function manaPct()
+    return tonumber(Engine.manaPct()) or 100
+end
+local function known(id)
+    return Engine.isSpellKnown and Engine.isSpellKnown(id) or false
+end
+local function haveBuff(id)
+    return (Engine.getBuff("player", id, "HELPFUL|PLAYER") or 0) > 0
 end
 
-local TotemState = {
-magmaGUID = nil,
-placedTime = 0,
-targetGUID = nil,
-lastTickDestGUID = nil,
-lastTickAny = 0,
-lastTickTarget = 0,
-lastTotemStart = 0,
+local function fireTotemInfo()
+    local ok, have, name, startTime, duration = pcall(GetTotemInfo, 1)
+    if ok and have and name and name ~= "" then
+        local left = 0
+        if startTime and duration and duration > 0 then
+            left = duration - (GetTime() - startTime)
+        end
+        return name, left
+    end
+    return nil, 0
+end
+
+local function totemLeft(slot)
+    if not GetTotemInfo then return nil, 0 end
+    local ok, have, name, startTime, duration = pcall(GetTotemInfo, slot)
+    if not (ok and have and name and name ~= "") then return nil, 0 end
+    local left = 0
+    if startTime and duration and duration > 0 then
+        left = duration - (GetTime() - startTime)
+    end
+    return name, left
+end
+
+-- ===== 决策 =====
+local function APLCallback_Enhancement()
+    if not UnitExists("target") or UnitIsDead("target") then return 6603 end
+
+    local win = winSec()
+    local mana = manaPct()
+    local aoe = aoeCount(30)
+
+    -- 0) 萨满之怒回蓝(2min, 法力偏低时)
+    if config.autoBurst and known(SpellId.ShamanisticRage)
+        and mana < (tonumber(config.shamanisticRageAt) or 80)
+        and cd(SpellId.ShamanisticRage) <= win then
+        return 9000001
+    end
+
+    -- 1) 嗜血/英勇（默认关闭；开启时只在长战斗、进战后开一次）
+    if config.autoLust and UnitAffectingCombat("player") then
+        local lustId = (known(SpellId.Bloodlust) and SpellId.Bloodlust) or SpellId.Heroism
+        if known(lustId) and cd(lustId) <= win and (Engine.getTargetDeadTime() or 999) > 30 then
+            return 9000002
+        end
+    end
+
+    -- 1.5) 水之护盾常驻（增强核心回蓝，掉了就补）
+    if config.useWaterShield and not haveBuff(AuraId.WaterShield) and ready(SpellId.WaterShield) then
+        return SpellId.WaterShield
+    end
+
+    -- 1.6) 空气/大地/水槽图腾维护（剩余<3s 或无图腾）
+    if config.useTotems then
+        local aName, aLeft = totemLeft(4)
+        if (not aName or aLeft <= 3) and known(SpellId.WindfuryTotem) and ready(SpellId.WindfuryTotem) then
+            return SpellId.WindfuryTotem
+        end
+        local eName, eLeft = totemLeft(2)
+        if (not eName or eLeft <= 3) and known(SpellId.StrengthOfEarth) and ready(SpellId.StrengthOfEarth) then
+            return SpellId.StrengthOfEarth
+        end
+        local wName, wLeft = totemLeft(3)
+        if (not wName or wLeft <= 3) and known(SpellId.ManaSpring) and ready(SpellId.ManaSpring) then
+            return SpellId.ManaSpring
+        end
+    end
+
+    -- 2) 火图腾槽: 3+目标熔岩图腾, 否则灼热图腾
+    if config.useSearingTotem then
+        local ftName, ftLeft = fireTotemInfo()
+        if aoe >= (tonumber(config.aoeThreshold) or 3) and known(SpellId.MagmaTotem) then
+            if ftName ~= "熔岩图腾" or ftLeft <= 2 then
+                if ready(SpellId.MagmaTotem) then return SpellId.MagmaTotem end
+            end
+        elseif known(SpellId.SearingTotem) then
+            if ftName ~= "灼热图腾" or ftLeft <= 2 then
+                if ready(SpellId.SearingTotem) then return SpellId.SearingTotem end
+            end
+        end
+    end
+
+    -- 3) 风暴打击(主CD, 近战范围, isUsable 会做距离检查)
+    if config.useStormstrike and known(SpellId.Stormstrike) and ready(SpellId.Stormstrike) then
+        return SpellId.Stormstrike
+    end
+
+    -- 4) 2+目标: 闪电链
+    if config.useChainLightning and aoe >= 2
+        and known(SpellId.ChainLightning) and ready(SpellId.ChainLightning) then
+        return SpellId.ChainLightning
+    end
+
+    -- 5) 地震术(与烈焰/冰霜震击共享6s震击CD)
+    if known(SpellId.EarthShock) and mana > 15 and ready(SpellId.EarthShock) then
+        return SpellId.EarthShock
+    end
+
+    -- 6) 距离过远(>20码)时用闪电箭补刀, 避免站着发呆
+    local range = tonumber(Engine.getRange and Engine.getRange("target")) or 999
+    if range > 20 and known(SpellId.LightningBolt) and mana > 20 and ready(SpellId.LightningBolt) then
+        return SpellId.LightningBolt
+    end
+
+    return 6603
+end
+
+HuaGuDuo.APL_Enhancement = {
+    enabled = true,
+    ActionList = ActionList,
+    Callback = APLCallback_Enhancement,
+    Name = "wowsims/tbc 增强标准(风暴打击+地震术)",
+    config = config,
+    Specials = {
+        { 9000001, "萨满之怒回蓝(2min)", "auto" },
+        { 9000002, "嗜血/英勇(按阵营)", "auto" },
+    },
+    debug = function()
+        local ftName, ftLeft = fireTotemInfo()
+        local deb = tonumber((Engine.getDebuff("target", AuraId.StormstrikeDebuff, "HARMFUL"))) or 0
+        return string.format("风暴打击CD=%.1fs | 震击CD=%.1fs | 风暴debuff=%.1fs | 火图腾=%s(%.0fs) | 目标数=%d | 法力=%.0f%%",
+            cd(SpellId.Stormstrike), cd(SpellId.EarthShock), deb,
+            tostring(ftName or "无"), ftLeft, aoeCount(30), manaPct())
+    end,
 }
-
-local petAttackPending = false
-local petAttackStep = 0
-local lastPetAttackTime = 0
-local lastTargetGUID = ""
-
-local function getEnemyCount()
-
-return Engine.getAOECount()
-end
-
-local function shouldKick()
-if not UnitExists("target") or UnitIsDead("target") then return false end
-local castName, _, _, _, _, _, _, notInterruptible = UnitCastingInfo("target")
-if not castName then
---[2026-10-20 H2修复: UnitChannelInfo第7位=notInterruptible, 原取第8位(spellID数字恒真)→引导永不风剪]
-castName, _, _, _, _, _, notInterruptible = UnitChannelInfo("target")
-end
-return castName and (not notInterruptible or notInterruptible == false)
-end
-
-local function GetFireTotemInfo()
-if not GetTotemInfo then return false, "" end
-local haveTotem, totemName = GetTotemInfo(1)
-return haveTotem and totemName and totemName ~= "", totemName or ""
-end
-
-local function HasAllTotems()
-if not GetTotemInfo then return false end
-for slot = 1, 4 do
-local haveTotem, totemName = GetTotemInfo(slot)
-if not haveTotem or not totemName or totemName == "" then
-return false
-end
-end
-return true
-end
-
-local function GetTotemNeeds()
-local fireTotemExists, fireTotemName = GetFireTotemInfo()
-local hasFireElemental = (fireTotemName == "火元素图腾")
-local currentTargetGUID = UnitGUID("target") or ""
-local now = GetTime()
-local targetIsBoss = ((HuaGuDuo.Engine.inEncounter() or IsResting()) and (UnitLevel("target") == -1 or UnitLevel("target") > 80))
-
-if hasFireElemental then
-return true, true, false
-end
-
-if not fireTotemExists then
-TotemState.magmaGUID = nil
-return false, false, true
-end
-
-local haveMagma = fireTotemName and (fireTotemName:find("熔岩图腾") or fireTotemName:find("Magma Totem"))
-if not haveMagma then
-TotemState.magmaGUID = nil
-return true, false, true
-end
-
-local _, _, startTime, duration = GetTotemInfo(1)
-if startTime and math.abs(startTime - TotemState.lastTotemStart) > 0.5 then
-TotemState.lastTotemStart = startTime
-TotemState.placedTime = startTime
-TotemState.targetGUID = currentTargetGUID
-TotemState.lastTickDestGUID = nil
-TotemState.lastTickAny = startTime
-TotemState.lastTickTarget = startTime
-end
-
-local needMagma = false
-
-if startTime and duration then
-local remain = (startTime + duration) - now
-if remain < 0 then
-needMagma = true
-end
-end
-
-if not needMagma and TotemState.lastTickAny >= TotemState.placedTime then
-if (now - TotemState.lastTickAny > 4) then
-needMagma = true
-end
-end
-
-if not needMagma
-and TotemState.lastTickDestGUID
-and TotemState.lastTickDestGUID ~= currentTargetGUID
-and now - TotemState.lastTickAny <= 4 then
-if now - TotemState.lastTickTarget > 4 then
---[2026-11-16 修复死分支: Engine.getRange最细档为10(9.9码), <=8恒假 → 换目标后岩浆重定位永不触发]
-if Engine.getRange("target") <= 10 then
-needMagma = true
-end
-end
-end
-
-if not needMagma
-and TotemState.lastTickDestGUID == currentTargetGUID
-and TotemState.lastTickTarget >= TotemState.placedTime
-and now - TotemState.lastTickTarget > (targetIsBoss and 3 or 5) then
-needMagma = true
-end
-
-if not needMagma
-and currentTargetGUID ~= ""
-and currentTargetGUID ~= TotemState.targetGUID
-and now - TotemState.placedTime > (targetIsBoss and 3 or 999) then
-if now - TotemState.lastTickTarget > 4 then
---[2026-11-16 修复死分支: 同上, 最近档<=10]
-if Engine.getRange("target") <= 10 then
-needMagma = true
-end
-end
-end
-
-return true, false, needMagma
-end
-
-local function canFireNova()
-local fireTotemExists, fireTotemName = GetFireTotemInfo()
-if not fireTotemExists then
-return false
-end
-
-local haveMagma = fireTotemName and (fireTotemName:find("熔岩图腾") or fireTotemName:find("Magma Totem"))
-if not haveMagma then
-return true
-end
-
-local now = GetTime()
-local targetIsBoss = ((HuaGuDuo.Engine.inEncounter() or IsResting()) and (UnitLevel("target") == -1 or UnitLevel("target") > 80))
-
-if now - TotemState.lastTickTarget <= 2.5 then
-return true
-end
-
-if targetIsBoss then
-return false
-end
-
---[2026-11-16 修复死分支: getRange最细档为10(9.9码), <=5恒假; 取最近档<=10]
-if (now - TotemState.placedTime < 3 and Engine.getRange("target") <= 10)
-or (getEnemyCount() >= getAdaptiveAOEThreshold(2)) then
-return true
-end
-
-return false
-end
-
-local function APLCallback_EnhancementRotation()
-local NextSpellID = 6603
-if not HGD_getSpellCD then return NextSpellID end
-
-if petAttackPending then
-petAttackStep = petAttackStep + 1
-if petAttackStep <= 3 then
-return 6603
-else
-petAttackStep = 0
-petAttackPending = false
-lastPetAttackTime = GetTime()
-end
-end
-
-local currentTargetGUID = UnitGUID("target") or ""
-if currentTargetGUID ~= lastTargetGUID then
-lastTargetGUID = currentTargetGUID
-if UnitExists("pet") and not UnitIsDead("pet")
-and UnitExists("target") and UnitCanAttack("player", "target") and not UnitIsDead("target") then
-petAttackPending = true
-end
-end
-
-if GetTime() - lastPetAttackTime > 2.5 then
-if UnitExists("pet") and not UnitIsDead("pet")
-and UnitExists("target") and UnitCanAttack("player", "target") and not UnitIsDead("target") then
-lastPetAttackTime = GetTime()
-petAttackPending = true
-end
-end
-
-local GCD = (HGD_getSpellCD(61304) or 0)
-local CastWindow = (tonumber(GetCVar("SpellQueueWindow")) or 400) / 1000
-local inCombat = UnitAffectingCombat("player")
-local inMeleeRange = UnitExists("target") and (IsSpellInRange("风暴打击", "target") == 1)
-local inBossFight = ((HuaGuDuo.Engine.inEncounter() or IsResting()) and (UnitLevel("target") == -1 or UnitLevel("target") > 80))
-local isMoving = (GetUnitSpeed("player") > 0)
-local isOffhandHasWeapon = (GetInventoryItemLink("player", INVSLOT_OFFHAND) ~= nil)
-
-local _, maelstromStacks = HGD_getBuff("player", AURA.MaelstromWeapon, "HELPFUL")
-maelstromStacks = maelstromStacks or 0
-local _, maelstromStacks2 = HGD_getBuff("player", AURA.MaelstromWeapon2, "HELPFUL")
-maelstromStacks2 = maelstromStacks2 or 0
---[2026-10-13 修复MW5不打熔岩爆裂: 原仅按spellId(1283511/53817)匹配MW buff, 时光服实际
--- buffID若与两者均不一致(参考DK冰冷触摸ID重映射先例)或buff来源标记缺PLAYER被过滤,
--- maelstromStacks恒0→泄能块永不进入→MW5挂着不打熔岩爆裂/闪电箭, 循环表现为卡技能.
--- 新增按名称"漩涡武器"匹配的第三路兜底(HGD_GetUnitAura支持spell==name), 三路取最大层数;
--- 过滤放宽为HELPFUL(MW为萨满专属天赋buff, 不会被敌方施加, 去掉PLAYER防来源标记缺失)]
-local _, maelstromStacks3 = HGD_getBuff("player", "漩涡武器", "HELPFUL")
-maelstromStacks3 = maelstromStacks3 or 0
-maelstromStacks = math.max(maelstromStacks, maelstromStacks2, maelstromStacks3)
-
-local llCD = math.max(0, math.min((HGD_getSpellCD(SPELL.LavaLash)),(HGD_getSpellCD(SPELL.LavaLash2))) - GCD)
-local ssCD = HGD_cdOf(SPELL.Stormstrike, GCD)
-local lbCD = HGD_cdOf(SPELL.LavaBurst, GCD)
-local fsCD = HGD_cdOf(SPELL.FlameShock, GCD)
-local esCD = HGD_cdOf(SPELL.EarthShock, GCD)
-local fnCD = HGD_cdOf(SPELL.FireNova, GCD)
-local mtCD = HGD_cdOf(SPELL.MagmaTotem, GCD)
-local clCD = HGD_cdOf(SPELL.ChainLightning, GCD)
-local lshCD = HGD_cdOf(SPELL.LightningShield, GCD)
-local coeCD = HGD_cdOf(SPELL.CallOfElements, GCD)
-local feralCD = HGD_cdOf(SPELL.FeralSpirit, GCD)
-local feCD = HGD_cdOf(SPELL.FireElemental, GCD)
-local srCD = HGD_cdOf(SPELL.ShamanisticRage, GCD)
-local kickCD = HGD_cdOf(SPELL.WindShear, GCD)
-
-local flameShockRem = math.max(0, (HGD_getDebuff("target", SPELL.FlameShock, "HARMFUL|PLAYER") or 0) - GCD)
-local lightningShieldRem = math.max(0, (HGD_getBuff("player", AURA.LightningShield, "HELPFUL|PLAYER") or 0) - GCD)
-
-local fireTotemExists, hasFireElemental, needMagmaTotem = GetTotemNeeds()
-
-local enemyCount = getEnemyCount()
-local isAOE = HGDParam.config.smartAOE and (enemyCount >= getAdaptiveAOEThreshold(2))
-
-local manaMax = UnitPowerMax("player", 0)
-local manaPercent = manaMax > 0 and (UnitPower("player", 0) / manaMax) * 100 or 100
-
-if not inCombat then
-if not isOffhandHasWeapon then
-local hasMainHandEnchant, mainHandExpiration, _, mainHandEnchantID = GetWeaponEnchantInfo()
-if ((not hasMainHandEnchant) or (mainHandExpiration and mainHandExpiration < 600000)) then
-return SPELL.WindfuryWeapon
-end
-else
---[2026-10-13 修复卡火舌附魔: 移除enchantID精确匹配(时光服自定义附魔ID≠旧值3780/3781, 检测永不满足→死循环推荐);
--- 等级差由宏构造保证(主手=火舌武器(等级 9)/槽16, 副手=满级火舌/槽17), 同rank双持被服务器覆盖后缺失手必走not hasXEnchant分支自愈]
-local hasMainHandEnchant, mainHandExpiration, _, _, hasOffHandEnchant, offHandExpiration = GetWeaponEnchantInfo()
-if ((not hasMainHandEnchant) or (mainHandExpiration and mainHandExpiration < 600000)) then
-return SPELL.FTWeapon9
-end
-if ((not hasOffHandEnchant) or (offHandExpiration and offHandExpiration < 600000)) then
-return SPELL.FTWeapon
-end
-end
-
-if lightningShieldRem <= 0 and lshCD <= CastWindow then
-return SPELL.LightningShield
-end
-if not HasAllTotems() and coeCD <= CastWindow then
-return SPELL.CallOfElements
-end
-return SPELL.FlameShock
-end
-
-if not UnitExists("target") or not UnitCanAttack("player", "target") or UnitIsDead("target") then
-return 6603
-end
-
-if HGDParam.config.autoKick and shouldKick() and kickCD <= CastWindow then
-return SPELL.WindShear
-end
-
-if (HGDParam.config and HGDParam.config.useFeralSpirit ~= false) and inBossFight and inMeleeRange and feralCD <= CastWindow then
-return SPELL.FeralSpirit
-end
-
-if inBossFight and inMeleeRange then
-
-if (HGD_getItemCD(10) <= 0) then
-return -112
-end
-
-if HGDParam.config.autoBomb
-and ((GetItemCount(41119) > 0 and HGD_getItemCD(41119) <= 0)
-or (GetItemCount(42641) > 0 and HGD_getItemCD(42641) <= 0)) then
-return -100
-end
-end
-
-if manaPercent < getAdaptiveManaThreshold(tonumber(HGDParam.config.shamanisticRageThreshold) or 30) and srCD <= CastWindow then
-return SPELL.ShamanisticRage
-end
-
-if isAOE then
-if not isMoving and mtCD <= CastWindow and needMagmaTotem then
-return SPELL.MagmaTotem
-end
-
-local flameShockRefreshWindow = GCD + 0.5 --[2026-11-02 G阶段] 对齐元素萨: 5-GCD*0.5≈4.25s窗口过宽→震击剪裁; GCD+0.5更贴高手补dot时机
-if flameShockRem <= flameShockRefreshWindow and fsCD <= CastWindow then
-return SPELL.FlameShock
-end
-
-if enemyCount >= getAdaptiveAOEThreshold(3) then
-if canFireNova() and fnCD <= CastWindow then
-return SPELL.FireNova
-end
-if isOffhandHasWeapon and inMeleeRange and llCD <= CastWindow then --[2026-10-08 v0.2 Bug修复: 熔岩猛击需要副手有武器, 原条件写反导致永远不推荐]
-return lavaLashID()
-end
-else
-if isOffhandHasWeapon and inMeleeRange and llCD <= CastWindow then --[2026-10-08 v0.2 Bug修复: 同上]
-return lavaLashID()
-end
-if canFireNova() and fnCD <= CastWindow then
-return SPELL.FireNova
-end
-end
-
-if (maelstromStacks == 5
-or (not isMoving and not inMeleeRange and maelstromStacks >= 4)) then
-if clCD <= CastWindow then
-return SPELL.ChainLightning
-elseif lbCD <= CastWindow and flameShockRem > 0 then --[2026-10-08 v0.2 Bug修复: 熔岩爆发不检查副手武器]
-return SPELL.LavaBurst
-else
-return SPELL.LightningBolt
-end
-end
-
---[2026-11-04 清单对齐: 漩涡舞防溢出(AOE)——近战内非移动且漩涡3-4层(maelstromStacks, 桥接第2返回值)时打闪电链泄层, 低于5层秒放、高于普通填充; 5层优先与烈焰震击确认逻辑不变]
-if inMeleeRange and not isMoving and maelstromStacks >= 3 and maelstromStacks < 5 and clCD <= CastWindow then
-return SPELL.ChainLightning
-end
-
-if inMeleeRange and ssCD <= CastWindow then
-return SPELL.Stormstrike
-end
-else
-
---[2026-10-13 #4倒置修复: 单目标分支对齐参考序 MW5泄能>风暴打击>烈焰震击刷新>大地震击>熔岩图腾>火焰新星;
--- 大地震击检查复制入本分支提前, 尾部公用大地震击块保留(AOE路径仍走尾部, 单目标路径为幂等复查不会抢先命中)]
-if (maelstromStacks == 5
-or (not isMoving and not inMeleeRange and maelstromStacks >= 4)) then
-if lbCD <= CastWindow and flameShockRem > 0 then --[2026-10-08 v0.2 Bug修复: 熔岩爆发不检查副手]
-return SPELL.LavaBurst
-else
-return SPELL.LightningBolt
-end
-end
-
---[2026-11-04 清单对齐: 漩涡舞防溢出(单体)——近战内非移动且漩涡3-4层(maelstromStacks, 桥接第2返回值)时打闪电箭泄层, 低于5层秒放、高于普通填充; 5层优先与烈焰震击确认逻辑不变]
-if inMeleeRange and not isMoving and maelstromStacks >= 3 and maelstromStacks < 5 then
-return SPELL.LightningBolt
-end
-
-if inMeleeRange and ssCD <= CastWindow then
-return SPELL.Stormstrike
-end
-
-local flameShockRefreshWindow = GCD + 0.5 --[2026-11-02 G阶段] 对齐元素萨: 5-GCD*0.5≈4.25s窗口过宽→震击剪裁; GCD+0.5更贴高手补dot时机
-if flameShockRem <= flameShockRefreshWindow and fsCD <= CastWindow then
-return SPELL.FlameShock
-end
-
-if isOffhandHasWeapon and inMeleeRange and llCD <= CastWindow then --[2026-10-08 v0.2 Bug修复: 熔岩猛击条件修正]
-return lavaLashID()
-end
-
-if flameShockRem > 3 and esCD <= CastWindow then
-return SPELL.EarthShock
-end
-
-if not isMoving and mtCD <= CastWindow and needMagmaTotem then
-return SPELL.MagmaTotem
-end
-
-if canFireNova() and fnCD <= CastWindow then
-return SPELL.FireNova
-end
-end
-
-if HGDParam.config.useFireElemental and inBossFight and not isMoving and feCD <= CastWindow then
-return SPELL.FireElemental
-end
-
-if flameShockRem > 3 and esCD <= CastWindow then
-return SPELL.EarthShock
-end
-
-if lightningShieldRem <= 0 and lshCD <= CastWindow then
-return SPELL.LightningShield
-end
-
-if isOffhandHasWeapon and inMeleeRange and llCD <= CastWindow then --[2026-10-08 v0.2 Bug修复]
-return lavaLashID()
-end
-
-if (not isMoving and maelstromStacks >= 4) then --[2026-10-08 v0.2 Bug修复: 漩涡武器不检查副手]
-if lbCD <= CastWindow and flameShockRem > 1 then
-return SPELL.LavaBurst
-else
-return SPELL.LightningBolt
-end
-end
-
-return NextSpellID
-end
-
-local function onCLEUEvent()
-local _, subEvent, _, srcGUID, srcName, srcFlags, _, destGUID, destName, destFlags, _, spellId, spellName = CombatLogGetCurrentEventInfo()
-local myGUID = UnitGUID("player")
-local now = GetTime()
-
-if myGUID and srcGUID == myGUID and subEvent == "SPELL_SUMMON" then
-if spellId == SPELL.MagmaTotem then
-TotemState.magmaGUID = destGUID
-TotemState.placedTime = now
-TotemState.lastTotemStart = now
-TotemState.targetGUID = UnitGUID("target") or ""
-TotemState.lastTickDestGUID = nil
-TotemState.lastTickAny = now
-TotemState.lastTickTarget = now
-end
-end
-
-if TotemState.magmaGUID and srcGUID == TotemState.magmaGUID then
-if subEvent == "SPELL_DAMAGE" or subEvent == "SPELL_PERIODIC_DAMAGE" then
-TotemState.lastTickAny = now
-TotemState.lastTickDestGUID = destGUID
-if destGUID == UnitGUID("target") then
-TotemState.lastTickTarget = now
-end
-elseif subEvent == "UNIT_DIED" or subEvent == "SPELL_AURA_REMOVED" then
-if destGUID == TotemState.magmaGUID then
-TotemState.magmaGUID = nil
-end
-end
-end
-
-if not myGUID or srcGUID ~= myGUID then return end
-
-if subEvent == "SPELL_CAST_SUCCESS" and spellId == SPELL.MagmaTotem then
-if not TotemState.magmaGUID then
-TotemState.placedTime = now
-TotemState.lastTotemStart = now
-TotemState.targetGUID = UnitGUID("target") or ""
-TotemState.lastTickDestGUID = nil
-TotemState.lastTickAny = now
-TotemState.lastTickTarget = now
-end
-end
-
-if subEvent == "SPELL_CAST_SUCCESS" and spellId == SPELL.FeralSpirit then
-petAttackPending = true
-end
-end
-
-local Manager = CreateFrame("Frame", "HuaGuDuo_EnhanceShaman_Manager", UIParent)
---[2026-10-08 v2.0 Bug修复: 恢复COMBAT_LOG_EVENT_UNFILTERED事件]
-Manager:RegisterEvent("COMBAT_LOG_EVENT_UNFILTERED")
-Manager:SetScript("OnEvent", function(_, event)
-if event == "COMBAT_LOG_EVENT_UNFILTERED" then
-onCLEUEvent()
-end
-end)
-
-HuaGuDuo.APL_EnhancementShaman = {
-enabled = true,
-ActionList = ActionList,
-Callback = APLCallback_EnhancementRotation,
-Name = "增强萨满",
-config = config,
-Specials = {},
-key = "SHAMAN:ENHANCEMENT",
-debug = function() return "增强萨满" end,
-}
+HuaGuDuo.APL_Enhancement.key = "SHAMAN:ENHANCEMENT"
 HuaGuDuo.APLs = HuaGuDuo.APLs or {}
 HuaGuDuo.APLs.SHAMAN = HuaGuDuo.APLs.SHAMAN or {}
-HuaGuDuo.APLs.SHAMAN.ENHANCEMENT = HuaGuDuo.APL_EnhancementShaman
-return HuaGuDuo.APL_EnhancementShaman
-
+HuaGuDuo.APLs.SHAMAN.ENHANCEMENT = HuaGuDuo.APL_Enhancement
+return HuaGuDuo.APL_Enhancement

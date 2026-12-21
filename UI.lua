@@ -21,11 +21,18 @@ local syncBurst, rebuildBurst, syncHeal, rebuildHeal
 local enableCb, bindBtn, bindBtn2, bindBtn3, aoeCb
 local scaleSlider, alphaSlider, showCb, nameCb, borderCb, dimCb, showIconCb, lockCb, hideAutoCb
 local autoRacialCb, autoTrinketCb, autoPotionCb
---[2026-11-29 精简: 档案/工具/说明页已移除, 相关前向声明与过时注释一并清理;
--- updateModeShow仍需早于使用点可见(同步配置时刷新目标模式显示), 保留为文件级前向声明]
+--[2026-10-30 工具页: 团队CD/提示音勾选框需在syncUI(导入/重载后)回填状态]
+-- raidCDCb, sndCb 移到 UI._raidCDCb / UI._sndCb 字段, 避免 buildConfig 新增 upvalue]
+
+--[2026-10-30 档案页入口: 档案页内容(保存/载入/删除/短码)一直在pages[3], 但无页签可进入,
+-- 只能靠 /hgd profile 命令——现提为第5页签. refreshProfileList在保存按钮闭包里被引用且
+-- showPage(定义更早)切页时要刷新列表, updateModeShow在载入档案时要刷新模式显示,
+-- 两者均需早于使用点可见, 提升为文件级前向声明]
 --[2026-11-03 爆发策略控件: buildConfig已引用UI表, 控件引用挂UI._policy*字段供syncUI访问.
 -- 不可提升为文件级local——buildConfig已接近Lua 5.1的60 upvalue上限, 再加upvalue会编译失败]
-local updateModeShow
+local refreshProfileList, updateModeShow
+--[2026-11-15 TBC保留: 自动找背辅助控件引用]
+local behindFinderCb
 HuaGuDuoDB = HuaGuDuoDB or {}
 --[2026-10-19 质检修复U7: LianYunDB迁移原在文件加载期执行, 此时SavedVariables未回填恒nil. 移至VARIABLES_LOADED后执行一次]
 local db = HuaGuDuoDB
@@ -102,6 +109,8 @@ t.autoBurst = t.autoBurst ~= nil and t.autoBurst or true
 t.autoRacial = t.autoRacial ~= nil and t.autoRacial or true
 t.autoTrinket = t.autoTrinket ~= nil and t.autoTrinket or true
 t.autoPotion = t.autoPotion ~= nil and t.autoPotion or true
+--[2026-11-15 TBC保留: 自动找背辅助(时光服4.5已下线该模块, TBC版保留, 默认关闭)]
+t.behindFinderEnabled = t.behindFinderEnabled ~= nil and t.behindFinderEnabled or false
 t.keybindCycle = t.keybindCycle ~= nil and t.keybindCycle or nil
 t.poolSize = t.poolSize or 500
 --[2026-10-08 v0.2 性能优化: throttleInterval默认改为0，每帧更新保证提示零延迟]
@@ -173,12 +182,6 @@ t.cfgX = 0
 t.cfgY = 0
 t.meta.cfgCentered = true
 end
---[2026-11-29 存档瘦身(重新应用): HGD_Trace 模块已从插件移除(toc 无 HGD_Trace.lua),
--- 代码里所有 HuaGuDuo.Trace 引用均为 if 守卫(HuaGuDuo.Trace=nil 时整段跳过), 但旧存档残留
--- traceDump(实测可达 7.5 万行/约 1MB)/traceMeta 死数据, 无人写入也无人清理. 加载期一次性置 nil,
--- 登出序列化即瘦身; 幂等. fightLogs 是活功能(maxFightLogs)不在此清理]
-if t.traceDump ~= nil then t.traceDump = nil end
-if t.traceMeta ~= nil then t.traceMeta = nil end
 return t
 end
 --[2026-10-18 db重绑: 把文件级db upvalue指向真实存档表(全文件闭包共享此upvalue, 一次赋值全生效);
@@ -542,6 +545,108 @@ panel:SetSize(58 * db.scale, 58 * db.scale)
 panel:SetPoint("CENTER", UIParent, "CENTER", db.x, db.y)
 panel:EnableMouse(true)
 panel:SetMovable(true)
+--[2026-11-15 TBC保留: 自动找背辅助指示器(时光服4.5已下线该模块, TBC版作为近战走位辅助保留)]
+-- 上半圆=BOSS背面半球(绿), 下半圆=正面半球(红), 黄点=玩家相对背面的角度
+local behindFrame = CreateFrame("Frame", nil, panel)
+behindFrame:SetSize(84, 100)
+behindFrame:SetPoint("BOTTOM", panel, "TOP", 0, 4)
+behindFrame:Hide()
+
+local BF_CY = 13
+local BF_R = 30
+
+local bgTop = behindFrame:CreateTexture(nil, "BACKGROUND")
+bgTop:SetSize(74, 74)
+bgTop:SetPoint("CENTER", behindFrame, "CENTER", 0, BF_CY)
+bgTop:SetTexture("Interface\\Minimap\\Minimap-Background")
+bgTop:SetTexCoord(0, 1, 0, 0.5)
+bgTop:SetVertexColor(0.35, 0.75, 0.35)
+bgTop:SetAlpha(0.22)
+
+local bgBottom = behindFrame:CreateTexture(nil, "BACKGROUND")
+bgBottom:SetSize(74, 74)
+bgBottom:SetPoint("CENTER", behindFrame, "CENTER", 0, BF_CY)
+bgBottom:SetTexture("Interface\\Minimap\\Minimap-Background")
+bgBottom:SetTexCoord(0, 1, 0.5, 1)
+bgBottom:SetVertexColor(0.8, 0.35, 0.35)
+bgBottom:SetAlpha(0.22)
+
+local crossH = behindFrame:CreateTexture(nil, "BORDER")
+crossH:SetSize(74, 1)
+crossH:SetPoint("CENTER", behindFrame, "CENTER", 0, BF_CY)
+crossH:SetTexture("Interface\\Buttons\\WHITE8X8")
+crossH:SetVertexColor(0.6, 0.6, 0.6)
+crossH:SetAlpha(0.25)
+
+local crossV = behindFrame:CreateTexture(nil, "BORDER")
+crossV:SetSize(1, 74)
+crossV:SetPoint("CENTER", behindFrame, "CENTER", 0, BF_CY)
+crossV:SetTexture("Interface\\Buttons\\WHITE8X8")
+crossV:SetVertexColor(0.6, 0.6, 0.6)
+crossV:SetAlpha(0.25)
+
+local playerDot = behindFrame:CreateTexture(nil, "OVERLAY")
+playerDot:SetSize(8, 8)
+playerDot:SetPoint("CENTER", behindFrame, "CENTER", 0, BF_CY + BF_R)
+playerDot:SetTexture("Interface\\Buttons\\UI-Quickslot2")
+playerDot:SetVertexColor(1, 0.9, 0.25)
+playerDot:SetAlpha(0.95)
+
+local behindLabel = behindFrame:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+behindLabel:SetPoint("BOTTOM", behindFrame, "BOTTOM", 0, 2)
+behindLabel:SetFont(STANDARD_TEXT_FONT, 10, "OUTLINE")
+behindLabel:SetTextColor(1, 0.85, 0.35)
+behindLabel:SetText("")
+
+function updateBehindDisplay()
+    if not HuaGuDuoDB or not HuaGuDuoDB.behindFinderEnabled then
+        behindFrame:Hide()
+        return
+    end
+    if not HuaGuDuo.BehindFinder then behindFrame:Hide(); return end
+    local BF = HuaGuDuo.BehindFinder
+    local dir = BF.direction
+    if dir == "unavailable" then
+        if BF._showHint and BF._failReason then
+            bgTop:Hide(); bgBottom:Hide()
+            crossH:Hide(); crossV:Hide(); playerDot:Hide()
+            behindLabel:SetText(BF._failReason)
+            behindLabel:SetTextColor(0.95, 0.7, 0.3)
+            behindFrame:Show()
+        else
+            behindFrame:Hide()
+        end
+        return
+    end
+    bgTop:Show(); bgBottom:Show()
+    crossH:Show(); crossV:Show(); playerDot:Show()
+
+    local rad = BF.angleDiff * math.pi / 180 * (BF._sideSign or 1)
+    local dotX = math.sin(rad) * BF_R
+    local dotY = math.cos(rad) * BF_R
+    playerDot:ClearAllPoints()
+    playerDot:SetPoint("CENTER", behindFrame, "CENTER", dotX, dotY + BF_CY)
+
+    if dir == "behind" then
+        bgTop:SetAlpha(0.35)
+        bgBottom:SetAlpha(0.14)
+        behindLabel:SetText("✓ 已在背面")
+        behindLabel:SetTextColor(0.5, 0.95, 0.5)
+    else
+        bgTop:SetAlpha(0.22)
+        bgBottom:SetAlpha(0.28)
+        if dir == "left" then
+            behindLabel:SetText("← 向左绕")
+        elseif dir == "right" then
+            behindLabel:SetText("→ 向右绕")
+        else
+            behindLabel:SetText("↓ 需大绕圈")
+        end
+        behindLabel:SetTextColor(1, 0.85, 0.35)
+    end
+    behindFrame:Show()
+end
+
 
 local function resizeCastBtn()
 local cb = _G.HuaGuDuoCastButton
@@ -1108,19 +1213,17 @@ local edges = {}
 --   3) 正常松手不重锚, 图标停在指尖松开的位置(零跳动)。
 -- 右击打开设置保持不变; 战斗中/锁定位置不响应拖动。]
 panel:RegisterForDrag("LeftButton")
---[2026-11-29 战斗中拖动 taint 修复: StopMovingOrSizing 是受保护函数, 战斗中由插件调用会
--- 触发污染导致"界面行为失效"被拦(诊断实录: 被拦函数=HuaGuDuoPanel:StopMovingOrSizing)。
--- OnDragStart 虽有 InCombatLockdown 守卫, 但存在"非战斗开始拖动→途中进战→战斗中松手"
--- 的窗口, OnDragStop 仍会在战斗中触发。把收尾逻辑抽成 applyDragStop, 战斗中 defer 到
--- PLAYER_REGEN_ENABLED 脱战后执行, 与本文件 deferKeyboardEnable 同构; 战斗期间面板暂随
--- 光标, 脱战后一次性停止+存位置, 零报错]
-local function applyDragStop()
-panel:StopMovingOrSizing()
-local x, y = panel:GetCenter()
+panel:SetScript("OnDragStart", function(self)
+if InCombatLockdown() or db.lockPos then return end
+self:StartMoving()
+end)
+panel:SetScript("OnDragStop", function(self)
+self:StopMovingOrSizing()
+local x, y = self:GetCenter()
 local ux, uy = UIParent:GetCenter()
 if not (x and y and ux and uy) then return end
 local sw, sh = UIParent:GetWidth(), UIParent:GetHeight()
-local pw, ph = panel:GetWidth(), panel:GetHeight()
+local pw, ph = self:GetWidth(), self:GetHeight()
 local MIN_VIS = 20
 local cx, cy = x, y
 if cx + pw/2 < MIN_VIS then cx = MIN_VIS - pw/2 end
@@ -1129,26 +1232,9 @@ if cy + ph/2 < MIN_VIS then cy = MIN_VIS - ph/2 end
 if cy - ph/2 > sh - MIN_VIS then cy = sh - MIN_VIS + ph/2 end
 db.x, db.y = cx - ux, cy - uy
 if cx ~= x or cy ~= y then
-panel:ClearAllPoints()
-panel:SetPoint("CENTER", UIParent, "CENTER", db.x, db.y)
+self:ClearAllPoints()
+self:SetPoint("CENTER", UIParent, "CENTER", db.x, db.y)
 end
-end
-local function deferDragStop()
-if not InCombatLockdown() then applyDragStop(); return end
-local hook = CreateFrame("Frame")
-hook:RegisterEvent("PLAYER_REGEN_ENABLED")
-hook:SetScript("OnEvent", function(self)
-self:UnregisterAllEvents()
-self:SetScript("OnEvent", nil)
-applyDragStop()
-end)
-end
-panel:SetScript("OnDragStart", function(self)
-if InCombatLockdown() or db.lockPos then return end
-self:StartMoving()
-end)
-panel:SetScript("OnDragStop", function(self)
-deferDragStop()
 end)
 panel:SetScript("OnMouseUp", function(self, b)
 if b == "RightButton" then
@@ -1187,7 +1273,7 @@ local noopBreath = false
 -- 即使参数相同也会触发布局与渲染提交, 20Hz刷新下是最大CPU热点. 状态未变化时全部跳过]
 local lastDisp = {
 id = -1, macro = nil, tex = nil, nameText = nil,
-cdS = -1, cdE = -1, dimmed = nil, noopOn = nil
+cdS = -1, cdE = -1, dimmed = nil, noopOn = nil, switchAt = 0
 }
 --[2026-11-12 显示平滑: 图标切换时做 0.1 秒淡入(0.45→1), 避免硬切; 不做闪烁/发光]
 local ICON_FADE = 0.10
@@ -1247,9 +1333,6 @@ if prev and prev ~= 0 and prev ~= 6603 and not (prev == 9999990 and lastDisp.noo
 spellID = prev
 macro = lastDisp.macro
 hideFallback = true
---[2026-11-16 显示保持标记: 这里是"设计性保持"(推荐回落到隐藏普攻兜底时沿用上一技能图标),
--- 不是显示滞后. 对外标记保持窗口, 供真机/回归判定区分"插件故意保持"与"显示没跟上推荐"]
-Executor._dispHoldUntil = GetTime() + 0.2
 else
 spellID = nil
 end
@@ -1265,22 +1348,15 @@ if spellID and spellID ~= 0 then
 local isNeg = spellID < 0
 local isNoop = (Executor.lastMacro == "待机") and not hideFallback
 local stateChanged = lastDisp.id ~= spellID or lastDisp.macro ~= macro or lastDisp.noopOn ~= isNoop
---[2026-11-16 修复"显示A实际放B"(鸟德月火术等): 原实现非施放驱动的切换做100ms合并,
--- 期间直接return不重绘 → 可见图标最长滞后100ms, 而按钮载荷已按新推荐更新, 玩家在这个窗口里
--- 点击就会"看到月火术、放出去的是别的技能". 载荷与显示必须同拍, 故删除该合并;
--- stateChanged本身已过滤掉无变化的每帧调用, 不会引入额外重绘开销]
-if stateChanged then
-lastDisp.updatedAt = GetTime()
---[2026-11-18 真机定位"推荐在快要按键时突然切换": /hgd recwatch 开启后, 每次可见图标变化
--- 打印 旧→新/内部推荐/GCD/读条剩余/资源, 便于判断是APL结果变了还是显示层被改写]
-if Executor and Executor._recWatch then
-local _cEnd = select(5, UnitCastingInfo("player"))
-print(string.format("花咕朵[显示切换] t=%.2f %s→%s 推荐=%s GCD=%.2f 读条剩=%.2f 蓝=%s",
-GetTime(), tostring(lastDisp.id), tostring(spellID), tostring(Executor.lastSpellID),
-(HuaGuDuo.Engine and HuaGuDuo.Engine.getGCD and HuaGuDuo.Engine.getGCD() or -1) + 0,
-(_cEnd and _cEnd / 1000 - GetTime()) or 0,
-tostring(UnitPower and UnitPower("player", 0))))
+--[2026-11-12 显示平滑: 非施放驱动的切换做100ms合并, 避免APL在GCD内反复改判导致图标抖动;
+-- 施放成功后0.15s内不受限制, 保持"放完即换"的响应速度]
+local nowT = GetTime()
+local justCast = Executor._justCastAt and (nowT - Executor._justCastAt) < 0.15
+if stateChanged and not justCast and lastDisp.id ~= -1 and lastDisp.switchAt and nowT - lastDisp.switchAt < 0.10 then
+return
 end
+if stateChanged then
+lastDisp.switchAt = nowT
 local name, tex
 --[2026-11-12 CD显示: 物品行(饰品13/14、工程手套10)按槽位取物品名/图标/冷却,
 -- 不再对槽位号调用 GetSpellInfo/GetSpellCooldown(槽位不是技能, 永远拿不到冷却)]
@@ -1290,11 +1366,8 @@ local iid = GetInventoryItemID and GetInventoryItemID("player", itemSlot)
 name = iid and GetItemInfo(iid) or nil
 tex = GetInventoryItemTexture and GetInventoryItemTexture("player", itemSlot) or nil
 elseif not isNeg then
---[2026-11-16 重编号/不同rank: 名称/图标也按名称桥解析后的已学ID查询.
--- 原ID不在本端DBC时 GetSpellInfo 返回nil → 技能名空白(图标仍有行贴图兜底)]
-local dispID = (Engine and Engine.resolveID and Engine.resolveID(spellID)) or spellID
-name = GetSpellInfo(dispID)
-tex = name and GetSpellTexture(dispID) or nil
+name = GetSpellInfo(spellID)
+tex = name and GetSpellTexture(spellID) or nil
 end
 if not tex then tex = Executor.lastIcon end
 if not tex then tex = "Interface\\Icons\\INV_Misc_Book_01" end
@@ -1341,7 +1414,6 @@ local dimmedCD = false
 --[2026-11-13 显示口径: 推荐永远是"此刻可施放"的技能(CD中的技能不会被推荐), 所以冷却圈不画技能CD,
 -- 只画GCD——用来给玩家按键节奏(转圈=这个GCD还剩多少). 技能自身CD仅用于"冷却暗化"判断.
 -- GCD取自探针61304(客户端在GCD期间可能把GCD当技能CD返回, 直接读技能会既不准又把真CD混进来)]
-local cdID = spellID
 local cdSlot = Executor.lastItemSlot
 if cdSlot and cdSlot > 0 then
 if GetInventoryItemCooldown then
@@ -1349,11 +1421,7 @@ local s0, d0 = GetInventoryItemCooldown("player", cdSlot)
 if s0 and s0 > 0 and d0 and d0 > 0 and (s0 + d0 - GetTime()) > 0.1 then dimmedCD = true end
 end
 elseif not isNeg then
---[2026-11-16 重编号/不同rank: 读冷却/暗化也要按名称桥解析后的已学ID, 否则原ID查不到CD
--- 会漏掉"冷却暗化"这一视觉提示(与直投校验同一类ID问题)]
-local cdIDResolved = (Engine and Engine.resolveID and Engine.resolveID(spellID)) or spellID
-cdID = cdIDResolved
-local s0, d0 = GetSpellCooldown(cdIDResolved)
+local s0, d0 = GetSpellCooldown(spellID)
 --时长>2s才算技能自身真CD(≤2s按GCD口径, 不暗化)
 if s0 and s0 > 0 and d0 and d0 > 2 and (s0 + d0 - GetTime()) > 0.1 then dimmedCD = true end
 end
@@ -1363,7 +1431,7 @@ local remG = gs + gd - GetTime()
 if remG > 0 and remG <= 2 then c1, c2 = gs, gd end
 elseif not isNeg and not (cdSlot and cdSlot > 0) then
 --[探针不可用: 退回技能CD且时长≤1.5s(近似GCD), 避免个别客户端完全无转圈]
-local s0, d0 = GetSpellCooldown(cdID or spellID)
+local s0, d0 = GetSpellCooldown(spellID)
 if s0 and s0 > 0 and d0 and d0 > 0 and d0 <= 1.5 then c1, c2 = s0, d0 end
 end
 --[2026-11-13 诊断: /hgd cd 读取最近一次绘制依据(复用一张表, 无每帧分配)]
@@ -1409,9 +1477,6 @@ end
 --[2026-11-06 切换提速: 对外暴露即时重绘入口. Executor 一换推荐位就调用, 主图标当帧切换,
 -- 不再等下面 updater 的0.05s轮询(释放技能后"慢半拍"的主要来源之一)]
 UI.refreshNow = updateDisplay
---[2026-11-16 回归可观测: 对外只读当前"玩家可见图标"对应的技能ID/宏文本(与HUD同源 lastDisp).
--- 用于校验"看到什么就放什么"——之前 HUD 的100ms合并让可见图标滞后于按钮载荷, 只有读 lastDisp 才能覆盖]
-UI.getDisplayedSpell = function() return lastDisp.id, lastDisp.macro, lastDisp.updatedAt end
 
 local updater = CreateFrame("Frame")
 local animTimer = 0
@@ -1443,6 +1508,11 @@ end
 if dispTimer >= 0.05 then
 dispTimer = 0
 updateDisplay()
+--[2026-11-15 TBC保留: 自动找背每0.05s刷新(BehindFinder内部有150ms节流)]
+if HuaGuDuo.BehindFinder then
+    pcall(HuaGuDuo.BehindFinder.update)
+    updateBehindDisplay()
+end
 end
 if specTimer >= 2 then
 specTimer = 0
@@ -1785,10 +1855,9 @@ end)
 cfg:Hide()
 
 --[2026-10-12 v2.3 引擎页移除: 循环参数滑条并入显示页]
---[2026-11-29 精简: 页签4个(基本/显示/输出/治疗), 档案/工具/说明已移除入口]
+--[2026-11-29 精简: 移除「档案」「工具」「说明」三个页签, 仅保留基本/显示/输出/治疗]
 local tabNames = { "基本", "显示", "输出", "治疗" }
 --[2026-11-01 页签收进边框安全区: 左右各留20，tabW按500宽计算]
---[2026-11-29 精简: 移除档案/工具/说明三个页签, 只保留基本/显示/输出/治疗]
 local tabW = (CFG_W - 40) / 4
 for i = 1, 4 do
 local tb = CreateFrame("Button", nil, cfg)
@@ -1889,8 +1958,10 @@ end
 --[2026-10-14 外部APL导入: 基本页新增"APL方案"行(y-98, 按钮高20), 页高76->122]
 pages[1]:SetSize(CFG_W, 122)
 pages[2]:SetSize(CFG_W, 226) --[2026-11-01 滑块下移+标题占用高度+28]
+pages[3]:SetSize(CFG_W, 46)
 TXC.PAGE_FULL_H[1] = (-PAGE_Y) + 122 + 24
 TXC.PAGE_FULL_H[2] = (-PAGE_Y) + 226 + 24
+TXC.PAGE_FULL_H[3] = (-PAGE_Y) + 46 + 24
 
 local lastContentH = {}
 local function unifyPanelHeight()
@@ -1898,7 +1969,6 @@ local h = 0
 for i = 1, 2 do if (TXC.PAGE_FULL_H[i] or 0) > h then h = TXC.PAGE_FULL_H[i] end end
 local dpsH = math.max((-PAGE_Y) + 160 + 24, (-PAGE_Y) + (lastContentH[4] or 0) + 24)
 local healH = math.max((-PAGE_Y) + 84 + 24, (-PAGE_Y) + (lastContentH[5] or 0) + 24)
---[2026-11-29 精简: 移除档案/工具/说明页, 面板高度只按基本/显示/输出/治疗四页计算]
 if dpsH > h then h = dpsH end
 if healH > h then h = healH end
 --[2026-10-08 v2.0 UI调整: 加上致谢和声明的高度]
@@ -1906,7 +1976,7 @@ h = h + 140
 cfg:SetSize(CFG_W, h)
 end
 
-local PAGE_MAP = { 1, 2, 4, 5 } --[2026-11-29 精简: 去掉档案(3)/工具(7)/说明(6)的映射]
+local PAGE_MAP = { 1, 2, 4, 5 }
 showPage = function(i)
 activePage = i
 --[2026-10-31 切页/关面板时收起"技能自动释放"列表浮层, 防浮层残留盖住其它页签]
@@ -1919,7 +1989,6 @@ relayoutBurst()
 elseif i == 4 then
 relayoutHeal()
 end
---[2026-11-29 精简: 移除档案/工具页签, 不再需要 refreshProfileList / showToolList 切页回调]
 if setDisclaimerVisible then setDisclaimerVisible(i == 1) end
 --[2026-11-01 作者行/高级诊断行只在基本页显示, 其它页签不再占用底部空间]
 if UI.syncFooter then UI.syncFooter(i) end
@@ -2238,7 +2307,266 @@ return b
 end
 
 local pageBasic, pageShow, pageDPS, pageHeal = pages[1], pages[2], pages[4], pages[5]
+--[2026-10-21 4.2新增: 档案页(基本页下方扩展区)]
+local pageProfile = pages[3]
 
+--[2026-10-10 说明页: 使用说明]
+local pageHelp = pages[6]
+if false then --[2026-11-29 说明页已移除, 以下构建代码保留但不执行]
+--[2026-10-20 修复说明页排版错乱: 说明书加入对拍/影子双跑章节后文本高约600px, 原固定275px
+-- 预留下FontString按内容自动向下生长, 溢出面板底部压住致谢/声明区. 改为滚动区(复用导入弹窗
+-- ScrollFrame+手写滚轮模式): 面板尺寸不变, 任意文本长度都在可视区内滚动, 不再溢出]
+local helpScroll = CreateFrame("ScrollFrame", nil, pageHelp)
+--[2026-11-01 右边距12→20(与COL1对称), 原来滚动区贴到右侧金属边框上]
+helpScroll:SetSize(CFG_W - COL1 - 20, 275)
+helpScroll:SetPoint("TOPLEFT", pageHelp, "TOPLEFT", COL1, -6)
+local helpBg = helpScroll:CreateTexture(nil, "BACKGROUND")
+helpBg:SetAllPoints(helpScroll); helpBg:SetTexture(WHITE); helpBg:SetVertexColor(cv(C.inset)) --[滚动区背景全不透明防透底]
+local helpBd = helpScroll:CreateTexture(nil, "BORDER")
+helpBd:SetPoint("TOPLEFT", helpScroll, "TOPLEFT", -1, 1)
+helpBd:SetPoint("BOTTOMRIGHT", helpScroll, "BOTTOMRIGHT", 1, -1)
+helpBd:SetTexture(WHITE); helpBd:SetVertexColor(cv(C.insetBd))
+UI.skinAdd(function() helpBg:SetVertexColor(cv(C.inset)); helpBd:SetVertexColor(cv(C.insetBd)) end)
+local helpChild = CreateFrame("Frame", nil, helpScroll)
+helpChild:SetPoint("TOPLEFT", helpScroll, "TOPLEFT", 8, -6)
+helpChild:SetWidth(CFG_W - COL1 - 36)
+helpScroll:SetScrollChild(helpChild)
+local helpText = helpChild:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+setSmall(helpText)
+helpText:SetPoint("TOPLEFT", helpChild, "TOPLEFT", 0, 0)
+helpText:SetWidth(helpChild:GetWidth())
+helpText:SetJustifyH("LEFT")
+helpText:SetJustifyV("TOP")
+--[2026-11-01 说明文字右边溢出到金属边框: 原FontString未开自动换行, 长行直接顶到滚动区外.
+-- 现开启按宽度自动换行(含无空格长串), 保证文字始终在滚动区内]
+helpText:SetWordWrap(true)
+helpText:SetNonSpaceWrap(true)
+helpText:SetSpacing(3)
+helpText:SetText(
+"|cffffd100【打开设置】|r\n" ..
+"输入 /hgd 或 /ly 打开本面板；各页签：基本/显示/输出/治疗/档案/工具/说明\n" ..
+"|cffffd100【设置快捷键】|r\n" ..
+"1. 基本页点「按键绑定1」或「按键绑定2」按钮\n" ..
+"2. 屏幕变暗后按下你想用的键：\n" ..
+"   - 键盘单键：如 F8、1、G、T\n" ..
+"   - 组合键：ALT-1、SHIFT-F、CTRL-鼠标滚轮 等\n" ..
+"   - 鼠标键：中键、侧键4、侧键5\n" ..
+"3. 战斗中也可先按，脱战后自动生效\n" ..
+"4. 键位2可设可不设：捕捉时按 ESC 清除键位2，点空白处取消\n" ..
+"5. 战斗中按绑定的键 = 释放当前大图标推荐的技能\n" ..
+"|cffffd100【移动/缩放图标】|r\n" ..
+"- 直接鼠标左键拖拽大图标到任意位置\n" ..
+"- 显示页「锁定位置」勾选后防止误拖\n" ..
+"- 显示页滑条调缩放(0.5~3.0)和资源条轨道明暗\n" ..
+"|cffffd100【图标含义】|r\n" ..
+"大图标=当前推荐技能 | 小图标=下一推荐 | 变暗=冷却/不可用\n" ..
+"|cffffd100【工具页】|r\n" ..
+"- 「团队CD监视」勾选=团本显示队友关键技能冷却(窗口可拖动)\n" ..
+"- 「提示音」勾选=斩杀/爆发/资源溢出时提醒(默认关)\n" ..
+"- 「BOSS时间轴」「战斗复盘」=查看脱战后自动记录的战斗日志与评分\n" ..
+"- 「自定义规则」=在指定场景把某技能插到内置APL之前\n" ..
+"|cffffd100【档案页】|r\n" ..
+"- 输入档案名点「保存」= 把当前全部设置存成一套方案(可存多套)\n" ..
+"- 每套档案右侧「载入」/「删除」；「导出短码」生成一串配置码可分享\n" ..
+"- 「导入短码」= 把他人分享的配置码粘贴进输入框后点按钮\n" ..
+"|cffffd100【AOE/爆发开关】|r\n" ..
+"输出页：\n" ..
+"- 「禁用AOE」= 所有专精只打单体循环(团本防ADD)\n" ..
+"- 每个爆发技能单独开关：全开=就绪自动放，全关=手动\n" ..
+"- 种族爆发/主动饰品/爆发药水也可单独开关\n" ..
+"|cffffd100【爆发策略(输出页顶部)】|r\n" ..
+"- 「智能窗口」= 勾选条件全满足才开；等太久自动逐级降级(先放宽自身Buff，再放宽饰品)\n" ..
+"- 「就绪即用」= 不管条件，CD好就进爆发序列\n" ..
+"- 「只手动」= 爆发完全不自动，点「立即爆发」或 /hgd burst now 才放行\n" ..
+"- 条件：团队嗜血/英勇、饰品触发或主动饰品就绪、自身关键Buff、避开BOSS免伤/转阶段\n" ..
+"- 错峰释放：爆发技能不会一次性全开，按\"爆发间隔\"逐个放，避免连续几个GCD只用来开爆发\n" ..
+"- 急速重叠保护：已有嗜血/英勇/冰脉等急速剩余超过5秒时，暂缓下一个急速类爆发，避免读条快于GCD\n" ..
+"- 命令：/hgd burst 看当前状态；/hgd burst smart|eager|manual 切模式\n" ..
+"|cffffd100【治疗辅助】|r\n" ..
+"治疗页：各辅助技能(减伤/驱散/回蓝)单独开关，可设血量阈值\n" ..
+"|cffffd100【木桩判定】|r\n" ..
+"83级以上木桩按BOSS处理，启用完整BOSS循环\n" ..
+"|cffffd100【恢复默认】|r\n" ..
+"显示页「恢复默认设置」= 重置大小/资源条轨道/边框/图标显示/锁定/键位；\n" ..
+"彻底重置：删除 WTF\\Account\\账号\\SavedVariables\\HuaGuDuo.lua\n" ..
+"|cffffd100【对拍：推荐与实际施放是否一致】|r\n" ..
+"木桩或BOSS正常输出1分钟后输入 /hgd detect\n" ..
+"- 逐条列出最近15次「实际施放 vs 当时推荐」并自动研判\n" ..
+"- 出现「错位/命令被吞」行 = 异常，请把全文复制反馈\n" ..
+"|cffffd100【影子双跑：与外部版本对拍】|r\n" ..
+"前提：同时加载本插件与对标的外部图标(同专精)，两边图标都显示\n" ..
+"1. /hgd shadow start 开始双跑(可不加参数自动匹配对标区域)\n" ..
+"2. 正常打怪3~5分钟(木桩/BOSS均可)\n" ..
+"3. /hgd shadow stop 停止并生成报告；/hgd shadow report 重看\n" ..
+"- 报告含一致率/分歧技能对/分歧时刻状态快照，请全文复制反馈\n" ..
+"|cffffd100【问题反馈】|r\n" ..
+"请依次输入并复制聊天框输出：/hgd env(环境) /hgd diag(专精)\n" ..
+"/hgd status(实时状态) /hgd detect(对拍) + 影子双跑报告(如有)"
+)
+--[官方ScrollTemplates.lua:325同款模式: 文本设置后按实际串高撑起滚动子框架, +12为底部留白]
+helpChild:SetHeight(helpText:GetStringHeight() + 12)
+helpScroll:SetScript("OnMouseWheel", function(self, delta)
+local cur = self:GetVerticalScroll()
+local max = self:GetVerticalScrollRange()
+self:SetVerticalScroll(math.max(0, math.min(max, cur - delta * 40)))
+end)
+--[2026-11-01 说明页下部留白过多: 滚动区原固定275px, 切到说明页时下方空出一大块背景.
+-- 现随窗口高度自适应: 顶部距页签栏固定, 底部留36px避开金属下边框. 说明页不显示免责声明/作者/诊断行, 无需为其让位]
+UI.fitHelpScroll = function()
+local h = (cfg:GetHeight() or 640) - (-PAGE_Y) - 6 - 36
+helpScroll:SetHeight(math.max(240, h))
+end
+UI.fitHelpScroll()
+end --[说明页构建结束]
+
+--[2026-10-30 新增功能入口: 团队CD监视/战斗时间轴/战斗复盘/自定义规则/提示音此前只有斜杠命令
+-- (/hgd raidcd|timeline|report|rules|sound), 用户无从发现. 新增"工具"页签, 全部给勾选框/按钮]
+if false then --[2026-11-29 工具页已移除, 以下构建代码保留但不执行]
+local pageTool = pages[7]
+--[2026-10-30 工具页改为"列表 + 内嵌子页": 原点击按钮弹独立窗口(DIALOG层), 与主面板重叠且窗口半透明时
+-- 下方游戏文本穿透. 现工具主机(toolHost)与工具列表(toolList)都在工具页内, 顶部留一条"返回工具箱"栏,
+-- 时间轴/复盘/自定义规则直接嵌进 toolHost, 不再创建任何独立窗口]
+local toolList = CreateFrame("Frame", nil, pageTool)
+toolList:SetPoint("TOPLEFT", pageTool, "TOPLEFT", 0, 0)
+toolList:SetSize(CFG_W, 150)
+local toolHost = CreateFrame("Frame", nil, pageTool)
+toolHost:SetPoint("TOPLEFT", pageTool, "TOPLEFT", 0, 0)
+toolHost:SetSize(CFG_W, 150)
+toolHost:Hide()
+local backBtn = makeFlatButton(toolHost, "← 返回工具箱", 96, 20)
+backBtn:SetPoint("TOPLEFT", toolHost, "TOPLEFT", COL1, -3)
+backBtn:SetScript("OnClick", function() if UI.showToolList then UI.showToolList() end end)
+makeTip(backBtn, "返回工具列表: 团队CD/提示音/BOSS时间轴/战斗复盘/自定义规则")
+local toolSec = makeHeader(toolList, "辅助面板")
+toolSec(-8)
+local ty = -34
+UI._raidCDCb = makeCheck(toolList, COL1, ty, "团队CD监视",
+function() return (_G.HuaGuDuoDB and _G.HuaGuDuoDB.raidCD and _G.HuaGuDuoDB.raidCD.enabled) and true or false end,
+function(v)
+local CD = HuaGuDuo.CDTimeline
+local gd = _G.HuaGuDuoDB or {}
+gd.raidCD = gd.raidCD or {}
+if CD and CD.setRaidCDEnabled then CD.setRaidCDEnabled(v) else gd.raidCD.enabled = v end
+end, "团本中显示队友关键技能(打断/嗜血/战复等)剩余冷却, 窗口可拖动")
+UI._sndCb = makeCheck(toolList, COL2, ty, "提示音",
+function() return (_G.HuaGuDuoDB and _G.HuaGuDuoDB.sounds and _G.HuaGuDuoDB.sounds.enabled) and true or false end,
+function(v)
+local gd = _G.HuaGuDuoDB or {}
+gd.sounds = gd.sounds or {}
+gd.sounds.enabled = v
+end, "斩杀(目标≤35%)/爆发就绪/资源溢出时播放提示音, 默认关闭")
+ty = ty - 30
+--[2026-11-15 TBC保留: 自动找背辅助开关(时光服4.5已下线该模块)]
+behindFinderCb, _, behindFinderRefresh = makeCheck(toolList, COL1, ty, "自动找背辅助", function() return db.behindFinderEnabled end, function(v)
+db.behindFinderEnabled = v
+end, "开启后主面板上方显示方向指示, 提示你向左/向右/大绕圈到BOSS背面(近战背位输出时辅助走位). 关闭后隐藏提示")
+stateResync[#stateResync + 1] = behindFinderRefresh
+--[2026-11-04 新增: BOSS机制停手图形开关, 与HGD_Mechanism.lua的db.config.bossMechanism对接(默认开启, 显式false才关闭)]
+local mechCb, _, mechRefresh = makeCheck(toolList, COL2, ty, "BOSS机制停手", function()
+local gd = _G.HuaGuDuoDB; local c = gd and gd.config
+return not (c and c.bossMechanism == false)
+end, function(v)
+local gd = _G.HuaGuDuoDB or {}
+gd.config = gd.config or {}
+gd.config.bossMechanism = v
+end, "开启后检测到BOSS高危机制(无合法输出窗口/动作被无效化)时自动熄灭或抑制当次推荐, 默认开启. 诊断见 /hgd mech")
+stateResync[#stateResync + 1] = mechRefresh
+local toolHint = toolList:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+setSmall(toolHint)
+toolHint:SetPoint("LEFT", toolList, "TOPLEFT", COL1, ty)
+toolHint:SetWidth(CFG_W - COL1 - 20)
+toolHint:SetJustifyH("LEFT")
+toolHint:SetText("团队CD: 团本监控队友关键技能; 提示音: 推荐变化时提醒(可在下方子页查看记录)")
+toolHint:SetTextColor(cv(C.textMid))
+UI.skinAdd(function() toolHint:SetTextColor(cv(C.textMid)) end)
+ty = ty - 34
+local tlBtn = makeFlatButton(toolList, "BOSS时间轴", 84, 20)
+tlBtn:SetPoint("LEFT", toolList, "TOPLEFT", COL1, ty)
+tlBtn:SetScript("OnClick", function()
+if UI.openToolPage then UI.openToolPage("timeline") else print("花咕朵: 时间轴模块未加载") end
+end)
+makeTip(tlBtn, "在本页查看最近的BOSS战记录: 每次推荐/预读/打断/施成的完整时间线")
+local rpBtn = makeFlatButton(toolList, "战斗复盘", 84, 20)
+rpBtn:SetPoint("LEFT", toolList, "TOPLEFT", COL1 + 92, ty)
+rpBtn:SetScript("OnClick", function()
+if UI.openToolPage then UI.openToolPage("report") else print("花咕朵: 复盘模块未加载") end
+end)
+makeTip(rpBtn, "在本页按场次统计有效施法/最长空窗/切换频率/抖动并给出0-100评分与改进建议")
+local ruleBtn = makeFlatButton(toolList, "自定义规则", 84, 20)
+ruleBtn:SetPoint("LEFT", toolList, "TOPLEFT", COL1 + 184, ty)
+ruleBtn:SetScript("OnClick", function()
+if UI.openToolPage then UI.openToolPage("rules") else print("花咕朵: 规则模块未加载") end
+end)
+makeTip(ruleBtn, "在某个场景(始终/斩杀/AOE/资源溢出)把指定技能插到内置APL之前; 不加规则则完全走内置APL")
+ty = ty - 26
+local toolHint2 = toolList:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+setSmall(toolHint2)
+toolHint2:SetPoint("LEFT", toolList, "TOPLEFT", COL1, ty)
+toolHint2:SetWidth(CFG_W - COL1 - 20)
+toolHint2:SetJustifyH("LEFT")
+toolHint2:SetText("时间轴/复盘基于脱战后自动记录的战斗日志(最多保留10场); 自定义规则不改变施法链路")
+toolHint2:SetTextColor(cv(C.textMid))
+UI.skinAdd(function() toolHint2:SetTextColor(cv(C.textMid)) end)
+pageTool:SetSize(CFG_W, 150)
+stateResync[#stateResync + 1] = function()
+if UI._raidCDCb then UI._raidCDCb:SetChecked((_G.HuaGuDuoDB and _G.HuaGuDuoDB.raidCD and _G.HuaGuDuoDB.raidCD.enabled) and true or false) end
+if UI._sndCb then UI._sndCb:SetChecked((_G.HuaGuDuoDB and _G.HuaGuDuoDB.sounds and _G.HuaGuDuoDB.sounds.enabled) and true or false) end
+end
+
+--[2026-10-30 回到工具列表: 收起内嵌子页并恢复工具页基准高度]
+UI.showToolList = function()
+if not toolList then return end
+local CD = HuaGuDuo.CDTimeline
+if CD then
+if CD.closeTimeline then pcall(CD.closeTimeline) end
+if CD.closeReport then pcall(CD.closeReport) end
+end
+local AE = HuaGuDuo.APLEditor
+if AE and AE.close then pcall(AE.close) end
+toolHost:Hide()
+toolList:Show()
+pages[7]:SetSize(CFG_W, 150)
+if unifyPanelHeight then unifyPanelHeight() end
+if clampCfg then clampCfg() end
+end
+
+--[2026-10-30 打开工具子页: 主面板内嵌, 不弹新窗口; 子页高度=内容高度+返回栏28px.
+-- 内部实现(_toolOpen)在buildConfig里, 文件末尾的UI.openToolPage负责先ensureConfig再调用]
+UI._toolOpen = function(key)
+cfg:Show()
+showPage(6)
+local CD = HuaGuDuo.CDTimeline
+local AE = HuaGuDuo.APLEditor
+local h
+toolList:Hide()
+toolHost:Show()
+if key == "timeline" and CD and CD.openTimeline then
+if CD.closeReport then pcall(CD.closeReport) end
+if AE and AE.close then pcall(AE.close) end
+CD.openTimeline(toolHost)
+h = 300
+elseif key == "report" and CD and CD.openReport then
+if CD.closeTimeline then pcall(CD.closeTimeline) end
+if AE and AE.close then pcall(AE.close) end
+CD.openReport(toolHost)
+h = 340
+elseif key == "rules" and AE and AE.open then
+if CD and CD.closeTimeline then pcall(CD.closeTimeline) end
+if CD and CD.closeReport then pcall(CD.closeReport) end
+AE.open(toolHost)
+h = 392
+else
+print("花咕朵: 工具模块未加载")
+if UI.showToolList then UI.showToolList() end
+return
+end
+local ph = h + 28
+toolHost:SetSize(CFG_W, ph)
+pages[7]:SetSize(CFG_W, ph)
+if unifyPanelHeight then unifyPanelHeight() end
+if clampCfg then clampCfg() end
+end
+end
 
 local y = -8
 local enableLbl, enableRefresh
@@ -2247,8 +2575,7 @@ db.enabled = v
 if Executor.setEnabled then Executor.setEnabled(v) end
 end, "开启/关闭整个循环提示功能")
 stateResync[#stateResync + 1] = enableRefresh
---[2026-11-29 提示音勾选框从已移除的工具页迁移至基本页: 功能完好(Executor按db.sounds播放), 保留GUI入口;
--- 控件引用挂UI._sndCb字段供syncUI回填, 避免新增buildConfig upvalue]
+--[2026-11-29 提示音勾选框从已移除的工具页迁移至基本页: 功能完好(Executor按db.sounds播放), 保留GUI入口]
 local sndCb, _, sndRefresh = makeCheck(pageBasic, COL2, y, "提示音", function() return db.sounds and db.sounds.enabled end, function(v)
 db.sounds = db.sounds or {}
 db.sounds.enabled = v
@@ -2460,6 +2787,186 @@ db.config.bossMechanism = v
 end, "开启后检测到BOSS高危机制(无合法输出窗口/动作被无效化)时自动熄灭或抑制当次推荐, 默认开启. 诊断见 /hgd mech")
 stateResync[#stateResync + 1] = mechRefresh
 UI._mechCb = mechCb
+
+if false then --[2026-11-29 档案页已移除, 以下构建代码保留但不执行]
+--[2026-10-21 4.2新增: 档案页内容(pages[3])——多配置档案管理, 与基本页/显示页并列]
+local profileY = -8
+local profileTitle = pageProfile:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+setSmall(profileTitle)
+profileTitle:SetPoint("LEFT", pageProfile, "TOPLEFT", COL1, profileY)
+profileTitle:SetText("配置档案")
+profileTitle:SetTextColor(cv(C.textAccent))
+local profileDesc = pageProfile:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+setSmall(profileDesc)
+profileDesc:SetPoint("LEFT", pageProfile, "TOPLEFT", COL1, profileY - 18)
+profileDesc:SetText("保存/切换不同场景的配置方案")
+profileDesc:SetTextColor(cv(C.textMid))
+
+profileY = profileY - 42
+local profileNameEdit = CreateFrame("EditBox", nil, pageProfile)
+profileNameEdit:SetSize(160, 20)
+profileNameEdit:SetPoint("LEFT", pageProfile, "TOPLEFT", COL1, profileY)
+profileNameEdit:SetAutoFocus(false)
+profileNameEdit:SetFontObject(GameFontNormalSmall)
+profileNameEdit:SetTextInsets(6, 6, 0, 0)
+profileNameEdit:SetMaxLetters(30)
+local pneBg = profileNameEdit:CreateTexture(nil, "BACKGROUND")
+pneBg:SetAllPoints(); pneBg:SetTexture(WHITE); pneBg:SetVertexColor(cv(C.inset))
+local pneBd = profileNameEdit:CreateTexture(nil, "BORDER")
+pneBd:SetPoint("TOPLEFT", profileNameEdit, "TOPLEFT", -1, 1)
+pneBd:SetPoint("BOTTOMRIGHT", profileNameEdit, "BOTTOMRIGHT", 1, -1)
+pneBd:SetTexture(WHITE); pneBd:SetVertexColor(cv(C.insetBd))
+UI.skinAdd(function() pneBg:SetVertexColor(cv(C.inset)); pneBd:SetVertexColor(cv(C.insetBd)) end)
+profileNameEdit:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
+
+local profileSaveBtn = makeFlatButton(pageProfile, "保存", 52, 20)
+profileSaveBtn:SetPoint("LEFT", pageProfile, "TOPLEFT", COL1 + 166, profileY)
+makeTip(profileSaveBtn, "将当前所有设置保存为指定名称的档案")
+profileSaveBtn:SetScript("OnClick", function()
+local name = profileNameEdit:GetText()
+if not name or name == "" then print("花咕朵[档案] 请输入档案名") return end
+local P = HuaGuDuo.Profiles
+if not P then print("花咕朵[档案] Profiles模块未加载") return end
+local ok, err = P.save(name)
+if ok then
+print("花咕朵[档案] 已保存: " .. name)
+profileNameEdit:SetText("")
+if refreshProfileList then refreshProfileList() end
+else
+print("花咕朵[档案] 保存失败: " .. tostring(err))
+end
+end)
+
+--[2026-10-30 短码共享上移: 原放在档案列表下方且位置在构建期写死, 档案条数增加后按钮与列表行
+-- 互相压盖; 现固定在保存行下方, 列表在其下方向下展开, 页高按条数增长.
+-- 本段局部收进do块(buildConfig主chunk已接近200局部上限), profileY为外层upvalue可正常推进]
+profileY = profileY - 28
+do
+local shareTitle = pageProfile:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+setSmall(shareTitle)
+shareTitle:SetPoint("LEFT", pageProfile, "TOPLEFT", COL1, profileY)
+shareTitle:SetText("短码共享")
+shareTitle:SetTextColor(cv(C.textAccent))
+local shareY = profileY - 22
+local codeEdit = CreateFrame("EditBox", nil, pageProfile)
+codeEdit:SetSize(200, 20)
+codeEdit:SetPoint("LEFT", pageProfile, "TOPLEFT", COL1, shareY)
+codeEdit:SetAutoFocus(false)
+codeEdit:SetFontObject(GameFontNormalSmall)
+codeEdit:SetTextInsets(6, 6, 0, 0)
+codeEdit:SetMaxLetters(400)
+local ceBg = codeEdit:CreateTexture(nil, "BACKGROUND")
+ceBg:SetAllPoints(); ceBg:SetTexture(WHITE); ceBg:SetVertexColor(cv(C.inset))
+local ceBd = codeEdit:CreateTexture(nil, "BORDER")
+ceBd:SetPoint("TOPLEFT", codeEdit, "TOPLEFT", -1, 1)
+ceBd:SetPoint("BOTTOMRIGHT", codeEdit, "BOTTOMRIGHT", 1, -1)
+ceBd:SetTexture(WHITE); ceBd:SetVertexColor(cv(C.insetBd))
+UI.skinAdd(function() ceBg:SetVertexColor(cv(C.inset)); ceBd:SetVertexColor(cv(C.insetBd)) end)
+codeEdit:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
+local shareExportBtn = makeFlatButton(pageProfile, "导出短码", 74, 20)
+shareExportBtn:SetPoint("LEFT", pageProfile, "TOPLEFT", COL1 + 206, shareY)
+makeTip(shareExportBtn, "把当前全部设置编码为短码并填入左侧输入框, Ctrl+C 复制后可分享给他人")
+shareExportBtn:SetScript("OnClick", function()
+local P = HuaGuDuo.Profiles
+if not P then print("花咕朵[短码] Profiles模块未加载") return end
+local code, err = P.encode()
+if code then
+codeEdit:SetText(code)
+codeEdit:HighlightText()
+codeEdit:SetFocus()
+print("花咕朵[短码] 已生成并填入输入框, Ctrl+C 复制")
+else
+print("花咕朵[短码] 导出失败: " .. tostring(err))
+end
+end)
+local shareImportBtn = makeFlatButton(pageProfile, "导入短码", 74, 20)
+shareImportBtn:SetPoint("LEFT", pageProfile, "TOPLEFT", COL1 + 284, shareY)
+makeTip(shareImportBtn, "把他人分享的短码粘贴到左侧输入框, 点此按钮直接导入(无需命令)")
+shareImportBtn:SetScript("OnClick", function()
+local P = HuaGuDuo.Profiles
+if not P then print("花咕朵[短码] Profiles模块未加载") return end
+local code = codeEdit:GetText() or ""
+code = code:gsub("%s+", "")
+if code == "" then print("花咕朵[短码] 请先把短码粘贴到输入框") return end
+local ok, err = P.apply(code)
+if ok then
+print("花咕朵[短码] 导入成功, 已即时生效")
+if UI.applyRuntimeConfig then UI.applyRuntimeConfig() elseif UI.applySkin then UI.applySkin() end
+--[2026-11-04 修复: 短码导入后补syncUI(true)全量回填显示/输出页勾选与滑块, 原仅applyRuntimeConfig+stateResync(7项)导致视觉与实际配置不一致]
+if syncUI then pcall(syncUI, true) end
+if refreshProfileList then refreshProfileList() end
+for _, f in ipairs(stateResync) do if type(f) == "function" then pcall(f) end end
+codeEdit:SetText("")
+else
+print("花咕朵[短码] 导入失败: " .. tostring(err))
+end
+end)
+local profileListLbl = pageProfile:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+setSmall(profileListLbl)
+profileListLbl:SetPoint("LEFT", pageProfile, "TOPLEFT", COL1, profileY - 46)
+profileListLbl:SetText("已有档案")
+profileListLbl:SetTextColor(cv(C.textMid))
+profileY = profileY - 68
+end
+local profileRows = {}
+refreshProfileList = function()
+local P = HuaGuDuo.Profiles
+if not P then return end
+local list = P.list()
+for _, r in ipairs(profileRows) do r:Hide() end
+profileRows = {}
+local d = P.getDB()
+for i, name in ipairs(list) do
+local row = CreateFrame("Frame", nil, pageProfile)
+row:SetSize(CFG_W - COL1 - 12, 20)
+row:SetPoint("LEFT", pageProfile, "TOPLEFT", COL1, profileY - (i - 1) * 24)
+local rowBg = row:CreateTexture(nil, "BACKGROUND")
+rowBg:SetAllPoints(); rowBg:SetTexture(WHITE)
+rowBg:SetVertexColor(cv(C.row))
+UI.skinAdd(function() rowBg:SetVertexColor(cv(C.row)) end)
+local rowName = row:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+setSmall(rowName)
+rowName:SetPoint("LEFT", row, "LEFT", 6, 0)
+rowName:SetText(name)
+if d.activeProfile == name then rowName:SetTextColor(cv(C.accent)) end
+local loadBtn = makeFlatButton(row, "载入", 40, 18)
+loadBtn:SetPoint("RIGHT", row, "RIGHT", -88, 0)
+loadBtn:SetScript("OnClick", function()
+local ok, err = P.load(name)
+if ok then
+print("花咕朵[档案] 已载入: " .. name)
+--[2026-10-30 载入即生效: 原只刷皮肤, 键位/爆发开关/目标模式要/reload才生效]
+if UI.applyRuntimeConfig then UI.applyRuntimeConfig() elseif UI.applySkin then UI.applySkin() end
+--[2026-11-04 修复: 档案载入后补syncUI(true)全量回填显示/输出页勾选与滑块, 原路径不含显示页控件同步]
+if syncUI then pcall(syncUI, true) end
+if updateModeBtn then updateModeBtn() end
+if updateModeShow then updateModeShow() end
+refreshProfileList()
+else
+print("花咕朵[档案] 载入失败: " .. tostring(err))
+end
+end)
+local delBtn = makeFlatButton(row, "删除", 40, 18)
+delBtn:SetPoint("RIGHT", row, "RIGHT", -44, 0)
+delBtn:SetScript("OnClick", function()
+local ok, err = P.delete(name)
+if ok then
+print("花咕朵[档案] 已删除: " .. name)
+refreshProfileList()
+else
+print("花咕朵[档案] 删除失败: " .. tostring(err))
+end
+end)
+profileRows[i] = row
+end
+pages[3]:SetSize(CFG_W, 150 + #list * 24)
+TXC.PAGE_FULL_H[3] = (-PAGE_Y) + 150 + #list * 24 + 24
+if unifyPanelHeight then unifyPanelHeight() end
+end
+stateResync[#stateResync + 1] = refreshProfileList
+end --[档案页构建结束]
+
+--[2026-10-30 短码共享已上移至保存行下方, 原底部重复控件删除(避免与档案列表互相压盖)]
 
 -- APL方案下拉弹层(自绘, 挂在cfg上, DIALOG层级浮于面板之上)
 local aplDropPop = CreateFrame("Frame", nil, cfg)
@@ -2909,12 +3416,14 @@ db.dimCooldown = true; db.showIcon = true
 --[2026-11-04 隐藏普攻兜底也属于显示设置: 清空按专精覆盖, 回到随兜底行性质的默认值]
 db.hideAutoAttack = {}
 db.lockPos = false; db.keybind = "F8"; db.keybind2 = nil; db.keybindCycle = nil
+db.behindFinderEnabled = false
 panel:SetSize(58, 58); resizeCastBtn(); applyPanelAlpha(0.6); applyBrandScale(1)
 relinkFrameTex(); if UI.layoutTexts then UI.layoutTexts() end
 scaleSlider:SetValue(1.0); alphaSlider:SetValue(0.6)
 showCb:SetChecked(true); nameCb:SetChecked(true)
 dimCb:SetChecked(true); showIconCb:SetChecked(true); lockCb:SetChecked(false)
 if hideAutoCb then hideAutoCb:SetChecked(hideAutoAttackOn()) end
+if behindFinderCb then behindFinderCb:SetChecked(false) end
 bindBtn.text:SetText("按键绑定1: F8")
 bindBtn2.text:SetText("按键绑定2: 未设置")
 bindBtn3.text:SetText("切换APL: 未设置")
@@ -4244,28 +4753,36 @@ db.tankCfg[curKey] = db.tankCfg[curKey] or {}
 db.tankCfg[curKey][field] = v
 if aplD and aplD.config then aplD.config[field] = v end
 end
-if curKey == "PALADIN:PROTECTION" or curKey == "DEATHKNIGHT:BLOOD" or curKey == "WARRIOR:PROTECTION" then
+--[2026-11-15 TBC移植: TBC 无死亡骑士, 自保滑块只对防护战/防护骑出现]
+if curKey == "PALADIN:PROTECTION" or curKey == "WARRIOR:PROTECTION" then
 local defSelfSave = 35
-if curKey == "DEATHKNIGHT:BLOOD" then defSelfSave = 40
-elseif curKey == "WARRIOR:PROTECTION" then defSelfSave = 30 end
+if curKey == "WARRIOR:PROTECTION" then defSelfSave = 30 end
 makeHealSlider("自保触发血量:", y, 5, 70, 5,
 function() return tankCfgGet("selfSaveHealthPercent", defSelfSave) end,
 function(v) tankCfgSet("selfSaveHealthPercent", v) end,
 function(v) return v .. "%" end); y = y - ROW_H
 end
 if curKey == "PALADIN:PROTECTION" then
+--[2026-11-15 TBC移植: 只对APL实际声明且消费的字段出滑块(TBC防护骑无命令圣印AOE循环,
+-- 该滑块会写进永不读取的config → 隐藏, 避免"有按钮无效果")]
+if aplD and aplD.config and type(aplD.config.consecrationManaPercent) == "number" then
 makeHealSlider("奉献蓝量门控:", y, 0, 100, 5,
 function() return tankCfgGet("consecrationManaPercent", 30) end,
 function(v) tankCfgSet("consecrationManaPercent", v) end,
 function(v) return v .. "%" end); y = y - ROW_H
+end
+if aplD and aplD.config and type(aplD.config.avengersShieldManaPercent) == "number" then
 makeHealSlider("复仇盾蓝量门控:", y, 0, 100, 5,
 function() return tankCfgGet("avengersShieldManaPercent", 0) end,
 function(v) tankCfgSet("avengersShieldManaPercent", v) end,
 function(v) return v .. "%" end); y = y - ROW_H
+end
+if aplD and aplD.config and type(aplD.config.commandSealAoeCount) == "number" then
 makeHealSlider("命令圣印怪数:", y, 2, 6, 1,
 function() return tankCfgGet("commandSealAoeCount", 3) end,
 function(v) tankCfgSet("commandSealAoeCount", v) end,
 function(v) return v end); y = y - ROW_H
+end
 end
 
 --[2026-10-11 v2.3 隐藏本次relayout未用到的池内滑块(专精切换后数量变化)]
@@ -4397,9 +4914,12 @@ print("花咕朵: /hgd test 查看APL状态 /hgd test w 监控推荐10秒 /hgd e
 print("花咕朵: /hgd apl list 查看方案 /hgd apl use <id> 切换方案 /hgd apl delete <id> 删除导入方案")
 --[2026-10-15 外部APL导入: help补充shadow影子双跑说明]
 print("花咕朵: /hgd shadow start [WA区域名] 影子双跑 /hgd shadow stop|report|status")
---[2026-11-29 精简: timeline/raidcd/profile/apply/report/rules 后端模块未随插件发布, 相关命令已下架]
---[2026-10-21 4.2回归修复: 提示音默认关闭, 命令开关与基本页勾选框均可切换]
+--[2026-10-21 4.2新增: help补充T1/T2功能命令组说明]
+print("花咕朵: /hgd timeline BOSS战时间轴 /hgd raidcd [on|off] 团队CD监视 /hgd profile <名> 切换档案 /hgd apply <短码> 导入短码")
+--[2026-10-21 4.2回归修复: 提示音默认关闭, 补命令开关(面板暂无音效控件)]
 print("花咕朵: /hgd sound [on|off] 推荐提示音(斩杀/爆发/资源溢出, 默认关闭)")
+--[2026-10-21 T3新增: 复盘评分与自定义规则入口]
+print("花咕朵: /hgd report 战斗复盘评分 /hgd rules 自定义规则编辑器")
 --[2026-11-12 彻底移除序列模式: /hgd loop 命令已下架]
 --[2026-11-06 事件触发索引(惩戒骑试点)已于2026-11-12移除: 惩戒骑放弃固定循环, 始终走APL优先级]
 --[2026-10-08 v2.0 调试工具: 一键环境采集, 输出到文件]
@@ -4517,7 +5037,7 @@ local allTestIDs = {
 -- 通用
 [61304]="GCD",
 }
---[2026-10-15 外部APL导入: L0泰坦服魔改ID核实(1298xxx系列)
+--[2026-10-15 外部APL导入: L0泰坦服魔改ID核实(旧版光环系WA引用的1298xxx系列)
 -- 需确认这些ID在泰坦客户端真实存在且对应预期技能名]
 local titanTestIDs = {
 [1298728]="祈求圣光(技能)",
@@ -4702,7 +5222,7 @@ end
 elseif msg == "export" then
 
 local parts = {}
-local scalars = { "enabled","keybind","keybind2","keybindCycle","scale","alpha","showCD","showName","showBorder","dimCooldown","showIcon","lockPos","autoRacial","autoTrinket","autoPotion","disableAOE" }
+local scalars = { "enabled","keybind","keybind2","keybindCycle","scale","alpha","showCD","showName","showBorder","dimCooldown","showIcon","lockPos","autoRacial","autoTrinket","autoPotion","disableAOE","behindFinderEnabled" }
 for _, k in ipairs(scalars) do
 local v = db[k]
 if v ~= nil then parts[#parts+1] = k .. "=" .. tostring(v) end
@@ -4715,7 +5235,7 @@ local arg = rawMsg:match("^%S+%s+(.+)$")
 if not arg or arg == "" then print("花咕朵[导入] 用法: /hgd import <导出的设置串>"); return end
 --[2026-10-20 L1修复: 导入串key原样写入db, 任意key注入(如meta=x)会让migrateConfig把meta当表索引而崩溃.
 -- 仅接受与导出一致的标量白名单key, 其余静默跳过]
-local importAllow = { enabled=true,keybind=true,keybind2=true,keybindCycle=true,scale=true,alpha=true,showCD=true,showName=true,showBorder=true,dimCooldown=true,showIcon=true,lockPos=true,autoRacial=true,autoTrinket=true,autoPotion=true,disableAOE=true }
+local importAllow = { enabled=true,keybind=true,keybind2=true,keybindCycle=true,scale=true,alpha=true,showCD=true,showName=true,showBorder=true,dimCooldown=true,showIcon=true,lockPos=true,autoRacial=true,autoTrinket=true,autoPotion=true,disableAOE=true,behindFinderEnabled=true }
 for k, v in string.gmatch(arg, "([%w_]+)=([^%s]+)") do
 if not importAllow[k] then
 -- 非白名单key跳过
@@ -5004,17 +5524,6 @@ end
 else
 print("花咕朵: 暂无推荐刷新记录(尚未切换过技能)")
 end
-elseif msg == "recwatch" then
---[2026-11-18 真机定位"推荐在快要按键时突然切换": 打印每次可见图标变化与当时的GCD/读条/资源]
-local ex = HuaGuDuo.Executor or {}
-ex._recWatch = not ex._recWatch
-print("花咕朵: 推荐切换日志 = " .. (ex._recWatch and "开启(复现几秒后把最近十几行发我; 再输一次关闭)" or "关闭"))
-elseif msg == "clicklog" then
---[2026-11-16 真机排查"快速连按重复放上个技能": 逐次点击打印 可见图标/实际投递行/推荐位,
--- 用于区分"看到旧技能"(推荐/显示滞后) 与 "看到新技能却投递旧的"(载荷陈旧)]
-local ex = HuaGuDuo.Executor or {}
-ex._clickLog = not ex._clickLog
-print("花咕朵: 点击链路日志 = " .. (ex._clickLog and "开启(按几下复现, 把最近几行发我; 再输一次关闭)" or "关闭"))
 elseif msg == "castlog" or msg:match("^castlog%s") then
 
 if Executor and Executor.printClientCast then Executor.printClientCast() end
@@ -5162,6 +5671,101 @@ else
 print("花咕朵[sound] 用法: /hgd sound on|off")
 end
 end
+--[2026-10-21 T3新增: 战斗复盘评分面板(+.report)/自定义规则编辑器(+.rules), 后端在HGD_CDTimeline.lua与HGD_APLEditor.lua]
+--[2026-10-30 改为在主设置面板的工具页内嵌打开, 不再弹独立窗口]
+elseif msg == "report" or msg == "rp" then
+if UI.openToolPage then UI.openToolPage("report") else print("花咕朵[report] 模块未加载") end
+elseif msg == "rules" or msg == "rule" then
+if UI.openToolPage then UI.openToolPage("rules") else print("花咕朵[rules] 模块未加载") end
+--[2026-10-21 4.2新增: T1/T2功能命令组——timeline/raidcd/profile/apply, 后端在HGD_CDTimeline.lua与HGD_Profiles.lua]
+elseif msg == "timeline" or msg == "tl" then
+if UI.openToolPage then UI.openToolPage("timeline") else print("花咕朵[timeline] 模块未加载") end
+elseif msg == "raidcd" or msg:match("^raidcd%s") then
+local CD = HuaGuDuo.CDTimeline
+if not CD or not CD.setRaidCDEnabled then
+print("花咕朵[raidcd] 模块未加载")
+else
+local arg = rawMsg:match("^%S+%s+(%S+)")
+local d = _G.HuaGuDuoDB or {}
+d.raidCD = d.raidCD or { enabled = false, x = 0, y = 0, rows = 8, filter = {} }
+if not arg then
+print("花咕朵[raidcd] 当前=" .. (d.raidCD.enabled and "开" or "关") .. " 用法: /hgd raidcd on|off")
+elseif arg:lower() == "on" or arg == "1" then
+CD.setRaidCDEnabled(true)
+print("花咕朵[raidcd] 已开启")
+elseif arg:lower() == "off" or arg == "0" then
+CD.setRaidCDEnabled(false)
+print("花咕朵[raidcd] 已关闭")
+else
+print("花咕朵[raidcd] 用法: /hgd raidcd on|off")
+end
+end
+elseif msg == "profile" or msg:match("^profile%s") then
+local P = HuaGuDuo.Profiles
+if not P then
+print("花咕朵[profile] 模块未加载")
+else
+local sub, arg = rawMsg:match("^%S+%s+(%S+)%s*(.-)$")
+sub = (sub or "list"):lower()
+if sub == "list" then
+local d = _G.HuaGuDuoDB or {}
+local ps = d.profiles or {}
+local cnt = 0
+print("花咕朵[profile] 已存档案:")
+for name in pairs(ps) do
+cnt = cnt + 1
+local mark = (d.activeProfile == name) and " (当前)" or ""
+print("  " .. name .. mark)
+end
+if cnt == 0 then print("  (无)") end
+print("用法: /hgd profile save <名> / load <名> / delete <名>")
+elseif sub == "save" then
+if not arg or arg == "" then print("花咕朵[profile] 用法: /hgd profile save <名>")
+else
+P.save(arg)
+print("花咕朵[profile] 已保存: " .. arg)
+end
+elseif sub == "load" then
+if not arg or arg == "" then print("花咕朵[profile] 用法: /hgd profile load <名>")
+elseif P.load(arg) then
+--[2026-11-04 修复: 命令行档案载入即时生效, 原提示需重载界面; 与面板载入路径一致补applyRuntimeConfig+syncUI]
+if UI.applyRuntimeConfig then pcall(UI.applyRuntimeConfig) end
+if syncUI then pcall(syncUI, true) end
+print("花咕朵[profile] 已载入: " .. arg)
+else
+print("花咕朵[profile] 不存在: " .. arg)
+end
+elseif sub == "delete" or sub == "del" then
+if not arg or arg == "" then print("花咕朵[profile] 用法: /hgd profile delete <名>")
+elseif P.delete and P.delete(arg) then
+print("花咕朵[profile] 已删除: " .. arg)
+else
+print("花咕朵[profile] 不存在: " .. arg)
+end
+else
+print("花咕朵[profile] 用法: /hgd profile list | save <名> | load <名> | delete <名>")
+end
+end
+elseif msg == "apply" or msg:match("^apply%s") then
+local P = HuaGuDuo.Profiles
+if not P then
+print("花咕朵[apply] 模块未加载")
+else
+local code = rawMsg:match("^%S+%s+(.+)$")
+if not code or code == "" then
+print("花咕朵[apply] 用法: /hgd apply <短码>")
+else
+local ok, err = P.apply(code)
+if ok then
+if UI.applyRuntimeConfig then pcall(UI.applyRuntimeConfig) end
+--[2026-11-04 修复: /hgd apply 同步补syncUI(true), 与面板导入短码路径一致]
+if syncUI then pcall(syncUI, true) end
+print("花咕朵[apply] 导入成功, 已即时生效")
+else
+print("花咕朵[apply] 失败: " .. tostring(err))
+end
+end
+end
 else
 print("花咕朵: 所有功能在配置面板, 输入 /hgd 打开")
 end
@@ -5211,11 +5815,13 @@ if lockCb then lockCb:SetChecked(db.lockPos == true) end
 
 --[2026-10-19 质检修复U2: syncUI补enableCb/aoeCb的SetChecked, 与导入后应用分支(2406-2407)一致]
 if enableCb then enableCb:SetChecked(db.enabled ~= false) end
+if aoeCb then aoeCb:SetChecked(db.disableAOE == true) end
 --[2026-11-29 回填提示音勾选框(基本页), db.sounds.enabled由applyDefaults补全为布尔]
 if UI._sndCb then UI._sndCb:SetChecked((db.sounds and db.sounds.enabled) and true or false) end
 --[2026-11-29 回填BOSS机制停手勾选框(基本页), 默认开启(bossMechanism!=false)]
 if UI._mechCb then UI._mechCb:SetChecked(not (db.config and db.config.bossMechanism == false)) end
-if aoeCb then aoeCb:SetChecked(db.disableAOE == true) end
+--[2026-11-15 TBC保留: 找背开关回填]
+if behindFinderCb then behindFinderCb:SetChecked(db.behindFinderEnabled == true) end
 if rebuildBurst then rebuildBurst() end
 if rebuildHeal then rebuildHeal() end
 --[2026-11-03 档案载入/重载后回填爆发策略控件; 控件引用挂在UI._policy*(面板未构建时为nil)]
@@ -5286,9 +5892,52 @@ cfg:Show()
 showPage(activePage)
 end
 
+--[2026-11-29 工具页已移除: 斜杠命令(/hgd timeline|report|rules)仅提示, 不再打开内嵌面板]
+UI.openToolPage = function(key)
+print("花咕朵: 工具页已移除。")
+end
+
+--[2026-10-30 团队CD监视窗关闭联动: 关闭浮动条等价于关掉该功能(否则下次CLEU又会弹回来),
+-- 设置面板未构建时(raidCDCb为nil)为no-op]
+UI.syncRaidCDCheckbox = function()
+if UI._raidCDCb then
+UI._raidCDCb:SetChecked((_G.HuaGuDuoDB and _G.HuaGuDuoDB.raidCD and _G.HuaGuDuoDB.raidCD.enabled) and true or false)
+end
+end
 
 UI.db = db
---[2026-11-29 applyRuntimeConfig 已移除: 原为档案/短码载入后推送运行层的统一入口, 档案/短码功能下架后无调用者]
+--[2026-10-30 档案/短码生效: Profiles.load/apply 只替换db字段, 运行层(APL配置回灌/宏注入/键位/
+-- 面板缩放/皮肤/团队CD监听)不会自动跟随, 用户表现为"载入档案后没反应, 必须/reload".
+-- 统一入口在此把新db推给运行层一次]
+UI.applyRuntimeConfig = function()
+local d = _G.HuaGuDuoDB or {}
+local E = HuaGuDuo.Executor
+local apl = HuaGuDuo.APL
+if E then
+if E.setEnabled then pcall(E.setEnabled, d.enabled ~= false) end
+if E.setKeybind then pcall(E.setKeybind, d.keybind or "F8") end
+if E.setKeybind2 then pcall(E.setKeybind2, d.keybind2) end
+if E.setKeybindCycle then pcall(E.setKeybindCycle, d.keybindCycle) end
+if apl and E.applyStoredConfig then pcall(E.applyStoredConfig, apl) end
+if E.reinject then pcall(E.reinject) end
+end
+local CD = HuaGuDuo.CDTimeline
+if CD and CD.setRaidCDEnabled then pcall(CD.setRaidCDEnabled, (d.raidCD and d.raidCD.enabled) and true or false) end
+if UI.syncBurst then pcall(UI.syncBurst) end
+if UI.syncHeal then pcall(UI.syncHeal) end
+if UI.applySkin then pcall(UI.applySkin) end
+local sc = d.scale or 1
+panel:SetSize(58 * sc, 58 * sc)
+resizeCastBtn()
+applyBrandScale(sc)
+applyPanelAlpha(d.alpha or 0.6)
+--[2026-10-30 档案/短码载入后边框显隐同步: 原applyRuntimeConfig只推缩放/透明度, showBorder未跟随,
+-- 载入后"边框"勾选框与实际显示不一致]
+local sb = d.showBorder ~= false
+for _, e in ipairs(edges) do
+if sb then e:Show() else e:Hide() end
+end
+end
 UI.panel = panel
 UI.resizeCast = resizeCastBtn
 --[2026-10-21 D05整改: sync系列在面板构建前为nil, 导出包装函数空转不构建——Loader/Importer切APL时调用,

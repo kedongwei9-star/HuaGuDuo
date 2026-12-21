@@ -5,8 +5,9 @@ local HuaGuDuo = HuaGuDuo
 if HuaGuDuo.Engine then return HuaGuDuo.Engine end
 
 --[2026-11-01 污点修复: 不再向 _G 注入 IsEncounterInProgress 兜底。
--- 原做法把插件函数挂到正式服同名 API 上, 任何调用该全局的其它插件其执行路径都会被判定为受污染,
--- 战斗中触发 ADDON_ACTION_BLOCKED ... Frame:SetHeight。改为命名空间函数, 仅本插件与导入沙箱使用]
+-- 原做法把插件函数挂到正式服同名 API 上, 任何调用该全局的其它插件(实测为 WeakAuras 的
+-- 旧版光环系 APL)其执行路径都会被判定为受污染, 战斗中触发
+-- ADDON_ACTION_BLOCKED:WeakAuras ... Frame:SetHeight。改为命名空间函数, 仅本插件与导入沙箱使用]
 local rawInEncounter = IsEncounterInProgress
 
 local Engine = {}
@@ -202,15 +203,27 @@ return HEALER_SPECS[specKey or ""] ~= nil
 end
 Engine.healWatchActive = false
 
---[2026-11-19 P2清理: 删除 Engine.getHoldTimeForSpec(全仓无调用方的死代码, 见模型 v2.1 §1.2/§10 P2).
--- 该函数曾用于"专精保持窗口"设计, 实际决策节拍由 Executor 自身节流承担; 保留会让人误以为存在第二套
--- 就绪/保持语义. 专精分档常量 CASTER_SPECS/ENERGY_SPECS/HEALER_SPECS 仍被 getGCDBaseForSpec 与
--- isHealerSpec 使用, 一并保留]
+function Engine.getHoldTimeForSpec(specKey, aplObj)
+
+if aplObj and type(aplObj.holdTime) == "number" and aplObj.holdTime >= 0 then
+return aplObj.holdTime
+end
+specKey = specKey or ""
+if HEALER_SPECS[specKey] then return 0.2 end
+if ENERGY_SPECS[specKey] then return 0.3 end
+if CASTER_SPECS[specKey] then return 0.3 end
+
+local gcdBase = Engine.getGCDBaseForSpec(specKey)
+local win = Engine.getSpellQueueWindow()
+return math.max(0.2, gcdBase - win)
+end
 
 function Engine.getGCDBaseForSpec(specKey)
 specKey = specKey or ""
 if CASTER_SPECS[specKey] then
-local haste = GetHaste() or 0
+--[2026-11-15 TBC移植: TBC 2.5.x 无 GetHaste 全局, 裸调会 "attempt to call a nil value";
+-- 走 Engine 自带存在性判断的 getHastePercent]
+local haste = Engine.getHastePercent() or 0
 local g = 1.5 / (1 + haste / 100)
 return math.max(1.0, math.min(1.5, g))
 end
@@ -271,7 +284,7 @@ local ok, name = pcall(getSpell, itemID)
 return ok and name ~= nil and strlen(name) > 0
 end
 
---[2026-11-01 校准: 物品失败熔断状态 (30秒, 物品使用失败后跳过)]
+--[2026-11-01 BDPVE校准: 物品失败熔断状态 (30秒, 对标BDPVE 10_Potion SKIP_SEC)]
 Engine.ITEM_FAIL_SKIP = 30
 Engine.itemFuseUntil = {}
 
@@ -293,20 +306,23 @@ end
 return rem
 end
 
---[2026-11-01 校准: /use 物品名 → itemID 映射(宏文本只能拿到名字, APL熔断按ID判定).
+--[2026-11-01 BDPVE校准: /use 物品名 → itemID 映射(宏文本只能拿到名字, APL熔断按ID判定).
 -- 只登记APL里会以宏形式自动使用的消耗品, 未登记的物品不参与熔断(不影响原有行为)]
 Engine.USE_ITEM_IDS = {
-["萨隆邪铁炸弹"] = 41119,
-["通用热力工程炸药"] = 42641,
-["速度药水"] = 40211,
-["狂野魔法药水"] = 40212,
-["不灭药水"] = 40093,
+--[2026-11-15 TBC移植: 原表为WLK消耗品(萨隆邪铁炸弹/速度药水/狂野魔法/不灭), TBC 2.5.x 不存在,
+-- 熔断与爆发宏都匹配不到; 改为TBC实际可用消耗品(ID取自bcc.lua)]
+["地精暗雷"] = 10646,
+["致密炸弹"] = 18641,
+["瑟银手榴弹"] = 15993,
+["毁灭药水"] = 22839,
+["急速药水"] = 22838,
+["超级法力药水"] = 22832,
 ["菊花茶"] = 7676,
 }
 
 function Engine.getItemCD(itemID)
 if not itemID then return 0 end
---[2026-11-01 校准: 物品失败熔断(SKIP_SEC=30秒).
+--[2026-11-01 BDPVE校准: 物品失败熔断(对标BDPVE 10_Potion 的 SKIP_SEC).
 -- 原先APL只用"背包有货+物品CD已好"判断可推荐, 但物品可能因距离/LoS/形态/战斗中禁用
 -- 等原因使用失败, 数量不变但APL每帧继续推荐 → 按键反复空转. 使用失败后此处假装物品
 -- 仍在CD, APL所有 `HGD_getItemCD(id) <= 0` 门自然失效, 到期自动恢复]
@@ -429,7 +445,11 @@ if not unit or not types or #types == 0 then return false end
 for i = 1, 40 do
 --[2026-10-15 光环元组修复: retail布局驱散类型在#4(原#5读到的是duration数值, 恒不等于类型串→本函数恒false);
 -- 列表尾改按#1名称判断, 避免无驱散类型的光环提前截断遍历]
-local dName, _, _, dType = UnitAura(unit, i, "HARMFUL")
+--[2026-11-15 TBC移植: 裸调全局 UnitAura 在未开 loadDeprecationFallbacks 的客户端为 nil,
+-- 改走 HGD_Expansion 的现代光环读取口(第4位为驱散类型串)]
+local HE = HuaGuDuo.Expansion
+if not (HE and HE.GetAuraData) then return false end
+local dName, _, _, dType = HE.GetAuraData(unit, i, "HARMFUL", true)
 if not dName then break end
 for _, t in ipairs(types) do
 if dType == t then return true end
@@ -478,7 +498,8 @@ end
 
 local function findAura(unit, auraID, filter, isDebuff)
 if not UnitExists(unit) or not auraID then return nil end
-local scan = isDebuff and UnitDebuff or UnitBuff
+--[2026-11-15 TBC移植: 统一走 HGD_Expansion.GetAura(内部按客户端能力选现代/旧接口)]
+local HGDExp = HuaGuDuo.Expansion
 local baseFilter = normalizeFilter(filter)
 
 local wantPlayer = filter and (filter:find("PLAYER", 1, true) ~= nil)
@@ -523,7 +544,7 @@ while true do
 -- #1名 #3层数 #4驱散类型 #5时长 #6到期 #7来源 #10技能ID. 原按旧3.3.5布局取位全部错位:
 -- 层数读到#4驱散串(→层数恒1), 到期读到#7来源串(→剩余恒999), 已由离线桩双路径同帧对拍实证;
 -- 新取位与AuraQuery.HGD_getBuff/Executor:1034的正确解包对齐]
-local name, _, count, _, duration, expirationTime, source, _, _, spellID = scan(unit, index)
+local name, _, count, _, duration, expirationTime, source, _, _, spellID = HGDExp.GetAura(unit, index, nil, isDebuff)
 if not name then break end
 local hit = (spellID and spellID == auraID)
 or (targetNorm ~= "" and normName(name) == targetNorm)
@@ -784,8 +805,11 @@ end
 
 function Engine.hasSeal(unit)
 if not UnitExists(unit) then return false end
+--[2026-11-15 TBC移植: 裸调 UnitBuff 在 TBC 部分客户端为 nil, 走适配层]
+local HE = HuaGuDuo.Expansion
+if not (HE and HE.GetAuraData) then return false end
 for i=1, 200 do
-local name = UnitBuff(unit, i)
+local name = HE.GetAuraData(unit, i, nil, false)
 if not name then break end
 if name:find("Seal") or name:find("圣印") then return true end
 end
@@ -880,7 +904,7 @@ return 999
 end
 
 --[2026-10-08 v0.2 性能优化: AOE计数改为精确距离检测，阈值8码]
---[2026-11-01 校准: AOE命中监听(AOEJustHappened).
+--[2026-11-01 BDPVE校准: AOE命中监听(对标BDPVE 21_Base AOEJustHappened).
 -- 记录本专精常见AOE技能最近一次成功施放, 用于多目标数量抖动时保持AOE模式]
 Engine.AOE_CAST_IDS = {
 [47520] = true, [1680] = true, [44949] = true,        -- 顺劈斩/旋风斩
@@ -943,7 +967,7 @@ end
 end
 end
 Engine._aoeRawCount = count
---[2026-11-01 校准: AOE粘滞——AOE技能施放后1.5秒内若多目标数量回落(怪物死亡/名牌被裁剪),
+--[2026-11-01 BDPVE校准: AOE粘滞——AOE技能施放后1.5秒内若多目标数量回落(怪物死亡/名牌被裁剪),
 -- 保持施放当拍的数量峰值, 避免阈值3在 3→2 之间反复抖动导致推荐在AOE与单体之间跳变。
 -- 仅在施放当拍数量≥2时生效, 单体BOSS永远不触发]
 if count >= 2 then
@@ -956,7 +980,7 @@ end
 return count
 end
 
---[2026-11-01 校准: 统一的移动判定——优先GetUnitSpeed,
+--[2026-11-01 BDPVE校准: 统一的移动判定(对标BDPVE 12_Mobility)——优先GetUnitSpeed,
 -- 3.3.5无IsPlayerMoving时也不会报错; 供Executor位移熔断复用]
 function Engine.isMoving()
 if GetUnitSpeed then
@@ -1003,16 +1027,15 @@ end
 return 0
 end
 
---[2026-10-20 P2修复: 原仅40211速度药水, 法系DPS狂野魔法(40212)/坦克不灭(40093)永不进爆发宏
--- 与hasBurstReady的就绪判定. 按主能量类型定优先级: 法力职业40212>40211>40093,
--- 物理40211>40212>40093; 只选背包实际有的第一种, 避免宏里叠多条/use互相顶掉]
-local BURST_POTION_MANA = { 40212, 40211, 40093 }
-local BURST_POTION_PHYS = { 40211, 40212, 40093 }
+--[2026-11-15 TBC移植: WLK药水(40211/40212/40093)在TBC不可用; TBC爆发药水按法系/物理分两组,
+-- 只选背包实际有的第一种, 避免宏里叠多条/use互相顶掉]
+local BURST_POTION_MANA = { 22839, 22838, 22832 }
+local BURST_POTION_PHYS = { 22838, 22839, 22832 }
 function Engine.pickBurstPotion()
 local pt = UnitPowerType and UnitPowerType("player") or 1
 local order = (pt == 0) and BURST_POTION_MANA or BURST_POTION_PHYS
 for _, pid in ipairs(order) do
---[2026-11-01 校准: 熔断期内不再把该药水写进爆发宏, 避免每条爆发宏都带一条无效/use]
+--[2026-11-01 BDPVE校准: 熔断期内不再把该药水写进爆发宏, 避免每条爆发宏都带一条无效/use]
 if GetItemCount(pid, true) > 0 and Engine.getItemFuseRemain(pid) <= 0 then return pid end
 end
 return nil
@@ -1096,7 +1119,7 @@ end
 --[2026-10-21 4.2回归修复: hasBurstReady(raceIds, trinketSlots, potionIds)三个入参均为表, 空参调用时
 -- 全部分支被跳过恒返回false(Executor音效钩子原写法) → 爆发提示音永不触发. 此无参封装复用通用清单]
 function Engine.hasAnyBurstReady()
-return Engine.hasBurstReady(RACIAL_BURST_IDS, { 10, 13, 14 }, { 40211, 40212, 40093 })
+return Engine.hasBurstReady(RACIAL_BURST_IDS, { 10, 13, 14 }, { 22838, 22839, 22832 })
 end
 
 Engine.enabled = true
@@ -1107,11 +1130,18 @@ local healSpells = {}
 local healWatchFrame = nil
 local HEAL_WATCH_PAD = 0.4
 
+--[2026-11-15 TBC移植: 原表为WLK 80级治疗法术, TBC团队里永不命中 → 重复治疗规避失效;
+-- 改为TBC 2.5.x各治疗职业主流rank(bcc.lua校验)]
 local HEAL_SPELL_BASE = {
-48441, 53251, 18562, 50464, 48443, 48378, 48451,
-48782, 48785, 53563,
-55459, 49284, 61301, 16188,
-48066, 53007, 48071, 48113, 48174, 48078, 48069, 48073, 48072, 47788,
+-- 德鲁伊: 治疗之触/回春/愈合/迅捷治愈/宁静
+26979, 26978, 25297, 9889, 26982, 26981, 25299, 9841, 26980, 9858, 18562, 26983,
+-- 圣骑士: 圣光术/圣光闪现/神圣震击/圣疗
+27136, 27135, 25292, 10329, 27137, 19943, 20473, 27154,
+-- 牧师: 强效治疗/快速治疗/恢复/真言术盾/治疗祷言/治疗之环
+25213, 25210, 25314, 10965, 25235, 25233, 10917, 25222, 25221, 25315, 10929,
+25218, 25217, 10901, 25308, 10961, 34866, 34865, 34864, 34863, 33076,
+-- 萨满: 治疗波/治疗链/次级治疗波
+25396, 25391, 25357, 10396, 25423, 25422, 10623, 25420, 10468, 10467, 25567,
 }
 for _, id in ipairs(HEAL_SPELL_BASE) do healSpells[id] = true end
 
@@ -1133,8 +1163,13 @@ local function ensureHealWatch()
 if healWatchFrame then return end
 healWatchFrame = CreateFrame("Frame")
 healWatchFrame:RegisterEvent("COMBAT_LOG_EVENT_UNFILTERED")
-healWatchFrame:SetScript("OnEvent", function(_, _, _, subevent, _, sourceGUID,
-_, _, _, destGUID, _, destFlags, _, spellId)
+healWatchFrame:SetScript("OnEvent", function()
+--[2026-11-15 TBC移植: 现代客户端 CLEU 事件不带 payload, 必须用 C_CombatLog.GetCurrentEventInfo;
+-- 旧式参数列表在 TBC 下全为 nil → 治疗监听永不生效]
+local HE = HuaGuDuo.Expansion
+if not (HE and HE.HasCLEU and HE.HasCLEU()) then return end
+local _, subevent, _, sourceGUID,
+_, _, _, destGUID, _, destFlags, _, spellId = HE.GetCLEU()
 --[2026-11-13 性能: 非治疗专精早退, 避免所有职业每条战斗日志都跑治疗监听]
 if not Engine.healWatchActive then return end
 if subevent ~= "SPELL_CAST_START" then return end
@@ -1222,7 +1257,12 @@ return false
 end
 
 function Engine.inBossFight()
---[2026-10-19 质检修复G9: 移除IsResting混入, 休息区不应判定为BOSS战]
+--[2026-11-15 TBC移植: 原判定 UnitLevel("target") > 80 在TBC(上限70/首领71~73)恒假,
+-- 导致副本内爆发/长CD永不触发; 统一走适配层判定]
+local HE = HuaGuDuo.Expansion
+if HE and HE.IsBossUnit then
+return HE.IsBossUnit("target") and true or false
+end
 local boss = UnitExists("target") and (UnitLevel("target") == -1 or UnitLevel("target") > 80)
 return Engine.inEncounter() and boss
 end

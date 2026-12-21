@@ -14,7 +14,6 @@ local Engine = HuaGuDuo.Engine
 local GetTime = GetTime
 local UnitExists = UnitExists
 local UnitIsDeadOrGhost = UnitIsDeadOrGhost
-local UnitBuff = UnitBuff
 local UnitCastingInfo = UnitCastingInfo
 local UnitChannelInfo = UnitChannelInfo
 local GetInventoryItemTexture = GetInventoryItemTexture
@@ -57,22 +56,14 @@ local RAID_CAST_IDS = {
 --自身关键触发Buff: 按专精给"等它触发再爆发"的短时Proc. 找不到对应专精时视为已满足,
 --避免默认全选条件下让不相关专精白等. 名字走客户端本地化, 不写死技能ID.
 local SELF_PROC = {
-    ["MAGE:FIRE"] = { { "法术连击" } },
-    ["MAGE:FROST"] = { { "寒冰指" } },
-    ["MAGE:ARCANE"] = { { "飞弹速射" } },
-    ["WARRIOR:FURY"] = { { "血涌" } },
-    ["WARRIOR:ARMS"] = { { "猝死" } },
-    ["DEATHKNIGHT:FROST"] = { { "杀戮机器" } },
-    ["HUNTER:BEASTMASTERY"] = { { "荷枪实弹" } },
-    ["HUNTER:MARKSMANSHIP"] = { { "荷枪实弹" } },
-    ["HUNTER:SURVIVAL"] = { { "荷枪实弹" } },
-    ["SHAMAN:ENHANCEMENT"] = { { "漩涡武器", 4 } },
+    --[2026-11-04 TBC移植: 原表10项是WLK触发机制(法术连击/寒冰指/飞弹速射/血涌/猝死/荷枪实弹/
+    -- 漩涡武器/战争艺术/月蚀), TBC 2.5.x 客户端根本不存在这些Buff. 若保留, selfProcActive 恒false
+    -- 会让爆发在 waitSelf 条件下白等 maxWait(10s) → 木桩/副本爆发整体后移. 这里只保留 TBC 实际
+    -- 存在的触发, 其余专精删除条目(未登记专精视为已满足, 不会阻塞爆发)]
     ["WARLOCK:DEMONOLOGY"] = { { "熔火之心" } },
     ["WARLOCK:DESTRUCTION"] = { { "反冲" } },
     ["WARLOCK:AFFLICTION"] = { { "夜幕" } },
-    ["PALADIN:RETRIBUTION"] = { { "战争艺术" } },
     ["DRUID:FERAL"] = { { "清晰预兆" } },
-    ["DRUID:BALANCE"] = { { "月蚀" } },
 }
 
 --急速类爆发标签: 与已生效的急速叠在一起会撞GCD下限, 需错峰放
@@ -155,9 +146,11 @@ local function buffActive(idOrName, minCount)
 end
 
 --被动饰品/触发类Buff: 用装备图标匹配玩家身上的短时Buff, 避免维护一长串饰品ID.
---客户端UnitBuff字段: name, icon, count, debuffType, duration, expirationTime...
+--[2026-11-04 TBC移植: 原实现裸调全局 UnitBuff 且按两种字段布局猜位. TBC 2.5.x 的光环入口
+-- 由 HGD_Expansion 统一提供(#2 icon #5 duration #6 expirationTime), 直接取固定位, 不再猜位]
 local function trinketProcActive()
-    if not GetInventoryItemTexture or not UnitBuff then return false end
+    local HGDExp = HuaGuDuo.Expansion
+    if not GetInventoryItemTexture or not (HGDExp and HGDExp.GetAuraData) then return false end
     local icons = {}
     for _, slot in ipairs({ 13, 14 }) do
         local tex = GetInventoryItemTexture("player", slot)
@@ -166,15 +159,11 @@ local function trinketProcActive()
     if not next(icons) then return false end
     local now = GetTime()
     for i = 1, 40 do
-        local a = { UnitBuff("player", i) }
-        local name = a[1]
+        local name, icon, _, _, duration, expirationTime = HGDExp.GetAuraData("player", i, nil, false)
         if not name then break end
-        if icons[a[2]] or icons[a[3]] then
-            --兼容两种客户端字段布局: duration/expirationTime 可能是 5/6 或 6/7
-            local d, e = a[5], a[6]
-            if not (d and e and e > 1) then d, e = a[6], a[7] end
-            if d and d > 0 and e and e > 1 then
-                local remain = e - now
+        if icons[icon] then
+            if duration and duration > 0 and expirationTime and expirationTime > 1 then
+                local remain = expirationTime - now
                 if remain > 0 and remain <= 30 then return true end
             end
         end
@@ -336,8 +325,7 @@ local function targetCasting(spellID)
         if sid == spellID then return true end
     end
     if UnitChannelInfo then
-        -- UnitChannelInfo 第8位=spellID(第9位是 isEmpowered); 读条(UnitCastingInfo)才是第9位
-        local _, _, _, _, _, _, _, sid = UnitChannelInfo(state.unit)
+        local _, _, _, _, _, _, _, _, sid = UnitChannelInfo(state.unit)
         if sid == spellID then return true end
     end
     return false
@@ -565,7 +553,6 @@ function M.ResetCombat()
     state.combatStart = nil
     state.lastRaidBurst = nil
     state.lastBurstCast = nil
-    M._gbkCache = nil
     M.ResetHold()
 end
 
@@ -603,9 +590,9 @@ end
 
 ---本帧需要临时关闭的爆发键: 策略压住=全部; 否则只错峰/急速保护相关的子集.
 ---返回空表表示不干预.
+--[2026-11-13 性能: 本函数挂在20Hz求值链路上, 但爆发判定(扫光环/饰品/团队buff)粒度
+-- 只需0.2s(爆发CD以分钟计). 结果按专精缓存0.2s, 消除轻微卡顿的每帧固定开销]
 function M.GetBlockedKeys(apl)
-    --[2026-11-06 性能: 本函数挂在20Hz求值链路上, 但爆发判定(扫光环/饰品/团队buff)粒度
-    -- 只需0.2s(爆发CD以分钟计). 结果按专精缓存0.2s, 消除轻微卡顿的每帧固定开销]
     local now = GetTime()
     local ck = apl and apl.key or "?"
     local c = M._gbkCache
@@ -711,16 +698,15 @@ ev:SetScript("OnEvent", function(self, event, ...)
     elseif event == "PLAYER_REGEN_ENABLED" then
         M.ResetCombat()
     elseif event == "UNIT_SPELLCAST_SUCCEEDED" then
-        local unit, spellName, _, _, spellID = ...
-        --兼容客户端返回技能名/技能ID两种形式
-        if type(spellName) == "number" and not spellID then
-            spellID = spellName
-        elseif type(spellID) ~= "number" and type(spellName) == "string" then
-            spellID = Engine and Engine.resolveIDByName and Engine.resolveIDByName(spellName) or nil
-        end
+        --[2026-11-04 TBC移植: 现代客户端签名 (unit, castGUID, spellID), 旧内核 (unit, name, rank, _, id);
+        -- 原实现把第2参数当技能名, 在 TBC 下拿到的是 castGUID → 名称桥解析失败, 错峰永不生效.
+        -- 统一走适配层解析, 再由 spellID 反查名称]
+        local HGDExp = HuaGuDuo.Expansion
+        local unit, spellID = HGDExp.ParseUnitSpellcast(...)
         if type(spellID) ~= "number" then return end
+        local spellName = HGDExp.GetSpellName(spellID)
         --[2026-11-03 错峰: 记录玩家刚放的爆发技能, 后续 gap 秒内暂缓其他爆发]
-        if unit == "player" and type(spellName) == "string" and state.combatStart then
+        if unit == "player" and spellName and state.combatStart then
             local cache = refreshLabelCache(HuaGuDuo.APL)
             if cache.set[spellName] then state.lastBurstCast = GetTime() end
         end

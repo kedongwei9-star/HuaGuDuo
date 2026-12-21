@@ -1,546 +1,264 @@
+--[[
+  野性德(猫/熊) Feral Druid APL (TBC 2.5.x / 循环来源: wowsims/tbc + Hekili-TBC)
+  形态自动判定: 熊形态(5487)/巨熊形态(9634) → 熊坦循环; 否则 → 猫(豹)输出循环。
+  猫循环(TBC特色): 裂伤(debuff)卡补 -> 斜掠DoT保持 -> 5星割裂 / 凶猛撕咬 ->
+        撕碎填充(背后); 猛虎之怒(9846) 能量>=80 且无buff时开(TBC 有, 回复60能量);
+        无野蛮咆哮(WLK才有)。
+  熊循环(TBC特色): 裂伤(熊)卡CD -> 割伤叠5层/续2s -> 横扫多目标 -> 重殴泄怒;
+        挑战咆哮(仇恨不足)、挫志咆哮/精灵之火(野性) debuff维持、狂暴回复/树皮术自保。
+]]
+
 HuaGuDuo = HuaGuDuo or {}
 local HuaGuDuo = HuaGuDuo
+if HuaGuDuo.APL_Feral then return HuaGuDuo.APL_Feral end
+
 local Engine = HuaGuDuo.Engine
-if HuaGuDuo.APL_FeralDruid then return HuaGuDuo.APL_FeralDruid end
-local config = { autoFirstBerserk=true,smartSwipe=true }
-local hgd_env = { config = config }
-local HGDParam = hgd_env
 
-local function getAdaptiveAOEThreshold(base)
-local haste = Engine.getHastePercent() or 0
-local gearScore = Engine.getGearScore() or 0
-local reduction = haste / 100 * 0.2
-if gearScore > 250 then reduction = reduction + 0.1 end
-return math.max(2, math.floor(base * (1 - reduction)))
-end
-
-local function getAdaptiveEnergyThreshold(base)
-local gearScore = Engine.getGearScore() or 0
-if gearScore > 250 then return base - 10 end
-if gearScore > 225 then return base - 5 end
-return base
-end
-
-local function getAdaptiveManaThreshold(base)
-local gearScore = Engine.getGearScore() or 0
-if gearScore > 250 then return base - 10 end
-if gearScore > 225 then return base - 5 end
-return base
-end
-
-local CastWindow = (tonumber(GetCVar("SpellQueueWindow")) or 400)/1000
-local intoSmartAOE = false
-local SwipeCount = 0
-local isFirstBerserkDone = false
-local LostRipTime = 0
-local LostRakeTime = 0
---[2026-11-02 熊德防重复推荐: 同一GCD内不重复推荐同一技能, 避免power fizzle]
-local bearLastAction = 0
-local bearLastActionTime = 0
-local ImportantBuffList =
-{
-75456,
-75458,
-71561,
-71560,
-71556,
-71484,
-71492,
-71485,
-71541,
-71401,
-67772,
-67703,
-1249838,
-67671,
-65019,
-65024,
-71403,
-60233,
-72412,
-59620,
-42976,
-55775,
+local config = {
+    autoBurst = true,          -- 爆发总开关 (猫/熊均无专属爆发, 仅挂饰品/种族动态部分)
+    useRip = true,             -- 5星割裂终结技
+    useBite = true,            -- 割裂活跃时5星凶猛撕咬
 }
---[2026-10-12 修复: GetSpellInfo在WotLK不返回spellID, select(7)取到的是castTime而非ID;
--- 直接返回已验证的正确fallback ID, 避免名称解析歧义导致循环崩溃]
-local function sid(name, fallback) return fallback end
---[2026-10-14 修复猫德检测失效: 撕碎/斜掠/割裂/凶猛撕咬用基础1级ID(5221/1822/1079/22568),
--- 时光服角色学会高rank(48572/59886/49800/48577), 按ID的CD与debuff检测全失效→循环错乱.
--- 自身技能CD与自身施加debuff统一改按名称检测(免疫rank重映射); ActionList的ID仅作内部key.
--- isBleeding/Managle保留硬编码ID列表(检测多来源含熊裂伤48564/他职业技能, 按名称无法覆盖)]
-local function cdOf(name)
-local start, duration = GetSpellCooldown(name)
-if not start or start == 0 then return 0 end
-return math.max(0, start + duration - GetTime())
+
+local WAParam = { config = config }
+
+-- 技能ID表 (全部来自 wowsims/tbc druid/*.go + 本机 bcc 法术等级表校验)
+local SpellId = {
+    CatForm       = 768,     -- 猎豹形态
+    BearForm      = 5487,    -- 熊形态
+    DireBearForm  = 9634,    -- 巨熊形态
+    Mangle        = 33983,   -- 裂伤(豹) 最高rank
+    MangleBear    = 33987,   -- 裂伤(熊) 最高rank
+    Shred         = 27002,   -- 撕碎 (shred.go:20, 背后)
+    Rake          = 27003,   -- 斜掠 (rake.go:12)
+    Rip           = 27008,   -- 割裂 (rip.go:13)
+    FerociousBite = 24248,   -- 凶猛撕咬 (ferocious_bite.go:12)
+    Swipe         = 26997,   -- 横扫 (豹/熊同ID, swipe.go)
+    FaerieFire    = 27011,   -- 精灵之火(野性) 最高rank, 0蓝6sCD (双形态可用)
+    TigersFury    = 9846,    -- 猛虎之怒 rank4 (TBC 存在, 回复60能量)
+    ChallengingRoar = 5209,  -- 挑战咆哮(群体嘲讽)
+    Lacerate      = 33745,   -- 割伤(流血DoT, 可叠5层)
+    Maul          = 26996,   -- 重殴(APL 旧称"槌击")
+    DemoralizingRoar = 26998, -- 挫志咆哮
+    FrenziedRegen = 26999,   -- 狂暴回复(怒气转血)
+    Barkskin      = 22812,   -- 树皮术
+}
+
+local AuraId = {
+    RipDot        = 27008,   -- 割裂 目标DoT
+    RakeDot       = 27003,   -- 斜掠 目标DoT
+    Lacerate      = 33745,   -- 割伤 目标DoT(第二返回值为层数)
+    TigersFury    = 9846,    -- 猛虎之怒 玩家buff
+    -- 裂伤debuff: 任一rank(豹/熊)都提供"流血伤害+30%", 逐rank全列避免队友低级rank漏判
+    MangleDebuff  = { 33876, 33982, 33983, 33878, 33986, 33987 },
+    -- 挫志咆哮debuff各rank
+    DemoralizingRoar = { 99, 1735, 9490, 9747, 9898, 26998 },
+    Clearcasting  = 16870,   -- 清晰预兆(Omen of Clarity) 玩家buff (talents.go:276)
+}
+
+-- 爆发宏 (§3 模板): TBC 猫/熊均无专属爆发技能(猛虎之怒属常规循环), 仅动态部分(饰品/种族)
+local burstDb = HuaGuDuoDB
+local BurstMacroBody = "\n"
+if not (burstDb and burstDb.autoBurst == false) then
+    -- 留空: 猫/熊循环内无"爆发技", 只保留饰品/药水/种族动态段
 end
-local function myDebuff(unit, name)
-return (HGD_getDebuff(unit, name, "HARMFUL|PLAYER"))
-end
-local function myBuff(unit, name)
-return (HGD_getBuff(unit, name, "HELPFUL|PLAYER"))
-end
+BurstMacroBody = BurstMacroBody .. HuaGuDuo.Engine.getBurstDynamicPart() .. ""
+
 local ActionList = {
-{-112, "item", 10},
-{50334, "spell", "狂暴"},
-{16857, "spell", "精灵之火（野性）"},
---[2026-11-03 引用一致性修复: 割裂基础1级ID为1079(索引核实), 原1072在客户端索引中不存在, 此前仅因sid按名解析兜底未暴露]
-{sid("割裂", 1079), "spell", "割裂"},
-{52610, "spell", "野蛮咆哮"},
-{sid("裂伤（豹）", 48566), "spell", "裂伤（豹）"},
-{sid("猛虎之怒", 50213), "spell", "猛虎之怒"},
-{sid("斜掠", 1822), "spell", "斜掠"},
-{62078, "spell", "横扫（豹）"},
-{sid("凶猛撕咬", 22568), "spell", "凶猛撕咬"},
-{sid("撕碎", 5221), "spell", "撕碎"},
-{768, "spell", "猎豹形态"},
---[2026-11-02 熊德技能补齐: 裂伤(熊)/割伤/重殴/横扫(熊)/狂暴回复/生存本能/狂暴/激怒/野蛮防御]
-{sid("裂伤（熊）", 48564), "spell", "裂伤（熊）"},
-{sid("割伤", 48568), "spell", "割伤"},
-{sid("重殴", 48480), "spell", "重殴"},
-{sid("横扫（熊）", 48562), "spell", "横扫（熊）"},
-{22812, "spell", "树皮术"},
-{50334, "spell", "狂暴"},
-{61336, "spell", "生存本能"},
-{5229, "spell", "激怒"},
-{62606, "spell", "野蛮防御"},
-{6603, "macro", "/startattack"}
+    { 9000001, "macro", BurstMacroBody, GetSpellTexture(SpellId.Mangle) },
+    { SpellId.CatForm,       "spell", "猎豹形态" },
+    { SpellId.BearForm,      "spell", "熊形态" },
+    { SpellId.FaerieFire,   "spell", "精灵之火（野性）" },
+    { SpellId.Mangle,        "spell", "裂伤（豹）" },
+    { SpellId.Rake,          "spell", "斜掠" },
+    { SpellId.Rip,           "spell", "割裂" },
+    { SpellId.FerociousBite, "spell", "凶猛撕咬" },
+    { SpellId.Shred,         "spell", "撕碎" },
+    { SpellId.Swipe,         "spell", "横扫" },
+    { SpellId.TigersFury,    "spell", "猛虎之怒" },
+    -- 熊坦循环
+    { SpellId.ChallengingRoar,   "spell", "挑战咆哮" },
+    { SpellId.MangleBear,        "spell", "裂伤（熊）" },
+    { SpellId.Lacerate,          "spell", "割伤" },
+    { SpellId.Maul,              "spell", "重殴" },
+    { SpellId.DemoralizingRoar,  "spell", "挫志咆哮" },
+    { SpellId.FrenziedRegen,     "spell", "狂暴回复" },
+    { SpellId.Barkskin,          "spell", "树皮术" },
+    { 6603, "macro", "/startattack" },
 }
 
-local function getNearbyCount()
-
-return Engine.getAOECount()
+-- ===== 辅助 =====
+local function debuffRemain(id)
+    if type(id) == "table" then
+        local best = 0
+        for i = 1, #id do
+            -- 注意: Engine.getDebuff 返回 (剩余, 层数), 必须先落地变量再 tonumber, 否则第二返回值会被当成进制参数
+            local r = tonumber((Engine.getDebuff("target", id[i], "HARMFUL|PLAYER"))) or 0
+            if r > best then best = r end
+        end
+        return best
+    end
+    local r = Engine.getDebuff("target", id, "HARMFUL|PLAYER")
+    return tonumber(r) or 0
 end
-
-local function APLCallback_BearRotation()
-local win = (tonumber(GetCVar("SpellQueueWindow")) or 400)/1000
-local GCD = HGD_getSpellCD(61304) or 0
-local isCombat = UnitAffectingCombat("player")
-local rage = UnitPower("player", 1)
-local playerHpPct = 100
-local php = UnitHealth("player")
-local pmp = UnitHealthMax("player")
-if pmp > 0 then playerHpPct = math.floor((php / pmp) * 1000) / 10 end
-local targetDeadTime = HGD_getTargetDeadTime() or 999
-local now = GetTime()
-
---[2026-11-02 熊德技能ID对齐ActionList: sid()返回fallback ID, 与ActionList条目一致]
-local BEAR_MANGLE = sid("裂伤（熊）", 48564)
-local BEAR_LACERATE = sid("割伤", 48568)
-local BEAR_MAUL = sid("重殴", 48480)
-local BEAR_SWIPE = sid("横扫（熊）", 48562)
-local BEAR_BARKSKIN = 22812
-local BEAR_BERSERK = 50334
-local BEAR_SURVIVAL = 61336
-local BEAR_ENRAGE = 5229
-local BEAR_SAVAGE = 62606
-local FAERIE_FIRE = 16857
-
---[2026-11-03 P1统一cd语义: rem<=0(已转好)返回0——GCD中仍显示下一技能, 点击最多被静默吞掉;
--- rem>0 必须 max(CD剩余, GCD) 双双进入排队窗口, 否则点击即报"技能还没准备好"]
+local function buffRemain(id)
+    local r = Engine.getBuff("player", id, "HELPFUL|PLAYER")
+    return tonumber(r) or 0
+end
+local function comboPoints()
+    --[2026-11-02 TBC移植: 连击点挂在目标上(GetComboPoints), 不是玩家的 COMBO_POINTS 能量]
+    local HE = HuaGuDuo.Expansion
+    if HE and HE.GetComboPoints then return tonumber(HE.GetComboPoints()) or 0 end
+    if GetComboPoints then return tonumber(GetComboPoints("player", "target")) or 0 end
+    return 0
+end
+local function energy()
+    return tonumber(UnitPower("player", 3)) or 0
+end
+local function rageValue()
+    return tonumber(UnitPower("player", 1)) or 0
+end
+local function hpPct(unit)
+    if not UnitExists(unit) then return 100 end
+    if UnitIsDead and UnitIsDead(unit) then return 100 end
+    local max = UnitHealthMax(unit)
+    if not max or max <= 0 then return 100 end
+    local p = UnitHealth(unit) / max * 100
+    if p < 0 then return 0 end
+    if p > 100 then return 100 end
+    return p
+end
 local function cd(id)
-return HGD_cdOfName(id, GCD)
+    return Engine.getSpellCD(id) or 0
 end
-local function debuff(id)
-return math.max(0, myDebuff("target", id) or 0)
+local function winSec()
+    return Engine.getSpellQueueWindow and Engine.getSpellQueueWindow()
+        or ((tonumber(GetCVar("SpellQueueWindow")) or 400) / 1000)
+end
+local function ready(id)
+    return Engine.isSpellKnown(id) and Engine.isUsable(id) and cd(id) <= winSec()
+end
+-- 离线/模拟台 UnitThreatSituation 可能不存在或返回 nil → 必须 nil 判断后再比较
+local function threatSituation()
+    if not UnitThreatSituation then return nil end
+    local ok, v = pcall(UnitThreatSituation, "player", "target")
+    if not ok then return nil end
+    return tonumber(v)
+end
+-- 目标debuff: 返回 (剩余秒, 层数)
+local function debuffState(id)
+    local r, n = Engine.getDebuff("target", id, "HARMFUL|PLAYER")
+    return tonumber(r) or 0, tonumber(n) or 0
+end
+-- 本地节流: 树皮术 60s
+local lastBarkskin = 0
+
+-- ===== 猫(豹)循环 =====
+local function pickCat(cp, en)
+    -- 0. 非猫形态: 切回猫 (wowsims: !InForm(Cat) -> CatForm)
+    -- 猎豹形态 buff 以此 shapeshift 法术ID 挂在自己身上(768), 不依赖 UnitBuff 全局
+    if buffRemain(SpellId.CatForm) <= 0 then return SpellId.CatForm end
+
+    -- 1. 精灵之火(野性): 目标无(护甲debuff), 任一rank都算
+    if debuffRemain({ 16857, 17390, 17391, 17392, 27011 }) <= 0 then return SpellId.FaerieFire end
+
+    -- 2. 猛虎之怒: 能量>=80 且身上无该buff(TBC 真实技能, 不是 Cata 专属)
+    if en >= 80 and buffRemain(AuraId.TigersFury) <= 0 and ready(SpellId.TigersFury) then
+        return SpellId.TigersFury
+    end
+
+    -- 3. 割裂: 5星且剩余<=2s(含无DoT) 才刷新
+    if config.useRip and cp >= 5 and debuffRemain(AuraId.RipDot) <= 2 and en >= 30 then
+        return SpellId.Rip
+    end
+
+    -- 4. 凶猛撕咬: 5星且割裂剩余>2s 时倾泻星星 (wowsims: biteBeforeRip)
+    if config.useBite and cp >= 5 and debuffRemain(AuraId.RipDot) > 2 and en >= 35 then
+        return SpellId.FerociousBite
+    end
+
+    -- 5. 裂伤: debuff断则补 (wowsims: mangleNow = !mangleDebuff)
+    if debuffRemain(AuraId.MangleDebuff) <= 0 and en >= 35 then return SpellId.Mangle end
+
+    -- 6. 斜掠: DoT断则补 (wowsims: rakeTrick/rakeDebuff)
+    if debuffRemain(AuraId.RakeDot) <= 0 and en >= 35 then return SpellId.Rake end
+
+    -- 7. 填充: 撕碎 (背后, 42能量; 清晰预兆免费时优先)
+    if buffRemain(AuraId.Clearcasting) > 0 or en >= 42 then return SpellId.Shred end
+
+    -- 8. 兜底: 平砍等能量
+    return 6603
 end
 
-local aoe = Engine.getAOECount()
+-- ===== 熊坦循环 =====
+local function pickBear()
+    local rg = rageValue()
+    local hp = hpPct("player")
+    local now = GetTime()
 
-if not isCombat or not UnitExists("target") or not UnitCanAttack("player", "target") or UnitIsDead("target") then
-bearLastAction = 0
-return 6603
-end
+    -- 自保1: 树皮术(HP<50%, 本地 60s 节流)
+    if hp < 50 and (now - lastBarkskin) >= 60 and ready(SpellId.Barkskin) then
+        lastBarkskin = now
+        return SpellId.Barkskin
+    end
+    -- 自保2: 狂暴回复(HP<40%, 需10怒气)
+    if hp < 40 and rg >= 10 and ready(SpellId.FrenziedRegen) then
+        return SpellId.FrenziedRegen
+    end
+    -- 1. 精灵之火(野性): 目标无护甲debuff则补(双形态共用)
+    if debuffRemain({ 16857, 17390, 17391, 17392, 27011 }) <= 0 then return SpellId.FaerieFire end
+    -- 2. 挑战咆哮: 仇恨不足(非坦克状态, 离线台可能为 nil → 跳过)时群体嘲讽
+    local ts = threatSituation()
+    if ts and ts < 2 and ready(SpellId.ChallengingRoar) then return SpellId.ChallengingRoar end
+    -- 3. 裂伤(熊): CD就绪优先
+    if rg >= 20 and ready(SpellId.MangleBear) then return SpellId.MangleBear end
+    -- 4. 割伤: 层数<5 或 剩余<=2s 时刷新
+    local lacRemain, lacStacks = debuffState(AuraId.Lacerate)
+    if rg >= 15 and (lacStacks < 5 or lacRemain <= 2) then return SpellId.Lacerate end
+    -- 5. 横扫: 多目标
+    local aoe = (Engine.getAOECount and Engine.getAOECount()) or 1
+    if aoe >= 2 and rg >= 20 and ready(SpellId.Swipe) then return SpellId.Swipe end
+    -- 6. 挫志咆哮: 目标无该debuff
+    if rg >= 10 and debuffRemain(AuraId.DemoralizingRoar) <= 0 and ready(SpellId.DemoralizingRoar) then
+        return SpellId.DemoralizingRoar
+    end
+    -- 7. 重殴(槌击): 怒气充裕时作为泄怒仇恨
+    if rg >= 50 then return SpellId.Maul end
 
--- 防重复推荐: 1.0s内不重复推荐上一个GCD技能(避免power fizzle)
-local function recommend(actionId)
-  bearLastAction = actionId
-  bearLastActionTime = now
-  return actionId
-end
-local function isDuplicate(actionId)
-  return bearLastAction == actionId and (now - bearLastActionTime) < 1.0
-end
-
---[2026-11-02 熊德防御CD链] 生存本能(+30%血上限) > 树皮术(20%减伤) > 激怒(产怒+狂暴回复前置)
-if playerHpPct <= 30 and cd(BEAR_SURVIVAL) <= win then return recommend(BEAR_SURVIVAL) end
-if playerHpPct <= 50 and cd(BEAR_BARKSKIN) <= win then return recommend(BEAR_BARKSKIN) end
-if playerHpPct <= 60 and cd(BEAR_ENRAGE) <= win and rage < 30 then return recommend(BEAR_ENRAGE) end
-
--- 野蛮防御: 高怒气时获得吸收盾(核心减伤, 受暴击加成)
-if rage >= 60 and (HGD_getBuff("player", 62606, "HELPFUL|PLAYER") or 0) <= 0 then
-return recommend(BEAR_SAVAGE)
-end
-
--- 精灵之火: 保持护甲减益debuff(+被暴击, 全程维持)
-if debuff("精灵之火（野性）") == 0 and cd("精灵之火（野性）") <= win and not isDuplicate(FAERIE_FIRE) then return recommend(FAERIE_FIRE) end
-
-local lacerateRemains = debuff("割伤")
-local lacerateStacks = select(2, HGD_getDebuff("target", "割伤", "HARMFUL|PLAYER")) or 0
-
--- 割伤: 维持5层(核心仇恨+流血), 剩余<4.5s或未满5层时刷新
-if (lacerateStacks < 5 or lacerateRemains < 4.5) and cd("割伤") <= win and rage >= 25 and not isDuplicate(BEAR_LACERATE) then
-return recommend(BEAR_LACERATE)
-end
-
--- 裂伤(熊): 保持流血增伤debuff(+30%流血伤害), 高威胁
-if cd("裂伤（熊）") <= win and rage >= 30 and not isDuplicate(BEAR_MANGLE) then return recommend(BEAR_MANGLE) end
-
--- 狂暴: 多目标或boss战开启(裂伤/割伤无CD, 爆发仇恨)
-if aoe >= getAdaptiveAOEThreshold(2) and cd(BEAR_BERSERK) <= win and not isDuplicate(BEAR_BERSERK) then return recommend(BEAR_BERSERK) end
-
--- 横扫(熊): 2+目标时群体仇恨
-if aoe >= getAdaptiveAOEThreshold(2) and cd("横扫（熊）") <= win and rage >= 40 and not isDuplicate(BEAR_SWIPE) then return recommend(BEAR_SWIPE) end
-
--- 重殴: 高怒气时onSwing泄怒(不占GCD, 与下一个GCD技能并行; 需大缓冲因onSwing延迟)
-if rage >= 60 and not isDuplicate(BEAR_MAUL) then return recommend(BEAR_MAUL) end
-
-return 6603
+    -- 8. 怒气不足: 平砍
+    return 6603
 end
 
---[2026-10-08 v2.0 Bug修复: 猫德函数前向声明, 解决attempt to call a nil value]
-local APLCallback_CatRotation  -- 前向声明
+local function APLCallback_Feral()
+    if not UnitExists("target") or UnitIsDead("target") then return 6603 end
 
-local function APLCallback_FeralDispatch()
-local form = GetShapeshiftForm()
-if form == 1 then
-return APLCallback_BearRotation()
-elseif form == 3 then
-return APLCallback_CatRotation()
-else
-return 6603
-end
+    -- 形态自动判定: 熊/巨熊形态 → 熊坦; 其余 → 猫输出(内部会自动切猫)
+    local isBear = buffRemain(SpellId.BearForm) > 0 or buffRemain(SpellId.DireBearForm) > 0
+    if isBear then return pickBear() end
+    return pickCat(comboPoints(), energy())
 end
 
-function APLCallback_CatRotation()
-if (GetShapeshiftForm() ~= 3) then
-return 768
-end
-
-local NextSpellID = 6603
-for i = 1, 1 do
-local GCD = HGD_getSpellCD(61304)
-local Energy = math.min(100, (UnitPower("player", 3)+math.ceil(GCD*10)))
-local CP = GetComboPoints("player", "target")
---[2026-10-08 v0.2 Bug修复: 猫德inMeleeRange加nil防护]
-local inMeleeRange = false
-if UnitExists("target") and not UnitIsDead("target") and ActionList[6][1] then
-local sn = GetSpellInfo(ActionList[6][1])
-if sn then inMeleeRange = (IsSpellInRange(sn, "target") == 1) end
-end
-local inCombat = UnitAffectingCombat("player")
---[2026-10-08 v2.0 Bug修复: IsEncounterInProgress是正式服API, WotLK没有, 加nil防护]
-local inEncounter = HuaGuDuo.Engine.inEncounter()
-local inBossFight = ((inEncounter or IsResting()) and (UnitLevel("target") == -1 or UnitLevel("target") > 80))
---[2026-11-02 cd计算修正: 原max(0, cdRemain - GCD)与mock排队逻辑max(cdRemain, GCD)不一致→cd fizzle]
-local FFCD = HGD_cdOfName("精灵之火（野性）", GCD)
-local FuryCD = HGD_cdOfName("猛虎之怒", GCD)
-local GloveCD = HGD_getItemCD(10)
-local MangleCD = HGD_cdOfName("裂伤（豹）", GCD)
-local ShredCD = HGD_cdOfName("撕碎", GCD)
---[2026-10-14 狂暴保留ID检测: "狂暴"与兽人/巨魔种族特长同名(414057), 按名称GetSpellCooldown
--- 可能误命中种族特长; 德鲁伊狂暴50334为rank唯一职业技能, 按ID检测准确]
-local BerserkCD = HGD_cdOf(50334, GCD)
-local OOCDuration = (myBuff("player", "清晰预兆")) or 0
-local RoarDuration = 34
-if(GetSpellInfo("野蛮咆哮") ~= nil) then
-RoarDuration = math.max(0, (myBuff("player", "野蛮咆哮") or 0) - GCD)
-end
-local FuryDuration = math.max(0, (myBuff("player", "猛虎之怒") or 0) - GCD)
-local BerserkDuration = math.max(0, (myBuff("player", "狂暴") or 0) - GCD)
-local RakeDuration = math.max(0, (myDebuff("target", "斜掠") or 0) - GCD)
-local RipDuration = math.max(0, (myDebuff("target", "割裂") or 0) - GCD)
---[2026-11-03 修复debuff ID错用: 46855/46857 实为战士被动"创伤"(Trauma, 近战暴击使目标流血+30%),
---  不是裂伤debuff. 有战士在团里时它会挂满60s→APL误判"裂伤还在"→整分钟不补裂伤. 仅保留裂伤(豹/熊)检测]
-local ManagleDuration = math.max(0, (myDebuff("target", "裂伤（豹）") or 0) - GCD, (HGD_getDebuff("target", 48564, "HARMFUL") or 0) - GCD)
-local isBleeding = ((myDebuff("target", "割裂") or 0) > GCD) or ((myDebuff("target", "斜掠") or 0) > GCD) or ((HGD_getDebuff("target", 48568, "HARMFUL") or 0) > GCD) or ((HGD_getDebuff("target", 48672, "HARMFUL") or 0) > GCD) or ((HGD_getDebuff("target", 48660, "HARMFUL") or 0) > GCD) or ((HGD_getDebuff("target", 47465, "HARMFUL") or 0) > GCD) or ((HGD_getDebuff("target", 413763, "HARMFUL") or 0) > GCD)
-local CryingMoonDuration = math.max(0, (HGD_getBuff("player", 71175, "HELPFUL|PLAYER") or 0) - GCD)
-local ShredNow = false
-local isImportantBuffTiming = false
-local ImportantBuffCount = 0
-local AOECount = 0
-local TargetDeadTime = HGD_getTargetDeadTime()
-
-if(inCombat == false) then
-isFirstBerserkDone = false
-if(OOCDuration == 0) then
-NextSpellID = 16857
-break
-elseif((ManagleDuration == 0) and inMeleeRange) then
-NextSpellID = ActionList[6][1]
-break
-end
-end
-
-if (inCombat) then
-
-if((LostRipTime == 0) and (RipDuration == 0)) then
-LostRipTime = GetTime()
-elseif(RipDuration > 0) then
-LostRipTime = 0
-end
-
-if((LostRakeTime == 0) and (RakeDuration == 0)) then
-LostRakeTime = GetTime()
-elseif((LostRakeTime > 0) and (RakeDuration == 0)) then
-LostRakeTime = 0
-end
-
---[2026-11-19 交叉验证修复: 原实现只有"退出AOE"(AOECount<3 → false), 没有"进入AOE"判定;
--- intoSmartAOE 初值 false, 唯一置 true 的路径是 CLEU 里"已放出 62078 且 SwipeCount>2" →
--- 先有鸡还是先有蛋, 5 目标场景全程单目标循环(多目标场景对照发现)。
--- 这里按实际近战目标数直接进入 AOE, 与原退出条件保持同一阈值。]
-if not intoSmartAOE then
-local nearby = getNearbyCount()
-if nearby >= 3 then
-intoSmartAOE = true
-AOECount = nearby
-end
-end
-
-if (intoSmartAOE == true) then
-AOECount = getNearbyCount()
-if (AOECount < 3) and (AOECount ~= 0) then
-intoSmartAOE = false
-end
-end
-
-for j=1, #ImportantBuffList do
-local BuffDuration = math.max(0, (HGD_getBuff("player", ImportantBuffList[j], "HELPFUL|PLAYER") or 0) - GCD)
-if(BuffDuration > 0) then
-ImportantBuffCount = ImportantBuffCount + 1
-if(BuffDuration < 2) then
-
-isImportantBuffTiming = true
-end
-end
-end
-
-if (inBossFight and (GloveCD <= CastWindow) and (RoarDuration > 2)) then
-NextSpellID = -112
-break
-end
-
---[2026-11-04 清单对齐: 狂暴加能量门控, 仅能量<30(现有Energy变量)时推荐, 防溢出]
-if (HGDParam.config.autoFirstBerserk and (isFirstBerserkDone == false) and inBossFight and (BerserkCD < CastWindow) and (FuryDuration > 0) and (RoarDuration > 5) and (Energy < 30)) then
-NextSpellID = 50334
-break
-end
-
-if((BerserkDuration == 0) and inMeleeRange and (FuryCD < CastWindow) and (
-((FFCD < 1) and (UnitPower("player", 3) < (20-FFCD*10))) or
-((FFCD >= 1) and (UnitPower("player", 3) < 30))
-)) then
-NextSpellID = ActionList[7][1]
-break
-end
-
-if (((intoSmartAOE == false) and inMeleeRange and (RipDuration == 0) and (ManagleDuration > CastWindow) and (CP >= 5) and (RoarDuration > CastWindow)) and ((OOCDuration == 0) or (isBleeding == false)))then
-NextSpellID = ActionList[4][1]
-if(TargetDeadTime < 10) then
-if(((BerserkDuration == 0) and (OOCDuration == 0) and (Energy < 60)) or
-((BerserkDuration == 0) and (OOCDuration > 0) and (Energy < 25)) or
-((BerserkDuration > 0) and (OOCDuration == 0) and (Energy < getAdaptiveEnergyThreshold(38))) or
-((BerserkDuration > 0) and (OOCDuration > 0) and (Energy < getAdaptiveEnergyThreshold(17)))) then
-NextSpellID = ActionList[10][1]
-else
-NextSpellID = ActionList[11][1]
-end
-end
-break
-end
-
-if((intoSmartAOE == false) and inMeleeRange and (ManagleDuration > CastWindow) and isBleeding and (RoarDuration >= CastWindow) and
-(
-((CP >= 5) and (FuryCD < 28) and ((LostRipTime == 0) or ((GetTime()-LostRipTime) < 4)) and
-(
-((RoarDuration >= 3) and (RipDuration > 8)) or
-(((FFCD <= 2) or (FuryCD <= 4)) and
-(
-((RoarDuration < 3) and (RipDuration > 8) and (ImportantBuffCount >= 1)) or
-((RoarDuration >11) and (RipDuration < 4) and (ImportantBuffCount >= 2)) or
-((RoarDuration <= 11) and (RoarDuration >= 7) and (RoarDuration > (RipDuration+3)) and (ImportantBuffCount >= 2))
-)
-)
-)
-) or
-((CP >= 5) and (TargetDeadTime < 10)) or
-((CP >= 4) and (TargetDeadTime < 3))
-)
-) then
-local timing = math.ceil(math.min(BerserkDuration, 1))
-if(
-((BerserkDuration > 0) and (OOCDuration == 0) and (Energy < (38-timing*10))) or
-((BerserkDuration > 0) and (OOCDuration > 0) and (Energy < (17-timing*10))) or
-((BerserkDuration == 0) and (OOCDuration > 0) and (Energy < 25)) or
-((BerserkDuration == 0) and (OOCDuration == 0) and (Energy > 20) and
-((Energy < 60) or ((Energy < 67) and (RakeDuration > 0)))
-)
-) then
-NextSpellID = ActionList[10][1]
-break
-else
-ShredNow = true
-end
-end
-
-if ((OOCDuration == 0) and
-(
-((CP >= 5) and (FFCD < CastWindow) and (RipDuration > GCD)) or
-((CP < 5) and (FFCD <= GCD))
-) and
-(
-(inMeleeRange == false) or
-((BerserkDuration == 0) and (Energy <= (80+CastWindow*10))) or
-
-((BerserkDuration > 0) and (Energy <= (80+CastWindow*10)) and (BerserkDuration >= math.ceil((Energy+30)/11)) and (isImportantBuffTiming == false)) or
-((BerserkDuration > 0) and (Energy <= 20))
-)
-)then
-NextSpellID = 16857
-break
-end
-
-if (inMeleeRange and (((RoarDuration <= GCD) and (CP >= 1)) or
-((RipDuration > 0) and (RoarDuration > 0) and (RipDuration <= (5*CP-16)) and (RoarDuration <= RipDuration +4)))) then
-NextSpellID = 52610
-break
-end
-
---[2026-10-11 v3.0 裂伤能量+CD检查: 裂伤耗30能量CD6s, 原条件未检查能量和CD导致
--- 低能量/CD中时推荐裂伤→fizzle→卡死连击. 加Energy>=30和MangleCD<=CastWindow门控]
-if((intoSmartAOE == false) and inMeleeRange and (Energy >= 30) and (MangleCD <= CastWindow) and
-((ManagleDuration <= CastWindow) or
-((ManagleDuration < (5-CP)) and (ManagleDuration < (RipDuration+CastWindow))) or
-((ManagleDuration < 1) and (ManagleDuration < (RakeDuration+CastWindow))))
-) then
-NextSpellID = ActionList[6][1]
-break
-end
-
-if(inMeleeRange and (RakeDuration == 0) and
-(
-((CP ==0) and (RoarDuration == 0)) or
-((intoSmartAOE == false) and (ManagleDuration > CastWindow) and (RoarDuration > CastWindow) and
-(
-(OOCDuration == 0) or
-((LostRakeTime > 0) and ((GetTime()-LostRakeTime) >= 2)) or
-(isBleeding == false) or
-(RoarDuration < CastWindow) or
-(RipDuration < CastWindow) or
-isImportantBuffTiming or
-
-((CryingMoonDuration > 0) and (CryingMoonDuration <= 9))
-)
-)
-)
-) then
-NextSpellID = ActionList[8][1]
-if((intoSmartAOE == false) and ((TargetDeadTime < 6) or ((TargetDeadTime < 9) and isBleeding))) then
-NextSpellID = ActionList[11][1]
-end
-break
-end
-
-if(intoSmartAOE and inMeleeRange and ((RoarDuration > CastWindow) or (OOCDuration > 0))) then
-NextSpellID = 62078
-break
-end
-
-if((intoSmartAOE == false) and inMeleeRange) then
-if((RakeDuration > CastWindow) and (RoarDuration == 0) and (CP ==0)) then
-NextSpellID = ActionList[11][1]
-break
-elseif((ManagleDuration > CastWindow) and (RoarDuration > CastWindow) and (isBleeding or (TargetDeadTime < 6)) and
-(
-(OOCDuration > 0) or
-((BerserkDuration > 0) and ((CP < 5) or ((CP >= 5) and (Energy >= 27)))) or
-((BerserkDuration == 0) and
-(
-((CP >= 5) and (Energy >= getAdaptiveEnergyThreshold(57) + math.ceil(math.min(2,FuryCD,FFCD)*15)))) or
-((CP < 5) and (Energy >= getAdaptiveEnergyThreshold(42) + math.ceil(math.min(2,FuryCD,FFCD,RipDuration)*15)))) or
-((RipDuration >= 1) and (isImportantBuffTiming or ShredNow))
-)
-) then
-NextSpellID = ActionList[11][1]
-break
-end
-end
-end
-NextSpellID = 6603
-end
-local isSingle = ((GetNumGroupMembers()<2) and (UnitExists("targettarget") and UnitIsUnit("targettarget", "player")))
-if ((NextSpellID == ActionList[11][1]) and isSingle) then
-NextSpellID = ActionList[6][1]
-end
-
-return NextSpellID
-end
-
-local function intoCatForm()
-SetCVar("SpellQueueWindow", 200)
-CastWindow = (tonumber(GetCVar("SpellQueueWindow")) or 400)/1000
-end
-
-local function leaveCatForm()
-SetCVar("SpellQueueWindow", 400)
-CastWindow = (tonumber(GetCVar("SpellQueueWindow")) or 400)/1000
-end
-
-local function onCLEUEvent(event)
-if event == "COMBAT_LOG_EVENT_UNFILTERED" then
-local _, subEvent, _, srcGUID, _, _, _, _, _, _, _, spellID, spellName = CombatLogGetCurrentEventInfo()
-if ((srcGUID == UnitGUID("player")) and (subEvent == "SPELL_DAMAGE" or subEvent == "SPELL_MISSED")) then
-if HGDParam.config.smartSwipe then
-if(spellID == 62078) then
-SwipeCount = SwipeCount + 1
-if (SwipeCount > 2) then
-intoSmartAOE = true
-else
-intoSmartAOE = false
-end
-elseif ((spellName == "撕碎") or (spellName == "裂伤（豹）")) then
-intoSmartAOE = false
-end
-end
-elseif (UnitAffectingCombat("player") and (srcGUID == UnitGUID("player")) and ((GetShapeshiftForm() == 3)) and ( subEvent == "SPELL_CAST_SUCCESS")) then
-if(spellID == 62078) then
-SwipeCount = 0
-end
-if(spellID == 50334) then
-isFirstBerserkDone = true
-end
-end
-end
-end
-
-local Manager = CreateFrame("Frame","HuaGuDuo_Cat_Manager", UIParent)
-Manager:SetScript("OnShow", intoCatForm)
-Manager:SetScript("OnHide", leaveCatForm)
---[2026-10-08 v2.0 Bug修复: 恢复COMBAT_LOG_EVENT_UNFILTERED事件]
-Manager:RegisterEvent("COMBAT_LOG_EVENT_UNFILTERED")
-Manager:SetScript("OnEvent", function(self, e, ...)
-if (e == "COMBAT_LOG_EVENT_UNFILTERED") then
-onCLEUEvent(e)
-end
-end)
-RegisterStateDriver(Manager, "visibility", "[stance:3] show; hide")
-if(GetShapeshiftForm() == 3) then
-intoCatForm()
-end
-
-HuaGuDuo.APL_FeralDruid = {
-enabled = true,
-ActionList = ActionList,
-Callback = APLCallback_FeralDispatch,
-Name = "野性德鲁伊",
-config = config,
-Specials = {},
-key = "DRUID:FERAL",
-debug = function() return "野性德鲁伊" end,
+HuaGuDuo.APL_Feral = {
+    enabled = true,
+    ActionList = ActionList,
+    Callback = APLCallback_Feral,
+    Name = "wowsims/tbc 野性(猫/熊坦)标准",
+    config = config,
+    Specials = {
+        { 9000001, "爆发(饰品/种族动态)", "auto" },
+    },
+    debug = function()
+        return string.format("割裂DoT=%.1fs | 斜掠DoT=%.1fs | 裂伤debuff=%.1fs | 连击点=%d | 能量=%d | 清晰预兆=%.0fs",
+            debuffRemain(AuraId.RipDot),
+            debuffRemain(AuraId.RakeDot),
+            debuffRemain(AuraId.MangleDebuff),
+            comboPoints(),
+            energy(),
+            buffRemain(AuraId.Clearcasting))
+    end,
 }
+HuaGuDuo.APL_Feral.key = "DRUID:FERAL"
 HuaGuDuo.APLs = HuaGuDuo.APLs or {}
 HuaGuDuo.APLs.DRUID = HuaGuDuo.APLs.DRUID or {}
-HuaGuDuo.APLs.DRUID.FERAL = HuaGuDuo.APL_FeralDruid
-return HuaGuDuo.APL_FeralDruid
-
+HuaGuDuo.APLs.DRUID.FERAL = HuaGuDuo.APL_Feral
+return HuaGuDuo.APL_Feral

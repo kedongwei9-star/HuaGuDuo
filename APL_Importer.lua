@@ -162,12 +162,12 @@ local SANDBOX_EXTRA = {
 	CreateFrame = nil, InCombatLockdown = InCombatLockdown, print = print,
 	UIParent = {},
 	--[2026-10-14 外部APL导入: 显式放行CombatLogGetCurrentEventInfo(只读战斗日志解析, VF明文Manager帧 swing计时需要;
-	-- 前缀白名单(Get/Unit/Is/C_/HGD_/Has)覆盖不到它, 已在客户端UI源码验证API存在]
+	-- 前缀白名单(Get/Unit/Is/C_/HGD_/Has)覆盖不到它, 已在D:\wow-ui-source-titan验证API存在]
 	CombatLogGetCurrentEventInfo = CombatLogGetCurrentEventInfo,
 	--[2026-10-14 外部APL导入: 显式放行CheckInteractDistance(只读距离检测, VF系APL距离口径对齐需要;
-	-- 前缀白名单覆盖不到"Check", 已在Engine.lua大量使用且客户端UI源码验证API存在]
+	-- 前缀白名单覆盖不到"Check", 已在Engine.lua大量使用且D:\wow-ui-source-titan验证API存在]
 	CheckInteractDistance = CheckInteractDistance,
-	--[2026-10-15 外部APL导入: RegisterStateDriver/UnregisterStateDriver是受保护函数, 导入APL调用会导致界面行为失效.
+	--[2026-10-15 外部APL导入: RegisterStateDriver/UnregisterStateDriver是受保护函数, 虚空之花APL调用会导致界面行为失效.
 	-- 替换为空操作]
 	RegisterStateDriver = function(...) end,
 	UnregisterStateDriver = function(...) end,
@@ -182,12 +182,12 @@ local SANDBOX_DENY = {
 	loadstring = true, load = true, dofile = true, loadfile = true, require = true,
 	setfenv = true, getfenv = true, module = true, debug = true, _G = true, _ENV = true,
 }
---[2026-10-14 外部APL导入: 导入格式APL距离口径对齐. 该格式GetRange返回精细码数(5/10/20/30...),
+--[2026-10-14 外部APL导入: VF系APL距离口径对齐. WeakAuras.GetRange返回精细码数(5/10/20/30...),
 -- 而HuaGuDuo.Engine.getRange返回CheckInteractDistance档位(10/11/28/30/999). 若直接用Engine档位,
 -- VF原文中targetDist<=8(奉献)与<=7(神圣风暴中距离)会恒假, 与VF决策输出产生分歧.
 -- 此处将档位映射为VF兼容码数, 使阈值判定语义与VF一致; 其余Engine方法透传.
 -- 已知边缘: CheckInteractDistance最低档为9.9码, 无法区分≤8码与8-9.9码, 该区间统一映射为5码(近战档),
--- 需真机影子双跑验证与导入格式GetRange是否一致]
+-- 需真机影子双跑验证与WeakAuras.GetRange是否一致]
 local function vfCompatibleGetRange(unit)
 	unit = unit or "target"
 	if not UnitExists(unit) then return 999 end
@@ -201,8 +201,8 @@ local function vfCompatibleGetRange(unit)
 end
 
 --[2026-11-01 污点修复: 删除 LibStub:GetLibrary("LibRangeCheck-3.0") 的跨插件调用.
--- 原实现(2026-10-15为"逐码一致")在战斗中每帧经 LibStub 调用外部库的 GetRange 两次,
--- 即把其它插件的代码拉进本插件的执行路径 -> 触发 ADDON_ACTION_BLOCKED ... Frame:SetHeight
+-- 原实现(2026-10-15为"逐码一致")在战斗中每帧经 LibStub 调用 WeakAuras 内嵌库的 GetRange 两次,
+-- 即把 WA 的代码拉进本插件的执行路径 -> WA 侧 ADDON_ACTION_BLOCKED:WeakAuras ... Frame:SetHeight
 -- (用户实测: 仅当选中"导入APL"时出现, 删掉导入配置即消失).
 -- 现只走客户端只读 API(CheckInteractDistance 档位), 与内置APL的 Engine.getRange 同口径, 全程不执行
 -- 任何其它插件的代码. 代价: 8~9.9码环带无法与9.9码以下区分(统一按近战档 0~5), 该带仅影响
@@ -218,8 +218,8 @@ local function waGetRange(unit)
 	end
 	return nil, nil
 end
---[2026-10-15 外部APL导入 修复: CheckRange改为与导入格式距离判定同语义,
--- 基于waGetRange双值判定; AOE计数的8码环带口径与导入格式一致]
+--[2026-10-15 外部APL导入 修复: CheckRange改为与WeakAuras原版(Prototypes.lua:35)逐字同语义,
+-- 基于waGetRange双值判定; AOE计数的8码环带口径与WA一致]
 local function waCheckRange(unit, range, operator)
 	if not unit then return false end
 	if type(range) ~= "number" then range = tonumber(range) end
@@ -233,19 +233,18 @@ local function waCheckRange(unit, range, operator)
 end
 
 --[2026-10-16 外部APL导入 修复兽王猎爆发宏(9999999)恒亮:
--- 导入APL公共接口的CD口径=未学会/不可用/空装备槽一律返回999, 就绪返回0, CD中返回剩余秒.
+-- 虚空之花VF_Common的CD口径=未学会/不可用/空装备槽一律返回999, 就绪返回0, CD中返回剩余秒.
 -- 真机影子双跑(HUNTER:BEASTMASTERY, 1840帧/1305确认分歧)实证: 原垫片直接映射Engine.getSpellCD/
 -- getItemCD, 而Engine对"未知技能"(如非本族种族技能20599狮心/20594石像形态)与"空饰品槽"(13/14无装备)
 -- 均返回0 -> 导入APL爆发分支 shixinCD<=castWindow(0.4) 逐帧恒真 -> 远程爆发宏被恒定推荐, 正常循环全部被压.
 -- 语义以同APL作者解码明文(hgd_dbmining/audit/corpus/f007.lua:45-78)自带的getSpellCDHubert/
 -- getItemCDHubert为准(与VF_Common运行时同口径); 其他世代APL中 (VF_getSpellCD(id) or 999) 写法亦可佐证.
--- 全部API已在客户端UI源码验证存在(GetSpellCooldown/IsSpellKnown/
+-- 全部API已在D:\wow-ui-source-titan验证存在(GetSpellCooldown/IsSpellKnown/
 -- GetInventoryItemCooldown/C_Container.GetItemCooldown)]
 --[2026-11-17 导入APL的ID口径(与直投/AuraQuery同类问题): APL文本里写的是原ID, 角色实际已学ID
--- 可能是泰坦重编号/不同rank(如月火术APL写48463、角色实际8921). 沙箱此前把 GetSpellCooldown /
--- IsSpellKnown / IsUsableSpell / GetSpellPowerCost 直接透传真_G, 原ID在这些API上恒返回
--- "无CD / 未学会 / 不可用 / 无消耗", 导入APL于是把该技能当"永远就绪"或"永远不可用".
--- 统一先经名称桥解析(已知ID原样直通), 再调用真实API]
+-- 可能是重编号/不同rank. 沙箱此前把 GetSpellCooldown / IsSpellKnown / IsUsableSpell /
+-- GetSpellPowerCost 直接透传真_G, 原ID在这些API上恒返回"无CD / 未学会 / 不可用 / 无消耗",
+-- 导入APL于是把该技能当"永远就绪"或"永远不可用". 统一先经名称桥解析(已知ID原样直通)]
 local function idResolve(q)
 	if type(q) ~= "number" then return q end
 	local E = HuaGuDuo.Engine
@@ -271,21 +270,12 @@ local function vfGetSpellCD(id)
 	if not spellId or spellId <= 0 then return VF_CD_UNAVAILABLE end
 	if spellId == 61305 then return VF_CD_UNAVAILABLE end -- 作者特判: 61305(黑猫变形术)永远不可用
 	--[2026-11-17 重编号/不同rank: 先解析成本角色已学ID, 否则原ID恒"无CD/未学会" → 该类技能在
-	-- 导入APL里被判999永远不可用(与内置链路月火术同一类问题)]
+	-- 导入APL里被判999永远不可用(与内置链路同一类问题)]
 	local rid = idResolve(spellId)
 	local ok, start, duration, enabled = pcall(GetSpellCooldown, rid)
 	if not ok or enabled ~= 1 then return VF_CD_UNAVAILABLE end
 	if start and start ~= 0 then
-		local rem = start + (duration or 0) - GetTime()
-		--[2026-11-17 本客户端GCD期间把GCD剩余当技能CD返回: 与61304探针同一次GCD时按"自身无CD"处理]
-		local gs, gd = GetSpellCooldown(61304)
-		if gs and gd and gs > 0 and gd > 0 then
-			local grem = gs + gd - GetTime()
-			if grem > 0 and grem <= 2 and duration and duration <= 2 and math.abs(rem - grem) <= 0.2 then
-				return 0
-			end
-		end
-		return math.max(0, rem)
+		return math.max(0, start + (duration or 0) - GetTime())
 	end
 	if spellId < 1000000 and not VF_SPELL_KNOWN_PASS[spellId] then
 		local knownOk, known = pcall(IsSpellKnown, rid)
@@ -313,13 +303,13 @@ local function vfGetItemCD(id)
 	return 0
 end
 
---[2026-10-15 外部APL导入: 导入APL的公共接口(VF_Common)不在APL包内, 由花咕朵沙箱提供兼容实现.
+--[2026-10-15 外部APL导入: 虚空之花核心WA(VF_Common)不在APL包内, 由花咕朵沙箱提供兼容实现.
 -- getBuff/getDebuff/getTargetDeadTime映射HuaGuDuo.Engine同名方法;
 -- getSpellCD/getItemCD 2026-10-16起改为VF口径垫片(见上方vfGetSpellCD/vfGetItemCD说明)]
 local function buildVFCommon(vfEngine)
 	return {
 		getSpellCD = vfGetSpellCD,
-		--[2026-10-15 外部APL导入: 导入APL假设getBuff/getDebuff无aura时返回0而非nil,
+		--[2026-10-15 外部APL导入: 虚空之花APL假设getBuff/getDebuff无aura时返回0而非nil,
 		-- 否则 local rem = VF_getDebuff(...) 后 rem-gcdRemain 会算术错误. 此处强制默认0]
 		getBuff = function(unit, id, filter)
 			local r, n = vfEngine.getBuff(unit, id, filter)
@@ -399,10 +389,10 @@ local function buildSandbox(vfMode)
 	-- 2026-10-16: getSpellCD/getItemCD同样覆盖为VF口径垫片——部分世代/解码器导出的APL直接调用
 	-- Engine.getSpellCD/Engine.getItemCD(语料tools/out分支f054-f100即此形态, 如f054暗牧爆发块、
 	-- f064毁灭术CD块), 不经VF_getSpellCD入口; 仅覆盖沙箱代理表, 插件内置APL使用的真实Engine不受影响]
-	--[2026-11-15 全APL导入支持: 垫片改为按APL来源启用(vfMode). 导入格式APL的判定阈值按GetRange
+	--[2026-11-15 全APL导入支持: 垫片改为按APL来源启用(vfMode). VF/WA系APL的判定阈值按WeakAuras.GetRange
 	-- 的精细码数写(如 targetDist<=8), 必须用VF口径; 而插件原生APL(APL_*.lua)按真实Engine.getRange的
 	-- 10/11/28/30档位写, 若也给5/10/20/30会把"<=5近战"等判定从恒假变恒真 → 同一份APL导入后决策改变.
-	-- 因此原生APL走真实Engine(原样透传), 只有导入格式APL套垫片(getRange/CD/光环nil→0)]
+	-- 因此原生APL走真实Engine(原样透传), 只有VF/WA系APL套VF垫片(getRange/CD/光环nil→0)]
 	local realEngine = HuaGuDuo.Engine
 	local vfEngine
 	if vfMode then
@@ -424,8 +414,8 @@ local function buildSandbox(vfMode)
 		-- 原生APL: 只做只读代理, 不覆盖任何方法(与插件内直接调用 Engine.xxx 完全同口径)
 		vfEngine = setmetatable({}, { __index = realEngine })
 	end
-	--[2026-10-15 外部APL导入: 每个沙箱独立aura_env, 导入格式APL向其写入Callback/ActionList.
-	-- 预置config默认值(导入APL读取aura_env.config.xxx做开关判断)]
+	--[2026-10-15 外部APL导入: 每个沙箱独立aura_env, WeakAuras系APL向其写入Callback/ActionList.
+	-- 预置config默认值(虚空之花APL读取aura_env.config.xxx做开关判断)]
 	env.aura_env = {
 		config = {
 			enableDivinePrayer = true,
@@ -435,13 +425,13 @@ local function buildSandbox(vfMode)
 			useGlovesAuto = true,
 		},
 	}
-	--[2026-10-15 Bug修复: 部分导入APL(如鸟德)通过全局WAParam.config读开关,
+	--[2026-10-15 Bug修复: 虚空之花部分专精APL(如鸟德)通过全局WAParam.config读开关,
 	-- 沙箱无WAParam时Callback在战斗中该分支报nil索引错误. WAParam.config与aura_env.config同一表]
 	env.WAParam = { config = env.aura_env.config }
-	--[2026-10-15 外部APL导入: 导入格式APL可能调用WeakAuras.GetRange/GetDistance/CheckRange做距离判定.
+	--[2026-10-15 外部APL导入: WeakAuras系APL可能调用WeakAuras.GetRange/GetDistance/CheckRange做距离判定.
 	-- GetRange/CheckRange走waGetRange(LibRangeCheck同源双值口径); GetDistance保留单值近似(本APL未使用)]
 	--[2026-10-15 沙箱加固: 补 WeakAuras.myGUID(兽王猎/猫德等用 srcGUID == WeakAuras.myGUID 判定
-	-- 自身战斗日志事件; 缺失则恒为nil -> 相关CLEU分支永不命中, 与导入格式输出产生分歧). 动态返回当前
+	-- 自身战斗日志事件; 缺失则恒为nil -> 相关CLEU分支永不命中, 与WA输出产生分歧). 动态返回当前
 	-- 玩家GUID; 其他未覆盖键回退真实WeakAuras(若已加载), 提升任意专精APL的兼容性]
 	env.WeakAuras = setmetatable({
 		GetRange = waGetRange,
@@ -453,7 +443,7 @@ local function buildSandbox(vfMode)
 		if type(rw) == "table" then return rw[k] end
 		return nil
 	end })
-	--[2026-10-15 外部APL导入: 导入APL的VF接口(VF_getSpellCD等)委托VF_Common, 此处提供兼容实现.
+	--[2026-10-15 外部APL导入: 虚空之花VF接口(VF_getSpellCD等)委托VF_Common, 此处提供兼容实现.
 	-- 同时直接在env上定义VF_get*函数, 因为用户可能只导出单个专精AURA(不含VF接口段)]
 	env.VF_Common = buildVFCommon(vfEngine)
 	env.VF_getSpellCD = function(id) return env.VF_Common.getSpellCD(id) end
@@ -462,13 +452,16 @@ local function buildSandbox(vfMode)
 	env.VF_getItemCD = function(id) return env.VF_Common.getItemCD(id) end
 	env.VF_getTargetDeadTime = function(pct) return env.VF_Common.getTargetDeadTime(pct) end
 	env.VF_registerAPL = function(ae) end
-	--[2026-10-15 外部APL导入: 导入APL顶部检查WOW版本常量, 时光服为WotLK]
-	env.WOW_PROJECT_ID = 11
+	--[2026-10-15 外部APL导入: 虚空之花APL顶部检查WOW版本常量, 时光服为WotLK]
+	--[2026-11-15 TBC移植: 本客户端是燃烧的远征周年服(2.5.x), 项目号应为 5 而非 WotLK 的 11,
+	-- 否则导入APL里 `WOW_PROJECT_ID == WOW_PROJECT_BCC_CLASSIC` 之类的分支全部走假]
+	env.WOW_PROJECT_ID = 5
+	env.WOW_PROJECT_BCC_CLASSIC = 5
 	env.WOW_PROJECT_WRATH_CLASSIC = 11
 	env.WOW_PROJECT_MISTS_CLASSIC = 22
 	env.WOW_PROJECT_CLASSIC = 2
 	--[2026-11-01 污点修复: 正式服API在WotLK不存在, 原由Engine向_G注入全局兜底, 导致调用该全局的
-	-- 外部插件执行路径被判定受污染而触发ADDON_ACTION_BLOCKED. 现只在沙箱内提供同名函数,
+	-- 外部插件(WeakAuras)执行路径被判定受污染而触发ADDON_ACTION_BLOCKED. 现只在沙箱内提供同名函数,
 	-- 导入APL照常可用, _G 保持干净]
 	env.IsEncounterInProgress = function()
 		return HuaGuDuo.Engine.inEncounter()
@@ -542,7 +535,7 @@ local function buildSandbox(vfMode)
 		return n, r, i, ct, minR, maxR, sid
 	end
 	--[2026-11-17 导入APL的ID口径(与插件内置链路同一处理): 以下API统一先按名称桥解析成本角色
-	-- 已学ID再调用. 否则APL里的原ID(泰坦重编号/不同rank)会让导入APL把技能判成
+	-- 已学ID再调用. 否则APL里的原ID(重编号/不同rank)会让导入APL把技能判成
 	-- "未学会 / 永远就绪 / 不可用 / 无消耗", 与内置APL行为分叉]
 	env.GetSpellCooldown = function(q) return _G.GetSpellCooldown(idResolve(q)) end
 	env.IsSpellKnown = function(q) return _G.IsSpellKnown(idResolve(q)) end
@@ -555,7 +548,7 @@ local function buildSandbox(vfMode)
 	end
 	--[2026-10-19 质检修复I6: env.HuaGuDuoDB原构建期快照, SavedVariables回填后失效. 删除直接赋值, 让__index动态回退到_G.HuaGuDuoDB]
 	-- env.HuaGuDuoDB 由 __index 元方法动态回退到 _G.HuaGuDuoDB, 保证SavedVariables回填后读取最新值
-	--[2026-10-15 外部APL导入: 导入APL通过_G动态访问WoW API(如_G["GetSpellInfo"]).
+	--[2026-10-15 外部APL导入: 虚空之花APL通过_G动态访问WoW API(如_G["GetSpellInfo"]).
 	-- 将_G指向沙箱env自身, 既满足访问需求又不突破沙箱隔离]
 	env._G = env
 	setmetatable(env, { __index = function(_, k)
@@ -567,7 +560,7 @@ local function buildSandbox(vfMode)
 end
 
 --[2026-10-14 外部APL导入: 从文本体构建APL对象并校验契约(key/ActionList/Callback/Name), key强制对齐DB记录.
--- 若body为编码导入字符串(!WA:2!...), 先经APL_ImportDecode解码提取APL明文段列表再逐段加载]
+-- 若body为WeakAuras导入字符串(!WA:2!...), 先经WA_Decode解码提取APL明文段列表再逐段加载]
 --[2026-11-15 全APL导入支持: 文本归一化. 记事本/网页复制常见的 UTF-8 BOM 会让 loadstring 直接语法错误
 -- ("unexpected symbol"); markdown代码块围栏(```lua ... ```)也会. 两者在导入前剥掉]
 local function normalizeBody(s)
@@ -578,7 +571,7 @@ local function normalizeBody(s)
 	return s
 end
 
---[2026-11-15 全APL导入支持: 判定APL是否为导入格式(距离/冷却按导入格式口径). 原生APL不得套垫片,
+--[2026-11-15 全APL导入支持: 判定APL是否VF/WA系(距离/冷却按WeakAuras口径). 原生APL不得套VF垫片,
 -- 否则同一份APL导入后判定口径改变(见buildSandbox内说明)]
 local function isVFStyleText(code)
 	if type(code) ~= "string" then return false end
@@ -592,17 +585,17 @@ end
 local function buildFromBody(key, body)
 		body = normalizeBody(body)
 		if type(body) ~= "string" or body == "" then return nil, "内容为空" end
-		local APLDecode = HuaGuDuo.APLDecode
-		local isWA = APLDecode and APLDecode.isImportString(body)
+		local WADecode = HuaGuDuo.WADecode
+		local isWA = WADecode and WADecode.isWAString(body)
 		local env = buildSandbox(isWA or isVFStyleText(body))
 		local apl
 		local segKeep
 		local allCode = body
-		--[2026-10-21 导入APL配置自动补全: 导入APL的开关值(read WAParam.config.xxx)原本由config系统
+		--[2026-10-21 导入APL配置自动补全: 虚空之花APL的开关值(read WAParam.config.xxx)原本由WA的config系统
 		-- 提供, 直接粘贴txt明文导入时aura_env.config仅有沙箱预置5个键, 大量开关(如autoJingxiang/
 		-- autoKuangyenuhuo)为nil→对应技能分支恒假→不推荐. 扫描APL代码中所有config.xxx引用,
 		-- 对缺失键按类型补默认值(布尔=true, 数字=pestilenceTargets=2, 字符串=swl_notUseDuochongsheji="").
-		-- 编码串导入时harvestConfig已写入真实值, 此处仅补nil不覆盖]
+		-- WA字符串导入时harvestConfig已写入真实值, 此处仅补nil不覆盖]
 		local function autofillConfig(codeText)
 			if type(codeText) ~= "string" or not env.aura_env or type(env.aura_env.config) ~= "table" then return end
 			local cfg = env.aura_env.config
@@ -614,15 +607,15 @@ local function buildFromBody(key, body)
 				end
 			end
 		end
-		--[2026-10-14 外部APL导入: 自动识别编码导入字符串并解码为APL段列表]
+		--[2026-10-14 外部APL导入: 自动识别WeakAuras编码字符串并解码为APL段列表]
 	if isWA then
-		local segments, dtOrErr = APLDecode.decodeImportString(body)
+		local segments, dtOrErr = WADecode.decodeWAString(body)
 		if not segments then return nil, "解码失败: " .. tostring(dtOrErr) end
 		--[2026-10-15 沙箱加固: 保留解码段文本供运行时报错定位(Executor打印报错行源码)]
 		segKeep = segments
-		--[2026-10-15 外部APL导入: 编码串内config携带作者默认/用户当前开关值
+		--[2026-10-15 外部APL导入: WA字符串内config携带作者默认/用户当前开关值
 		-- (鸟德: Starfall/ForceOfNature/Innervate/Prepull), 逐段执行前合并进沙箱config,
-		-- 保证导入APL与原环境的开关口径一致(否则原环境显示星辰坠落/自然之力而插件侧永不推荐)]
+		-- 保证导入APL与WA环境的开关口径一致(否则WA侧显示星辰坠落/自然之力而插件侧永不推荐)]
 		--[2026-10-15 沙箱加固: 原仅读 dtOrErr.d.config, 整包(多光环)导入时config位于嵌套层
 		-- (如 c[i].d.config) 会漏键 -> 阈值nil参与比较直接报错/开关失真. 改为递归收集所有嵌套
 		-- config标量键值; 遍历顺序对齐 findAPLCode(数组按序 + 非数组键)保证结果确定; seen防环防重复]
@@ -643,7 +636,7 @@ local function buildFromBody(key, body)
 			local n = #v
 			for i = 1, n do harvestConfig(v[i], seen, depth + 1) end
 			--[2026-11-04 修复: 非数组键pairs遍历序跨会话随机(LuaJIT哈希随机化), 多层嵌套config同名键
-			-- 值不同时合并结果跨会话不确定. 收集后按tostring排序再递归, 与解码段排序口径一致]
+			-- 值不同时合并结果跨会话不确定. 收集后按tostring排序再递归, 与WA_Decode多段排序口径一致]
 			local hk = {}
 			for k in pairs(v) do
 				if type(k) ~= "number" or k < 1 or k > n or k ~= math.floor(k) then
@@ -654,7 +647,7 @@ local function buildFromBody(key, body)
 			for _, k in ipairs(hk) do harvestConfig(v[k], seen, depth + 1) end
 		end
 		if type(dtOrErr) == "table" then harvestConfig(dtOrErr, nil, 0) end
-		--[2026-10-15 外部APL导入: 编码导入串含多段代码(公共接口+各专精APL), 逐段loadstring到同一env执行.
+		--[2026-10-15 外部APL导入: 虚空之花WA含多段代码(VF接口+各专精APL), 逐段loadstring到同一env执行.
 		-- 不能拼接(超200局部变量上限); 每段共享env使VF接口定义的函数对后续APL可见]
 		for i, seg in ipairs(segments) do
 			local fn, lerr = loadstring(seg)
@@ -676,7 +669,7 @@ local function buildFromBody(key, body)
 	--[2026-10-21 配置自动补全: 扫描APL代码中所有config.xxx引用, 补全缺失键默认值(见上方autofillConfig说明).
 	-- 在代码执行后调用, 避免覆盖APL内部对config的显式赋值(如DK的WAParam.config = WAParam.config or {})]
 	autofillConfig(allCode)
-	--[2026-10-15 外部APL导入: 导入格式APL不return对象, 而是写入aura_env.APLCallback/APLActionList.
+	--[2026-10-15 外部APL导入: WeakAuras系APL(虚空之花)不return对象, 而是写入aura_env.APLCallback/APLActionList.
 	-- 若未返回表, 则从aura_env中提取Callback与ActionList构造APL对象]
 	--[2026-11-15 全APL导入支持: 任意APL的契约字段可能有别名(Callback/callback/Run/NextSpell,
 	-- ActionList/actionList/APLActionList/Actions), 也可能"只赋值不return"(全局APL = {...} /
@@ -739,7 +732,7 @@ local function buildFromBody(key, body)
 	apl.ActionList = al
 	if type(apl.Name) ~= "string" or apl.Name == "" then apl.Name = "导入APL" end
 	apl.key = key
-	--[2026-10-21 配置桥接: 导入APL的Callback闭包读env.aura_env.config(编码串烘焙值),
+	--[2026-10-21 配置桥接: 导入APL(虚空之花系)的Callback闭包读env.aura_env.config(WA字符串烘焙值),
 	-- 而apl对象本身无config字段——UI决策开关写入apl.config落空、存档回灌无处落地, 用户配置
 	-- 永远影响不到导入APL. 暴露同一表引用给apl.config, UI写入/存档回灌即直达沙箱config]
 	if apl.config == nil and type(env.aura_env) == "table" and type(env.aura_env.config) == "table" then

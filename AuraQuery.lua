@@ -20,35 +20,29 @@ local UnitExists = UnitExists
 local GetSpellInfo = GetSpellInfo
 
 --[核心桥接: APL 模块只认 HGD_* 全局, 实际转发到 Engine 内部实现]
---[2026-11-18 61304(GCD探针)处理: 与4.4完全同口径——直接取客户端返回值, 只做合理性钳制.
--- 原因(真机回归实证): 4.4 在本客户端上 GetSpellCooldown(61304) 返回 0, 于是 APL 的锁恒为 0,
--- cd() 退化成"技能自身剩余CD", 整段GCD内判据完全不变 → 推荐在GCD开始时定下来就不会再变.
--- 之前引入的"整段GCD恒定锁"和"投影(max(0,rem-lock))"都给了非零锁, 导致判据在GCD结束瞬间
--- 突变(GCD锁 1.5+→0), 所有基于GCD的分支(月蚀剩余/轨道炮CD/buff剩余)同帧翻转,
--- 表现正是"快要释放推荐技能时突然切换". 这里恢复4.4口径: 只透传客户端值.
--- 部分客户端会把61304解析到长CD技能(十几秒), 超出合理GCD范围的读数一律当0, 避免假锁]
-HGD_getSpellCD = function(id)
-if tonumber(id) == 61304 then
-local rem = Engine.getSpellCD(id)
-if rem == nil then return 0 end
-if rem < 0 or rem > 2 then return 0 end
-return rem
-end
-return Engine.getSpellCD(id)
-end
+HGD_getSpellCD = function(id) return Engine.getSpellCD(id) end
 
---[2026-11-03 P1 统一CD/锁语义(4.4口径, 2026-11-18恢复): 返回"该技能真正可施放/可排队还需多久"
---   CD 已转好(rem<=0) -> 0: 此时点击最多被 GCD/读条静默吞掉, 不会报错;
---   CD 未转好 -> max(CD剩余, 锁剩余): 必须 CD 与锁双双进入排队窗口才算就绪。
--- 本客户端锁恒为0(见上), 实际就是"技能自身剩余CD", GCD 期间不再变化 → 不会临门突变]
+--[2026-11-03 P1 统一CD/锁语义: APL 的 cd() 旧口径是 math.max(0, 剩余CD - 锁剩余),
+-- 等价于允许"剩余CD <= 锁剩余 + 排队窗口"就推荐。但客户端判定的真实门槛是
+-- max(技能CD剩余, GCD剩余, 读条剩余) <= 排队窗口 才可入队; 且点击瞬间只要
+-- 技能CD剩余 > 0 而 GCD 剩余 > 窗口, 就会直接弹"技能还没准备好"(cd fizzle)。
+-- 旧口径在 GCD 尾段(0~0.4s)把"CD 还没转好"的技能的 cd 算成 0 -> 推荐它 -> 点击 fizzle。
+-- 新语义: 返回"该技能真正可施放/可排队还需多久"。
+--   CD 已完全转好(rem<=0) -> 0: 此时点击最多被 GCD/读条静默吞掉, 不会报错, 保留
+--   "GCD 中仍显示下一技能"的体验;
+--   CD 未转好 -> max(0, CD剩余-锁剩余): 锁转完时技能还剩多少CD, 进入排队窗口就算就绪(4.4口径)。
+-- 调用点一律写 X <= win, 语义即"锁转完时还要等这么久才可按键"。按键瞬间实际剩余≈0,
+-- 因此任意时刻点击都不会再触发 cd fizzle。
 HGD_cdOf = function(id, lock)
 local rem = HGD_getSpellCD(id)
 if rem == nil then rem = 999 end
 if rem <= 0 then return 0 end
 lock = tonumber(lock) or 0
 if lock < 0 then lock = 0 end
-if rem > lock then return rem end
-return lock
+--[2026-11-06 恢复4.4口径: 返回 max(0, rem-lock) = "GCD转完时技能还剩多少CD".
+-- 之前写成 max(rem,lock) 会把推荐时机推迟到GCD末尾(GCD剩1.0s时, 技能CD剩0.1s也返回1.0,
+-- cd(X)<=win 判定全灭), 导致所有技能都慢半拍. 该口径同样防fizzle: 按键时(rem-lock)≈0]
+return math.max(0, rem - lock)
 end
 
 --[2026-11-03 P1 名称口径版本: Engine.getSpellCD 对字符串做 <= 0 比较会报错,
@@ -70,11 +64,10 @@ if start and start ~= 0 then rem = math.max(0, start + duration - GetTime()) end
 nameCdCache[name] = rem
 end
 if rem <= 0 then return 0 end
---[2026-11-18 与 HGD_cdOf 同步(4.4口径): max(CD剩余, 锁剩余), 逐帧连续]
 lock = tonumber(lock) or 0
 if lock < 0 then lock = 0 end
-if rem > lock then return rem end
-return lock
+--[2026-11-06 同 HGD_cdOf 恢复4.4口径: max(0, rem-lock)]
+return math.max(0, rem - lock)
 end
 --[2026-11-03 P1 资源门: APL层 affordability 预校验. Engine.canUse 虽已每帧调 IsUsableSpell,
 -- 但它只看"点击瞬间"资源; 读条/排队技能到 execAt 时资源可能被前序施法花掉 → power fizzle.
@@ -86,18 +79,16 @@ end
 HGD_canAfford = function(id)
 --[2026-11-16 重编号/不同rank: 客户端对未知ID的 GetSpellPowerCost 返回空 → 资源门被跳过,
 -- 推荐出资源不足的技能. 按名称桥解析成本角色已学ID再查(已知ID原样直通)]
-local costID = (Engine.resolveID and Engine.resolveID(id)) or id
-local costs = GetSpellPowerCost(costID)
+id = (Engine.resolveID and Engine.resolveID(id)) or id
+local costs = GetSpellPowerCost(id)
 if not costs or #costs == 0 then return true end
 -- 预扣正在施法/引导的法术成本(它在execAt才扣, APL看到的是扣前值)
 local inflightCost = 0
 local inflightType
---[本客户端解包口径(暴雪 CastingBarFrame.lua:364-368 + APL_CombatRogue 真机注释):
--- UnitCastingInfo 第9位=spellID; UnitChannelInfo 第8位=spellID(第9位是 isEmpowered).
--- 两者从第7位起错位(cost 第7=castID 而 channel 第7=notInterruptible), 不能用同一变量数;
--- 旧注释"读条/引导一致第9位"是错的 → 旧引导行取到 isEmpowered, castId 非数字, 预扣失效]
+--[2026-11-04 修复: UnitCastingInfo/UnitChannelInfo 第8返回值是 notInterruptible(布尔),
+-- 法术ID在第9个返回值(读条/引导一致); 旧代码取错位置导致 castId>0 数字比布尔报错]
 local castName, _, _, _, _, _, _, _, castId = UnitCastingInfo("player")
-if not castName then castName, _, _, _, _, _, _, castId = UnitChannelInfo("player") end
+if not castName then castName, _, _, _, _, _, _, _, castId = UnitChannelInfo("player") end
 if castId and type(castId) == "number" and castId > 0 then
 local ic = GetSpellPowerCost(castId)
 if ic and #ic > 0 then inflightCost = ic[1].cost or 0; inflightType = ic[1].type end
@@ -254,11 +245,10 @@ local r
 if type(spell) == "number" then
 r = c.byId[spell]
 --[2026-11-16 重编号/不同rank光环(与直投校验同一类ID问题): 角色身上挂的光环ID可能是同一技能的
--- "已学ID"(泰坦端月火术APL写48463, 实际光环8921), 只按APL原ID查会漏 → APL误判"没上DOT"反复补,
--- 表现是HUD长期停在该技能、每GCD按一次(被GCD吞掉=点了没反应)。未命中时先按名称桥解析已学ID再查,
+-- "已学ID", 只按APL原ID查会漏 → APL误判"没上DOT"反复补. 未命中时先按名称桥解析已学ID再查,
 -- 仍不中则按技能名匹配(与Engine.findAura同口径); 仅未命中才走兜底, 命中路径零开销]
-if not r and spell > 0 then
-local rid = Engine.resolveID and Engine.resolveID(spell)
+if not r and Engine.resolveID then
+local rid = Engine.resolveID(spell)
 if rid and rid ~= spell then r = c.byId[rid] end
 if not r then
 local nm = auraNameMemo[spell]

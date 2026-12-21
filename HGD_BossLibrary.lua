@@ -1,5 +1,5 @@
---[2026-11-01 P0-2 BOSS技能数据表：挂到 HuaGuDuo.BossAbilities，
--- 并补 npcID 反向索引与爆发阻断查询。仅做只读数据与查询，不自动操作角色。]
+--[2026-11-01 P0-2 数据来源：圣光之花 Lun_BossAbilities（运行时解密明文），
+-- 转换挂到 HuaGuDuo.BossAbilities，并补 npcID 反向索引与爆发阻断查询。仅做只读数据与查询，不自动操作角色。]
 HuaGuDuo = HuaGuDuo or {}
 local HuaGuDuo = HuaGuDuo
 
@@ -7,10 +7,10 @@ HuaGuDuo.BossAbilities={["玛洛加尔领主"]={npcID=36612,berserk=600,phases={
 
 -- ===== 2026-11-01 P0-2 辅助查询层 =====
 
+--- 从单位 GUID 解析 npcID（返回 number，失败返回 nil）
 --- 从单位解析 npcID（返回 number，失败返回 nil）
--- 优先 UnitCreatureID(本客户端直接返回十进制 npcID, 见 APL_BMHunter.lua:36);
--- 回退按 GUID 第6段十进制解析(与 APL_FrostMage.lua:142-146 同口径).
--- 旧代码 guid:sub(-12,-7) 必跨 '-' 分隔符 → tonumber 恒 nil → 全仓 boss 查询失效.
+--- 优先 UnitCreatureID(直接返回十进制 npcID); 回退按 GUID 第6段十进制解析.
+--- 旧代码 guid:sub(-12,-7) 必跨 '-' 分隔符 → tonumber 恒 nil → 全仓 boss 查询失效.
 function HuaGuDuo.GetNpcID(unit)
     if not UnitExists(unit) then return nil end
     if UnitCreatureID then

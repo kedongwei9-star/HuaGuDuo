@@ -6,48 +6,40 @@ if HuaGuDuo.APLLoader then return HuaGuDuo.APLLoader end
 
 local APLLoader = {}
 
+--[2026-11-02 TBC移植: 爆发开关表改为燃烧的远征真实爆发技能(无 WotLK 的燃尽/剑刃风暴/地狱火等)]
 HuaGuDuo.BurstDefs = {
-["MAGE:FROST"] = { {"autoJingxiang","镜像"}, {"autoBinglengxuemai","冰冷血脉"}, {"autoJisulengque","急速冷却"} },
-["MAGE:FIRE"] = { {"autoBurst","燃烧"} },
+["MAGE:FROST"] = { {"autoBurst","冰冷血脉"} },
+["MAGE:FIRE"] = { {"autoBurst","燃烧/饰品药水对齐"} },
 ["MAGE:ARCANE"] = { {"autoBurst","奥术强化"} },
-["WARLOCK:AFFLICTION"] = { {"autoBurst","爆发(饰品/药水)"} },
-["WARLOCK:DESTRUCTION"] = { {"autoBurst","专精爆发"}, {"autoInferno","地狱火"} },
-["WARLOCK:DEMONOLOGY"] = { {"autoBurst","恶魔变身"} },
+["WARLOCK:AFFLICTION"] = { {"autoBurst","诅咒增幅/饰品药水"} },
+["WARLOCK:DESTRUCTION"] = { {"autoBurst","饰品/药水爆发"} },
+["WARLOCK:DEMONOLOGY"] = { {"autoBurst","召唤恶魔卫士/饰品"} },
+["WARRIOR:ARMS"] = { {"autoBurst","鲁莽"} },
 ["WARRIOR:FURY"] = { {"autoBurst","死亡之愿"} },
-["WARRIOR:ARMS"] = { {"AutoBladestorm","剑刃风暴"} },
-["WARRIOR:PROTECTION"] = { {"autoBurst","专精爆发"} },
+["WARRIOR:PROTECTION"] = { {"autoBurst","专精爆发(饰品/药水)"} },
 ["PALADIN:RETRIBUTION"] = { {"autoBurst","复仇之怒"} },
-["PALADIN:PROTECTION"] = { {"autoBurst","专精爆发"} },
-["HUNTER:BEASTMASTERY"] = { {"autoKuangyenuhuo","狂野怒火"}, {"autoFirstJisusheji","急速射击"} },
-["HUNTER:MARKSMANSHIP"] = { {"autoBurst","急速射击"} },
-["HUNTER:SURVIVAL"] = { {"enableAutoBurst","专精爆发"} },
-["DEATHKNIGHT:FROST"] = { {"autoBurst","冰霜巨龙之怒"} },
-["DEATHKNIGHT:UNHOLY"] = { {"autoBossBurst","首领爆发"} },
-["ROGUE:COMBAT"] = { {"autoBurst","剑刃乱舞"} },
-["ROGUE:ASSASSINATION"] = { {"autoBurst","剑刃乱舞"} },
-["ROGUE:SUBTLETY"] = { {"autoBurst","暗影爆发"} },
-["DRUID:BALANCE"] = { {"ForceOfNature","自然之力"}, {"Innervate","激活"}, {"Starfall","星辰坠落"} },
-["DRUID:FERAL"] = { {"autoFirstBerserk","狂暴"} },
-["PRIEST:SHADOW"] = { {"autoBurst","暗影爆发"}, {"auto_shadow_fiend","暗影魔"} },
-["SHAMAN:ELEMENTAL"] = { {"auto_burst","元素掌握"}, {"auto_volcano","火山"} },
-["SHAMAN:ENHANCEMENT"] = { {"useFeralSpirit","野性之魂"} },
-
-["DEATHKNIGHT:BLOOD"] = {},
+["PALADIN:PROTECTION"] = { {"autoBurst","专精爆发(饰品/药水)"} },
 ["PALADIN:HOLY"] = {},
-["PRIEST:HOLY"] = {},
-["PRIEST:DISCIPLINE"] = {},
-["SHAMAN:RESTORATION"] = {},
+["HUNTER:BEASTMASTERY"] = { {"autoBurst","狂野怒火"} },
+["HUNTER:MARKSMANSHIP"] = { {"autoBurst","急速射击"} },
+["HUNTER:SURVIVAL"] = { {"autoBurst","急速射击"} },
+["ROGUE:ASSASSINATION"] = { {"autoBurst","冷血"} },
+["ROGUE:COMBAT"] = { {"autoBurst","冲动"} },
+["ROGUE:SUBTLETY"] = { {"autoBurst","预备/饰品"} },
+["DRUID:BALANCE"] = { {"autoBurst","爆发(饰品/药水)"} },
+["DRUID:FERAL"] = { {"autoBurst","饰品/药水爆发"} },
 ["DRUID:RESTORATION"] = {},
+["PRIEST:SHADOW"] = { {"autoBurst","爆发(饰品/药水)"} },
+["PRIEST:DISCIPLINE"] = {},
+["PRIEST:HOLY"] = {},
+["SHAMAN:ELEMENTAL"] = { {"autoBurst","元素掌握"} },
+["SHAMAN:ENHANCEMENT"] = { {"autoBurst","萨满之怒"} },
+["SHAMAN:RESTORATION"] = {},
 }
 
 HuaGuDuo.DecisionMap = {
 
 autoInterrupt = { "自动打断", true },
---[2026-11-24 法师决策字段本地化: 原动态开关直接显示英文 key, 补中文映射.]
-autoBinglengxuemai = { "冰冷血脉", true },
-autoFirstBurst = { "首轮爆发", true },
-autoJingxiang = { "镜像", true },
-autoJisulengque = { "急速冷却", true },
 autoKick = { "自动脚踢", true },
 autoPummel = { "自动拳击", true },
 auto_windshear = { "自动风剪", true },
@@ -60,8 +52,6 @@ smart_chainlightning = { "闪电链AOE", true },
 autoBomb = { "工程炸弹", false },
 
 enableSealTwisting = { "圣印舞", false },
---[2026-11-24 文案本地化: 惩戒 enableDivinePrayer 原显示英文 key, 补中文映射; 对应引导技能"祈求圣光".]
-enableDivinePrayer = { "祈求圣光", true },
 autoMetaUtility = { "恶魔变形工具", false },
 useDeathCoil = { "死亡缠绕", true },
 usePestilence = { "传染", true },
@@ -85,6 +75,7 @@ autoHaozhu = { "豪猪诱饵", false },
 useGlovesAuto = { "手套附魔", true },
 }
 
+--[2026-11-02 TBC移植: 移除死亡骑士; TBC 天赋页中文名保留"狂怒"与旧称"狂暴"两种写法]
 local SPEC_MAP = {
 PALADIN = {
 ["惩戒"] = "RETRIBUTION",
@@ -93,19 +84,14 @@ PALADIN = {
 },
 WARRIOR = {
 ["武器"] = "ARMS",
-["狂怒"] = "FURY", --[2026-10-08 v0.2 Bug修复: WotLK中文天赋页叫"狂怒"不是"狂暴"]
-["狂暴"] = "FURY", --兼容简称
+["狂怒"] = "FURY",
+["狂暴"] = "FURY", --兼容旧译名
 ["防护"] = "PROTECTION",
 },
 HUNTER = {
 ["野兽控制"] = "BEASTMASTERY",
 ["射击"] = "MARKSMANSHIP",
 ["生存"] = "SURVIVAL",
-},
-DEATHKNIGHT = {
-["鲜血"] = "BLOOD",
-["冰霜"] = "FROST",
-["邪恶"] = "UNHOLY",
 },
 SHAMAN = {
 ["元素"] = "ELEMENTAL",
@@ -143,12 +129,11 @@ local DEFAULT_SPEC = {
 PALADIN = "RETRIBUTION",
 WARRIOR = "ARMS",
 HUNTER = "BEASTMASTERY",
-DEATHKNIGHT = "FROST",
 SHAMAN = "ELEMENTAL",
 PRIEST = "SHADOW",
 ROGUE = "ASSASSINATION",
 DRUID = "BALANCE",
-WARLOCK = "DEMONOLOGY",
+WARLOCK = "AFFLICTION",
 MAGE = "FROST",
 }
 
@@ -162,77 +147,65 @@ function APLLoader.GetClassToken()
 return UnitClassBase("player") or ""
 end
 
+--[2026-11-02 TBC移植: 专精特征技能按燃烧的远征 2.5.x 实际可学技能重写
+-- 来源: 旧版 v2.0 TBC APL_Loader 表 + wowsims TBC 技能ID对照
+-- 说明: TBC 为分级法术体系, 此处 ID 仅作"是否学过该系技能"的特征位,
+-- 实际判定走 Engine.isKnownSpell(名称桥) 以规避 rank/服务器重编号差异]
 local SPEC_SPELLS = {
 PALADIN = {
---[2026-10-11 专精识别修复: 原特征技能(35395十字军打击/23922战士盾牌猛击/20473圣光术)
--- 全是全职业通学或错误ID, pairs遍历顺序导致奶骑/防骑被误判. 改用专精独占天赋技能]
-["惩戒"] = { 53385 },  -- 神圣风暴(惩戒51点天赋)
-["防护"] = { 48952 },  -- 神圣之盾(防护天赋)
-["神圣"] = { 53563 },  -- 圣光道标(神圣51点天赋)
+["惩戒"] = { 35395 },   -- 十字军打击(惩戒天赋)
+["防护"] = { 31935 },   -- 复仇者之盾(防护天赋)
+["神圣"] = { 20473 },   -- 神圣震击(神圣天赋)
 },
 WARRIOR = {
-["武器"] = { 47486 },
-["狂怒"] = { 23881 }, --[2026-10-08 v0.2 Bug修复: 天赋页名修正]
-["狂暴"] = { 23881 },
-["防护"] = { 47498 },
+["武器"] = { 12294 },   -- 致死打击(武器天赋)
+["狂怒"] = { 23881 },   -- 嗜血(狂怒天赋)
+["防护"] = { 23922 },   -- 盾牌猛击(防护天赋)
 },
 HUNTER = {
-["野兽控制"] = { 19574 },
-["射击"] = { 53209 },
-["生存"] = { 60053 },
-},
-DEATHKNIGHT = {
---[2026-10-20 H1修复: 原特征49998死亡打击为DK三系通学技能, pairs随机序下冰/邪DK
--- 会被误判为鲜血. 改用鲜血专精独占天赋技能: 49028符文刃舞(51点)+55050心脏打击(鲜血树)]
-["鲜血"] = { 49028, 55050 },
-["冰霜"] = { 55268 },
-["邪恶"] = { 55271 },
+["野兽控制"] = { 19574 }, -- 狂野怒火
+["射击"] = { 19434 },     -- 瞄准射击(射击天赋)
+["生存"] = { 19386 },     -- 翼龙钉刺(生存天赋)
 },
 SHAMAN = {
---[2026-10-11 奶萨误判为元素修复: 原特征技能(60043烈焰震击/17364风怒武器)是全职业通学
--- 技能, 任何萨满都命中"元素"条目→奶萨/增强萨被误判为元素. 改用专精独占天赋技能:
--- 元素51点雷霆风暴/增强51点野性之魂/恢复激流+大地之盾]
-["元素"] = { 59159, 51490 },  -- 雷霆风暴(元素51点天赋, 含低rank兜底)
-["增强"] = { 51533 },  -- 野性之魂(增强51点天赋)
-["恢复"] = { 61301, 49284, 61295, 974 },  -- 激流/大地之盾(恢复天赋, 含低rank兜底)
+["元素"] = { 16166 },   -- 元素掌握(TBC元素31点天赋; 熔岩爆裂51505是WotLK, TBC不存在)
+["增强"] = { 17364 },   -- 风暴打击(增强天赋)
+["恢复"] = { 16190 },   -- 法力之潮图腾(恢复天赋)
 },
 PRIEST = {
-["戒律"] = { 53007 },
-["神圣"] = { 47788 },
-["暗影"] = { 48160 },
+["戒律"] = { 33206 },   -- 痛苦压制(戒律天赋)
+["神圣"] = { 15237 },   -- 神圣新星(神圣天赋)
+["暗影"] = { 34914 },   -- 吸血鬼之触(TBC暗影天赋)
 },
 ROGUE = {
-["刺杀"] = { 48666 },
-["战斗"] = { 13877 },
-["敏锐"] = { 51713 },
+["刺杀"] = { 1329 },    -- 毁伤(TBC刺杀天赋)
+["战斗"] = { 13877 },   -- 剑刃乱舞(战斗天赋)
+["敏锐"] = { 16511 },   -- 出血(敏锐天赋)
 },
 DRUID = {
-["平衡"] = { 53201 },
-["野性战斗"] = { 50334 },
-["恢复"] = { 18562, 33891 },
+["平衡"] = { 24858 },      -- 枭兽形态(TBC平衡31点天赋; 虫群只是21点)
+["野性战斗"] = { 33876 },  -- 裂伤·豹(TBC野性天赋)
+["恢复"] = { 18562 },      -- 迅捷治愈(恢复天赋)
 },
 WARLOCK = {
---[2026-10-21 专精识别修复: 原特征48193非痛苦可学技能, IsSpellKnown恒false→痛苦专精识别
--- 静默降级到天赋页回退(登录早期易失败). 改用痛苦51点天赋鬼影缠身48181(实测注册确认),
--- 痛苦无常最高级47843作兜底]
-["痛苦"] = { 48181, 47843 },
-["恶魔学识"] = { 47241 },
-["毁灭"] = { 59172 },
+["痛苦"] = { 30108 },      -- 痛苦无常(TBC痛苦天赋; 腐蚀术172人人都有, 不能做指纹)
+["恶魔学识"] = { 30146 }, -- 召唤恶魔卫士(TBC恶魔天赋)
+["毁灭"] = { 29722 },     -- 烧尽(TBC毁灭天赋)
 },
 MAGE = {
-["奥术"] = { 42897 },
-["火焰"] = { 11129 },
-["冰霜"] = { 44572 },
+["奥术"] = { 30451 },    -- 奥术冲击(TBC奥术天赋)
+["火焰"] = { 11366 },    -- 炎爆术(火焰天赋)
+["冰霜"] = { 11426 },    -- 寒冰护体(冰霜天赋)
 },
 }
 
 local MAGE_SPEC_ORDER = { "冰霜", "火焰", "奥术" }
 
+--[2026-11-02 TBC移植: 天赋页标准顺序(TBC 战士第二页为狂怒, 非 WotLK 的狂怒亦然但旧表误写狂暴)]
 local SPEC_IDX_ORDER = {
 PALADIN = { "神圣", "防护", "惩戒" },
-WARRIOR = { "武器", "狂怒", "防护" }, --[2026-10-08 v0.2 Bug修复: 狂怒不是狂暴]
+WARRIOR = { "武器", "狂怒", "防护" },
 HUNTER = { "野兽控制", "射击", "生存" },
-DEATHKNIGHT = { "鲜血", "冰霜", "邪恶" },
 SHAMAN = { "元素", "增强", "恢复" },
 PRIEST = { "戒律", "神圣", "暗影" },
 ROGUE = { "刺杀", "战斗", "敏锐" },
@@ -263,14 +236,18 @@ end
 end
 local map = SPEC_MAP[class]
 
-if GetNumTalentTabs and GetTalentTabInfo then
-local okn, n = pcall(GetNumTalentTabs, false, false, group)
-local numTabs = okn and n or 0
+--[2026-11-02 TBC移植: 改用适配层 HGD.GetTalentTabInfo。
+-- 原因: 现代客户端 GetTalentTabInfo 仅是 loadDeprecationFallbacks 开启时的包装, 且其返回布局为
+-- specId,name,desc,icon,pointsSpent(第5位), 与本文件原先按第6位取点数的约定不一致 →
+-- TBC 下所有专精点数读成 nil/0, 天赋识别整条链路失效。适配层统一返回 name, points]
+local HGDExp = HuaGuDuo.Expansion
+if HGDExp and HGDExp.GetNumTalentTabs then
+local numTabs = HGDExp.GetNumTalentTabs(group)
 if numTabs and numTabs > 0 then
 local bestName, bestPts = nil, -1
 for tab = 1, numTabs do
-local ok, specId, name, desc, icon, pts = pcall(GetTalentTabInfo, tab, false, false, group)
-if ok and name then
+local name, pts = HGDExp.GetTalentTabInfo(tab, group)
+if name then
 local p = tonumber(pts) or 0
 --[2026-10-20 M1修复: bestPts初值-1时, 全0天赋(未点天赋/洗点后)第1个天赋页p=0>-1被误判为当前专精.
 -- 要求至少1点已投入才采纳, 全0则落入下游特征技能识别]
@@ -330,20 +307,17 @@ end
 return 1
 end
 
---[2026-11-01 校准: 天赋页点数(指纹二级权重)——按页名与专精名互相包含匹配,
+--[2026-11-01 BDPVE校准: 天赋页点数(指纹二级权重)——按页名与专精名互相包含匹配,
 -- 与GetSpecNameByGroup口径一致; API未就绪/无点数时返回0, 不影响主判定]
 local function specTalentPoints(specName, group)
-if not (GetNumTalentTabs and GetTalentTabInfo) then return 0 end
-local okn, n = pcall(GetNumTalentTabs, false, false, group)
-local numTabs = okn and tonumber(n) or 0
+local HGDExp = HuaGuDuo.Expansion
+if not (HGDExp and HGDExp.GetNumTalentTabs) then return 0 end
+local numTabs = tonumber(HGDExp.GetNumTalentTabs(group)) or 0
 if numTabs <= 0 then return 0 end
 for tab = 1, numTabs do
---[2026-11-01 修复惩戒骑被误判奶骑: 原实现扫描该页所有字符串、取第一个与专精名互相包含的值,
--- 会命中天赋页【描述文本】(惩戒页描述含"神圣"二字) → 惩戒的56点被记到神圣名下,
--- 两者同分后按顺序取神圣 → 挂载奶骑循环, 输出专精表现为"一直待机".
--- 现只认页名这一个返回值(与GetSpecNameByGroup的name口径一致), 点数取其后第3位]
-local ok, _sid, name, _desc, _icon, pts = pcall(GetTalentTabInfo, tab, false, false, group)
-if ok and type(name) == "string" then
+--[2026-11-02 TBC移植: 只认页名这一个返回值, 点数由适配层统一返回(第2位)]
+local name, pts = HGDExp.GetTalentTabInfo(tab, group)
+if type(name) == "string" then
 local cn = name:gsub("%s+", "")
 if cn ~= "" and (cn:find(specName, 1, true) or specName:find(cn, 1, true)) then
 return tonumber(pts) or 0
@@ -366,7 +340,7 @@ if E and E.isKnownSpell then return E.isKnownSpell(spellID) end
 return IsSpellKnown(spellID)
 end
 
---[2026-11-01 校准: 专精识别改为"天赋点数+特征技能"指纹加权.
+--[2026-11-01 BDPVE校准: 专精识别改为"天赋点数+特征技能"指纹加权(对标BDPVE 20_Registry).
 -- 原实现对非法/骑/德职业用 pairs 遍历特征表, 命中即返回: 混合天赋/多特征技能同时可学时
 -- 结果取决于哈希遍历顺序, 同一角色可能在不同登录/不同Lua状态下识别成不同专精.
 -- 现改为: 以天赋页点数为主权重(切专精瞬间即可判定, 不依赖技能书别名索引是否已刷新),
@@ -526,7 +500,7 @@ print(" GetSpecKey=" .. tostring(APLLoader.GetSpecKey()))
 print(" 循环挂载=" .. (HuaGuDuo.APL and "已挂载" or "未挂载"))
 end
 
---[2026-10-21 登录时序加固: 加载期Select全程pcall——登录早期专精识别API
+--[2026-10-21 登录时序加固(移植自跟随版): 加载期Select全程pcall——登录早期专精识别API
 -- (IsSpellKnown/天赋页)未就绪时若抛错, 会中断本文件加载导致HuaGuDuo.APLLoader不存在,
 -- UI周期Check静默空转、整插件只能/reload恢复; pcall兜底后即使本次失败,
 -- 登录后由UI.lua的2秒周期APLLoader.Check自愈重选]
@@ -606,7 +580,7 @@ local rtF = CreateFrame("Frame")
 rtF:RegisterEvent("PLAYER_LOGIN")
 rtF:SetScript("OnEvent", function(self, ev)
 self:UnregisterEvent(ev)
---[2026-10-21 登录时序加固: PLAYER_LOGIN重选同样pcall兜底,
+--[2026-10-21 登录时序加固(移植自跟随版): PLAYER_LOGIN重选同样pcall兜底,
 -- 防登录早期天赋/法术数据未就绪时PreloadSpecGroups/Select抛错丢失重选机会]
 pcall(function()
 APLLoader.PreloadSpecGroups()

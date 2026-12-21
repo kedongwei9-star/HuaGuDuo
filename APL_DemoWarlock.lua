@@ -1,351 +1,203 @@
+local Engine = HuaGuDuo.Engine
+--[[
+  恶魔术 Demonology APL（TBC 2.5.6 / wowsims/tbc fallback + NGA TBC 恶魔学识标准循环）
+  循环来源: research/hekili/tbc/fallback_wowsims/warlock/rotations.go 优先级
+            + shadowbolt.go/corruption.go/curses.go/lifetap.go 法术ID
+  TBC 要点: 暗影箭填充 + 腐蚀术/痛苦诅咒 DoT + 召唤恶魔卫士/恶魔牺牲 宠物线
+            + 灵魂链接减伤 + 恶魔契约/强化宠物 buff; TBC 无恶魔变形(WotLK 51点天赋)。
+  说明: 恶魔变形(Metamorphosis) 为 WotLK 技能, TBC 不存在, 已移除;
+        恶魔系爆发改用 召唤恶魔卫士(30146) + 饰品/药水。
+]]
+
 HuaGuDuo = HuaGuDuo or {}
 local HuaGuDuo = HuaGuDuo
-local Engine = HuaGuDuo.Engine
-if HuaGuDuo.APL_DemoWarlock then return HuaGuDuo.APL_DemoWarlock end
-local config = { autoBurst=true, autoMetaUtility=false, smartDecimation=true, smartAOE=true }
-local hgd_env = { config = config }
-local HGDParam = hgd_env
+if HuaGuDuo.APL_Demo then return HuaGuDuo.APL_Demo end
 
-local config = hgd_env.config or {}
-
-local function getAdaptiveAOEThreshold(base)
-local haste = Engine.getHastePercent() or 0
-local gearScore = Engine.getGearScore() or 0
-local reduction = haste / 100 * 0.2
-if gearScore > 250 then reduction = reduction + 0.1 end
-return math.max(2, math.floor(base * (1 - reduction)))
-end
-
-local function getAdaptiveManaThreshold(base)
-local gearScore = Engine.getGearScore() or 0
-if gearScore > 250 then return base - 10 end
-if gearScore > 225 then return base - 5 end
-return base
-end
-
-local function getAdaptiveRefreshWindow()
-local gearScore = Engine.getGearScore() or 0
-if gearScore > 250 then return 6 end
-if gearScore > 225 then return 5 end
-return 4
-end
-
-local ChargeBlacklist = {
-["奥"] = true,
-["拉格纳罗斯"] = true,
-["加顿男爵"] = true,
-["塔迪乌斯"] = true,
-["鱼斯拉"] = true,
-["萨菲隆"] = true,
-["辛达苟萨"] = true,
-["奥妮克希亚"] = true,
-
-["菲米斯"] = true,
-["科隆加恩"] = true,
-["高阶术士奥蕾塞丝"] = true,
-["萨洛拉丝女王"] = true,
-["基尔加丹"] = true,
+-- 本地配置（APL 自定义开关）
+local config = {
+    autoBurst    = true,  -- 专精爆发总开关（召唤恶魔卫士+种族/药水/饰品）
+    autoCurse    = true,  -- 痛苦诅咒（默认常驻；团队有其他诅咒手时可关闭）
+    useElements  = false, -- 改打元素诅咒（团队缺暗影法术易伤时开启）
+    keepImmolate = false, -- 是否维持献祭（牺牲小鬼/火焰毁灭向 Demo 可开；标准暗影箭向保持关闭）
 }
 
-local intoSmartAOE = false
-local SeedHitCount = 0
-local function onCLEUEvent(event)
-if event == "COMBAT_LOG_EVENT_UNFILTERED" then
---[2026-10-14 CLEU改用spellName: 战斗日志法术ID随客户端/服务端rank配置可能变化,
--- 取第13参spellName按名称匹配, 免疫任何rank/ID差异, 保证智能AOE稳定触发/退出]
-local _, subEvent, _, srcGUID, _, _, _, _, _, _, _, _, spellName = CombatLogGetCurrentEventInfo()
-if srcGUID ~= UnitGUID("player") then return end
-if subEvent == "SPELL_DAMAGE" or subEvent == "SPELL_MISSED" then
-if(spellName == "腐蚀之种") then
-SeedHitCount = SeedHitCount + 1
-if (SeedHitCount > getAdaptiveAOEThreshold(3)) then
-intoSmartAOE = true
-else
-intoSmartAOE = false
-end
-elseif ((spellName == "暗影箭") or (spellName == "腐蚀术")) then
-intoSmartAOE = false
-end
-elseif subEvent == "SPELL_CAST_SUCCESS" and UnitAffectingCombat("player") then
-if(spellName == "腐蚀之种") then
-SeedHitCount = 0
-elseif ((spellName == "暗影箭") or (spellName == "腐蚀术")) then
-intoSmartAOE = false
-end
-end
-end
-end
+local WAParam = { config = config }
 
-local Manager = CreateFrame("Frame", "HuaGuDuo_DemoWarlock_Manager")
-if config.smartAOE then
---[2026-10-08 v2.0 Bug修复: 恢复COMBAT_LOG_EVENT_UNFILTERED事件]
-Manager:RegisterEvent("COMBAT_LOG_EVENT_UNFILTERED")
-Manager:SetScript("OnEvent", function(self, e, ...) onCLEUEvent(e) end)
-end
+-- 技能ID表（wowsims/tbc warlock/*.go SpellID）
+local SpellId = {
+    Corruption       = 27216,  -- 腐蚀术 rank10 (corruption.go:12)
+    CurseOfAgony     = 27218,  -- 痛苦诅咒 rank8 (curses.go:126)
+    CurseOfElements  = 27228,  -- 元素诅咒 rank4 (curses.go:29)
+    Immolate         = 27215,  -- 献祭 rank8 (immolate.go:12)
+    ShadowBolt       = 27209,  -- 暗影箭 rank8 (shadowbolt.go:49; 主要填充)
+    LifeTap          = 27222,  -- 生命分流 rank6 (lifetap.go:9)
+    Seed             = 27243,  -- 腐蚀之种 (seed.go:56; AOE)
+    SummonFelguard   = 30146,  -- 召唤恶魔卫士(TBC 41点恶魔天赋)
+    SummonSuccubus   = 712,    -- 召唤魅魔(未点恶魔卫士时)
+    FelArmor         = 696,    -- 恶魔皮肤(自身 buff 维持)
+}
 
+-- 光环ID表
+local AuraId = {
+    Corruption       = 27216,  -- 腐蚀术 DoT（目标）
+    CurseOfAgony     = 27218,  -- 痛苦诅咒 DoT（目标）
+    CurseOfElements  = 27228,  -- 元素诅咒（目标）
+    Immolate         = 27215,  -- 献祭 DoT（目标）
+    FelArmor         = 696,    -- 恶魔皮肤 buff（玩家）
+}
+
+-- 爆发宏（§3 模板: 恶魔卫士是常驻宠物, 不在爆发宏里重复召唤; 仅走饰品/种族/药水动态段）
+local BurstMacroBody = "\n" .. HuaGuDuo.Engine.getBurstDynamicPart() .. ""
+
+-- ActionList（含 6603 平砍兜底行 + 9000001 爆发占位行）
 local ActionList = {
-{47809, "macro", "/cast 暗影箭\\n/petattack [combat]", GetSpellTexture("暗影箭")},
-{47838, "macro", "/cast 烧尽\\n/petattack [combat]", GetSpellTexture("烧尽")},
-{47825, "macro", "/cast 灵魂之火\\n/petattack [combat]", GetSpellTexture("灵魂之火")},
-{47813, "macro", "/cast 腐蚀术\\n/petattack [combat]", GetSpellTexture("腐蚀术")},
-{47811, "macro", "/cast 献祭\\n/petattack [combat]", GetSpellTexture("献祭")},
-{47836, "macro", "/cast 腐蚀之种\\n/petattack [combat]", GetSpellTexture("腐蚀之种")},
-{61290, "macro", "/cast 暗影烈焰\\n/petattack [combat]", GetSpellTexture("暗影烈焰")},
-{47241, "macro", "/cqs\\n/cast 狮心(种族特长)\\n/cast 血性狂怒(种族特长)\\n/use 10\\n/use 13\\n/use 14\\n/cast 恶魔变形\\n/cqs", GetSpellTexture("恶魔变形")},
-{6603, "macro", "/targetenemy [dead][noharm]\\n/startattack\\n/petattack [combat]"},
-{-47813, "macro", "/cast [@focus] 腐蚀术", GetSpellTexture("腐蚀术")},
-{-47811, "macro", "/cast [@focus] 献祭", GetSpellTexture("献祭")},
-{-47809, "macro", "/cast [@focus] 暗影箭", GetSpellTexture("暗影箭")},
-{999006, "macro", "/cast [@mouseover] 暗影箭", GetSpellTexture("暗影箭")},
-{50589, "macro", "/cast 献祭光环\\n/use 通用热力工程炸药\\n/use [@player] 萨隆邪铁炸弹", GetSpellTexture("献祭光环")},
-{-112, "item", 10},
-{47193, "spell", "恶魔增效"},
-{57946, "spell", "生命分流"},
---[2026-11-02 诅咒行改macro按名施放: spell类型在本APL渲染链路实测"推荐后从未施放"(全程0次),
--- 与痛苦术诅咒行同款处理(macro按名可稳定施放); 另补痛苦诅咒行对齐参考核心循环]
-{47867, "macro", "/cast 厄运诅咒", GetSpellTexture("厄运诅咒")},
-{47864, "macro", "/cast 痛苦诅咒", GetSpellTexture("痛苦诅咒")},
-{54785, "spell", "恶魔冲锋"},
-{48020, "spell", "恶魔法阵：传送"},
-{48018, "spell", "恶魔法阵：召唤"},
-{30146, "spell", "召唤恶魔卫士"},
-{47893, "spell", "邪甲术"},
+    { SpellId.Seed,            "spell", "腐蚀之种" },
+    { SpellId.SummonFelguard,  "spell", "召唤恶魔卫士" },
+    { SpellId.SummonSuccubus,  "spell", "召唤魅魔" },
+    { SpellId.FelArmor,        "spell", "恶魔皮肤" },
+    { SpellId.Corruption,      "spell", "腐蚀术" },
+    { SpellId.Immolate,        "spell", "献祭" },
+    { SpellId.CurseOfAgony,    "spell", "痛苦诅咒" },
+    { SpellId.CurseOfElements, "spell", "元素诅咒" },
+    { SpellId.ShadowBolt,      "spell", "暗影箭" },
+    { SpellId.LifeTap,         "spell", "生命分流" },
+    { 6603, "macro", "/startattack" },
+    { 9000001, "macro", BurstMacroBody, GetSpellTexture("召唤恶魔卫士") },
 }
 
-local lastImmCastTime = 0
-local lastSB1CastTime = 0
-local afterCharge = false
+-- ===== 辅助函数 =====
+local win = (tonumber(GetCVar("SpellQueueWindow")) or 400) / 1000
 
-local lastreason = ""
-local function recommend(spellId, reason)
-if lastreason ~= reason then
-
-lastreason = reason
-end
-return spellId
+local function gcdRemain()
+    return Engine.getSpellCD(61304) or 0
 end
 
-local function APLCallback()
-local CastWindow = (tonumber(GetCVar("SpellQueueWindow")) or 400)/1000
-local isCombat = UnitAffectingCombat("player")
-local isMoving = GetUnitSpeed("player") > 0
-local manaPercent = UnitPower("player", 0) / UnitPowerMax("player", 0) * 100
-local playerHP = UnitHealth("player") / (UnitHealthMax("player") > 0 and UnitHealthMax("player") or 1) * 100
-
---[2026-10-14 生命分流已知判定改GetSpellInfo按名称(任意rank命中即可), 避免ID与角色
--- 所学rank不一致时IsSpellKnown误判; 生命分流本身无冷却(仅耗血换蓝), CD检查恒通过仅作兜底]
-local LifeTapOK = (GetSpellInfo("生命分流") ~= nil) and (HGD_getSpellCD(57946) or 0) <= CastWindow
-local GCD = HGD_getSpellCD(61304) or 0
-local now = GetTime()
-local castingSpellName, _, _, _, endTimeMs, _, _, _, castingSpellID = UnitCastingInfo("player")
-if castingSpellName ~= nil then
-GCD = math.max((endTimeMs/1000 - now), GCD)
-end
-local targetDeadTime = HGD_getTargetDeadTime()
-local isBoss = ((HuaGuDuo.Engine.inEncounter() or IsResting()) and (UnitLevel("target") == -1 or UnitLevel("target") > 80))
---[2026-11-22 AOE启动修复] 腐蚀之种此前只能由"种子爆炸命中>3"点亮 intoSmartAOE, 而种子又只在
--- intoSmartAOE 时推荐 → 死锁, 5目标也全程单体(AOE场景DPS不涨). 改为按附近敌人数启动;
--- CLEU(暗影箭/腐蚀术)仍负责退出.
-if config.smartAOE and not intoSmartAOE and Engine.getAOECount() >= getAdaptiveAOEThreshold(3) then
-intoSmartAOE = true
-end
---[2026-11-22 AOE退出修复] CLEU 只在"种子/暗影箭/腐蚀术造成伤害"时才改写 intoSmartAOE;
--- 小怪消失后若不再有种子伤害, 标记会永久为真 → 单个BOSS也一直刷腐蚀之种(全流程P8实测11次).
--- 增加按当前敌人数退出.
-if intoSmartAOE and Engine.getAOECount() < 3 then intoSmartAOE = false end
-
-local hasFocus = UnitExists("focus") and UnitCanAttack("player", "focus") and not UnitIsDead("focus") and UnitGUID("focus") ~= UnitGUID("target")
-
-local LTDur = math.max(0, (HGD_getBuff("player", 63321, "HELPFUL|PLAYER") or 0) - GCD)
-local CorrDur = math.max(0, (HGD_getDebuff("target", 47813, "HARMFUL|PLAYER") or 0) - GCD)
-local ImmDur = math.max(0, (HGD_getDebuff("target", 47811, "HARMFUL|PLAYER") or 0) - GCD)
-local FocusCorrDur = hasFocus and math.max(0, (HGD_getDebuff("focus", 47813, "HARMFUL|PLAYER") or 0) - GCD) or 999
-local FocusImmDur = hasFocus and math.max(0, (HGD_getDebuff("focus", 47811, "HARMFUL|PLAYER") or 0) - GCD) or 999
---[2026-11-02 参考核心循环: 痛苦诅咒需"厄运/痛苦均未激活"判定, 补两诅咒debuff剩余]
-local CoDDur = math.max(0, (HGD_getDebuff("target", 47867, "HARMFUL|PLAYER") or 0) - GCD)
-local CoADur = math.max(0, (HGD_getDebuff("target", 47864, "HARMFUL|PLAYER") or 0) - GCD)
-
-local MetaCD = HGD_cdOf(47241, GCD)
-local MetaBuffDur = math.max(0, (HGD_getBuff("player", 47241, "HELPFUL|PLAYER") or 0) - GCD)
---[2026-11-04 清单对齐: 嗜血/英勇(2825/32182)检测, 供恶魔变身对齐嗜血期]
-local hasLust = (HGD_getBuff("player", 2825, "HELPFUL") or 0) > 0 or (HGD_getBuff("player", 32182, "HELPFUL") or 0) > 0
-local EmpowermentCD = HGD_cdOf(47193, GCD)
-local CoDCD = HGD_cdOf(47867, GCD)
-local SFflameCD = HGD_cdOf(61290, GCD)
-local isSFRange = Engine.getRange("target") <= 10
-local ChargeCD = HGD_cdOf(54785, GCD)
-local AuraCD = HGD_cdOf(50589, GCD)
---[2026-11-22] 献祭光环为15秒自buff(无冷却), 必须等buff结束再放, 否则每GCD重放
-local IAuraDur = math.max(0, (HGD_getBuff("player", 50589, "HELPFUL|PLAYER") or 0) - GCD)
-local DCSummonDur = math.max(0, (HGD_getBuff("player", 48018, "HELPFUL|PLAYER") or 0) - GCD)
-local DCTeleportCD = HGD_cdOf(48020, GCD)
-local _, MoltenCoreCount = HGD_getBuff("player", 71165, "HELPFUL|PLAYER")
-MoltenCoreCount = MoltenCoreCount or 0
-local hasDecimation = (math.max(0, (HGD_getBuff("player", 63167, "HELPFUL|PLAYER") or 0) - GCD) > 0)
-local DecimationSoon = false
---[2026-10-20 H7修复: GetSpellInfo按名查询在未找到时返回nil, 原式无兜底会做nil算术每帧报错.
--- 加or 2000兜底, 与APL_DestroWarlock.lua:83献祭读条默认值一致]
-local ImmCT = (select(4, GetSpellInfo("献祭")) or 2000) / 1000
-
-if castingSpellName == "献祭" then
-ImmDur = 15
-FocusImmDur = 15
-lastImmCastTime = now + ImmCT
-elseif castingSpellName == "暗影箭" then
-isCombat = true
-if castingSpellID == 686 then
-lastSB1CastTime = now
-DecimationSoon = true
-end
-elseif castingSpellName == "灵魂之火" or castingSpellName == "烧尽" then
-if MoltenCoreCount and MoltenCoreCount > 0 then
-MoltenCoreCount = MoltenCoreCount - 1
-end
-elseif castingSpellName == "腐蚀之种" then
-SeedHitCount = 0
+local function cd(id)
+    local c = Engine.getSpellCD(id) or 0
+    --[2026-11-02 TBC移植] 就绪判定用纯CD(理由见 APL_ArmsWarrior.lua 同处注释)
+    return c
 end
 
-if (now - lastImmCastTime) < 0.3 then ImmDur = 15 FocusImmDur = 15 else lastImmCastTime = 0 end
-if (now - lastSB1CastTime) > 3 then DecimationSoon = false lastSB1CastTime = 0 end
-
-if not isCombat or not UnitExists("target") or not UnitCanAttack("player", "target") or UnitIsDead("target") then
---[2026-10-08 v0.2 Bug修复: 术士脱战分流阈值从85%降到30%, 避免无限分流; 召宝宝加cd避免重复]
-if not isCombat and not IsMounted() and (not UnitExists("pet") or UnitIsDead("pet")) and HGD_getSpellCD(30146) <= CastWindow then
-return recommend(30146, "召唤宠物")
-end
-if (HGD_getBuff("player", 47893, "HELPFUL|PLAYER") or 0) < 600 then
-return recommend(47893, "脱战补邪甲术")
-end
-if config.autoMetaUtility and not isMoving and DCSummonDur < 300 and not isSFRange then
-return recommend(48018, "脱战布局法阵")
-end
-if LifeTapOK and manaPercent <= getAdaptiveManaThreshold(30) then
-return recommend(57946, "脱战分流")
-end
-return recommend(47809, "脱战暗影箭")
+local function debuffRemains(id)
+    local r = Engine.getDebuff("target", id)
+    return r or 0
 end
 
-if isMoving then
-if SFflameCD <= CastWindow and isSFRange then
-return recommend(61290, "移动暗影烈焰")
-end
-if LifeTapOK and playerHP > 50 and (manaPercent <= 80 or LTDur <= 10) and targetDeadTime > 5 then
-return recommend(57946, "移动分流")
-end
+local function buffUp(id)
+    local r = Engine.getBuff("player", id)
+    return r and r > 0
 end
 
---[2026-10-08 v0.2 Bug修复: 战斗分流加血量保护, 血<40%不分流]
---[2026-11-02 分流条件拆分(与D1痛苦同款): 缺蓝分流(≤20%)去TTD门——斩杀期TTD<10恒真,
--- 旧"mana≤15且TTD>10"在斩杀期挡死分流致mana枯竭; buff分流(LTDur≤3)保留TTD>10门(参考口径);
--- 缺蓝阈值15→20(15%窗口实测仅1帧, 2.5CPS玩家拍不到→错过→崩盘)]
---[2026-11-04 清单对齐: 分流避开恶魔变身期, 追加MetaBuffDur<=0门(变身期不换蓝)]
-if LifeTapOK and MetaBuffDur <= 0 and playerHP > 40 and (manaPercent <= getAdaptiveManaThreshold(20) or (LTDur <= 3 and targetDeadTime > 10)) then
-return recommend(57946, "分流")
+local function targetReady()
+    if not (UnitExists("target") and UnitCanAttack("player", "target")) then return false end
+    local hp = UnitHealth("target") or 0
+    return hp > 0
 end
 
-if MetaBuffDur > 0 then
-if config.autoMetaUtility and not ChargeBlacklist[UnitName("target")] and ChargeCD <= CastWindow then
-if (IsSpellInRange("恶魔冲锋", "target") == 1) then
-afterCharge = true
-return recommend(54785, "恶魔冲锋")
-end
-end
---[2026-11-22 修复: 献祭光环条件过严] 原条件要求"变身 + 已恶魔冲锋(afterCharge)"才放;
--- 单目标 boss 战从不冲锋 → afterCharge 恒假 → 45秒0次. 变身期间按CD使用即可.
-if IAuraDur <= CastWindow and AuraCD <= CastWindow and (IsSpellInRange("暗影顺劈", "target") == 1)then
-return recommend(50589, "献祭光环")
-end
+local function playerBusy()
+    local c = UnitCastingInfo("player")
+    local h = UnitChannelInfo("player")
+    return c ~= nil or h ~= nil
 end
 
-if config.autoMetaUtility and MetaBuffDur <= 0 and afterCharge then
-if DCTeleportCD <= CastWindow and DCSummonDur > 0 and isSFRange then
-return recommend(48020, "变身结束法阵传回")
-end
-if DCTeleportCD > 1 then
-afterCharge = false
-end
+local function known(id)
+    return Engine.isSpellKnown and Engine.isSpellKnown(id) or false
 end
 
-if config.autoBurst and isBoss then
---[2026-11-04 清单对齐: 恶魔变身对齐嗜血——有嗜血/英勇buff时无视TTD门直接推荐, 无嗜血时保持原TTD逻辑]
-if MetaCD <= CastWindow and not isMoving and (hasLust or targetDeadTime > 30 or targetDeadTime == 0 or not targetDeadTime) then
-return recommend(47241, "单体爆发变形")
-end
-if EmpowermentCD <= CastWindow then
-return recommend(47193, "恶魔增效")
-end
-if HGD_getItemCD(10) <= 0 and MetaCD > 40 then
-return recommend(-112, "加速手套")
-end
+-- 本地节流（mock 里 TBC 法术 CD 多为 0，避免每帧洪泛推荐）
+local lastPetAt = -999
+local lastArmorAt = -999
+
+-- ===== 决策函数 =====
+local function APLCallback_Demo()
+    local NextSpellID = 6603
+
+    if not targetReady() then return NextSpellID end
+
+    local aoe = Engine.getAOECount() or 1
+    local manaPct = Engine.manaPct(0) or 0
+    local ttd = Engine.getTargetDeadTime() or 999
+
+    -- 宠物维持：无宠物时召唤恶魔卫士；未学(30146)则召唤魅魔（本地 5s 节流）
+    if not UnitExists("pet") and (GetTime() - lastPetAt) >= 5 then
+        lastPetAt = GetTime()
+        return known(SpellId.SummonFelguard) and SpellId.SummonFelguard or SpellId.SummonSuccubus
+    end
+
+    -- 恶魔皮肤自身维持（无 buff 且本地 20s 节流）
+    if not buffUp(AuraId.FelArmor) and (GetTime() - lastArmorAt) >= 20 then
+        lastArmorAt = GetTime()
+        return SpellId.FelArmor
+    end
+
+    for i = 1, 1 do
+        -- AOE(>=3 目标)：腐蚀之种
+        if aoe >= 3 then
+            NextSpellID = SpellId.Seed
+            break
+        end
+
+        -- 说明: TBC 恶魔系没有"独立爆发CD"技能(无恶魔变形), 召唤恶魔卫士为常驻宠物,
+        -- 若按CD就绪判定会每帧常亮 → 不自动推荐爆发, 仅保留面板手动点击入口。
+
+        -- 诅咒体系（目标濒死不再补）
+        if config.useElements then
+            if debuffRemains(SpellId.CurseOfElements) <= 0 and ttd > 6 then
+                NextSpellID = SpellId.CurseOfElements
+                break
+            end
+        elseif config.autoCurse then
+            if debuffRemains(SpellId.CurseOfAgony) < 3 and ttd > 6 then
+                NextSpellID = SpellId.CurseOfAgony
+                break
+            end
+        end
+
+        -- 腐蚀术：18s DoT，剩 <5s 补（目标濒死不再补）
+        if debuffRemains(SpellId.Corruption) < 5 and ttd > 6 then
+            NextSpellID = SpellId.Corruption
+            break
+        end
+
+        -- 献祭（可选，火焰向 Demo；目标濒死不再补）
+        if config.keepImmolate and debuffRemains(SpellId.Immolate) < 4 and ttd > 6 then
+            NextSpellID = SpellId.Immolate
+            break
+        end
+
+        -- 填充：暗影箭（恶魔变形期间可打暗影顺劈，但本 APL 保持暗影箭主填充）
+        NextSpellID = SpellId.ShadowBolt
+
+        -- 法力过低且血线安全：生命分流
+        if manaPct < 25
+            and (UnitHealth("player") / (UnitHealthMax("player") or 1)) > 0.5
+            and not playerBusy() then
+            NextSpellID = SpellId.LifeTap
+        end
+    end
+
+    return NextSpellID
 end
 
-if intoSmartAOE and not isMoving then
-return recommend(47836, "AOE种子")
-end
-
---[2026-11-02 对齐参考口径: 腐蚀去TTD门(multidot不门TTD; 旧门+木桩锁血实测t>100全程断腐蚀);
--- 刷新窗CastWindow+4s→+2s(旧窗~9s一补白耗GCD且每循环剪裁~1跳; 瞬发落地剩余≤1跳不剪裁)]
-if CorrDur <= CastWindow + 2 then
-return recommend(47813, "主目标补腐蚀")
-end
---[2026-11-02 对齐参考口径: 献祭预读窗对齐"剩余<读条"(旧+4s窗每9s重施, 剪裁且白耗GCD);
--- TTD门10→12(参考remainingTime>=12s)]
-if ImmDur <= ImmCT + CastWindow and not isMoving and targetDeadTime > 12 then
-return recommend(47811, "主目标补献祭")
-end
---[2026-11-02 对齐参考口径: 厄运TTD门70→60(remainingTime>60s); 去MetaCD>11私门与冗余CD双判]
-if isBoss and targetDeadTime > 60 and CoDCD <= CastWindow then
-return recommend(47867, "厄运诅咒")
-end
---[2026-11-02 补参考核心循环缺行: 厄运/痛苦均未激活且TTD>22时上痛苦诅咒(原插件无此行)]
-if CoDDur <= 0 and CoADur <= CastWindow and targetDeadTime > 22 then
-return recommend(47864, "痛苦诅咒")
-end
-
-local targetHPPercent = UnitHealth("target") / (UnitHealthMax("target") > 0 and UnitHealthMax("target") or 1) * 100
-if hasFocus then
-local fhp = UnitHealth("focus") / (UnitHealthMax("focus") > 0 and UnitHealthMax("focus") or 1) * 100
-if fhp > 8 and FocusCorrDur <= getAdaptiveRefreshWindow() then
-return recommend(-47813, "焦点副目标腐蚀")
-end
-if fhp > 8 and not isMoving and FocusImmDur <= getAdaptiveRefreshWindow() then
-return recommend(-47811, "焦点副目标献祭")
-end
-if config.smartDecimation and targetHPPercent > 35 and not hasDecimation and not DecimationSoon
-and fhp <= 35 and IsSpellInRange("暗影箭", "focus") == 1 then
-return recommend(-47809, "焦点暗影箭偷灭杀")
-end
-end
-if config.smartDecimation and targetHPPercent > 35 and not hasDecimation and not DecimationSoon
-and UnitExists("mouseover") and UnitCanAttack("player", "mouseover") and not UnitIsDead("mouseover") and UnitGUID("mouseover") ~= UnitGUID("target") then
-local mhp = UnitHealth("mouseover") / (UnitHealthMax("mouseover") > 0 and UnitHealthMax("mouseover") or 1) * 100
-if mhp <= 35 and IsSpellInRange("暗影箭", "mouseover") == 1 then
-return recommend(999006, "鼠标指向偷灭杀")
-end
-end
-
-if hasDecimation and not isMoving then
-return recommend(47825, "灭杀灵魂火")
-end
-
-if MoltenCoreCount > 0 then
-return recommend(47838, "熔火之心烧尽")
-end
-
-return recommend(47809, "兜底暗影箭")
-end
-
-HuaGuDuo.APL_DemoWarlock = {
-enabled = true,
-ActionList = ActionList,
-Callback = APLCallback,
-Name = "恶魔术士",
-config = config,
-Specials = {},
-key = "WARLOCK:DEMONOLOGY",
-debug = function() return "恶魔术士" end,
+-- ===== 注册 =====
+HuaGuDuo.APL_Demo = {
+    enabled = true,
+    ActionList = ActionList,
+    Callback = APLCallback_Demo,
+    Name = "wowsims/tbc + NGA TBC 恶魔学识标准循环",
+    config = config,
+    Specials = {
+        { 9000001, "手动爆发(饰品/药水)", "manual" },
+    },
+    debug = function()
+        return string.format("目标血=%.1f%% 腐蚀余=%.1fs 法力=%.0f%%",
+            Engine.targetHpPct("target"),
+            debuffRemains(SpellId.Corruption),
+            Engine.manaPct(0) or 0)
+    end,
 }
+HuaGuDuo.APL_Demo.key = "WARLOCK:DEMONOLOGY"
 HuaGuDuo.APLs = HuaGuDuo.APLs or {}
 HuaGuDuo.APLs.WARLOCK = HuaGuDuo.APLs.WARLOCK or {}
-HuaGuDuo.APLs.WARLOCK.DEMONOLOGY = HuaGuDuo.APL_DemoWarlock
-return HuaGuDuo.APL_DemoWarlock
+HuaGuDuo.APLs.WARLOCK.DEMONOLOGY = HuaGuDuo.APL_Demo
+return HuaGuDuo.APL_Demo
