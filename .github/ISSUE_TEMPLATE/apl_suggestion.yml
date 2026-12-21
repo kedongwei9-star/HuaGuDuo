@@ -1,0 +1,86 @@
+name: APL 建议（循环数据）
+description: 某个专精的技能顺序、条件、法术 ID 不对，或想认领专精
+title: "[APL] "
+labels: ["apl"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        本模板用于**循环数据层**的建议：技能优先级、条件判定、法术 ID。
+        引擎/施放信道问题请用「Bug 报告」，新功能请用「功能请求」。
+        先看 [SPEC_OWNERS.md](https://github.com/kedongwei9-star/HuaGuDuo/blob/main/SPEC_OWNERS.md) 确认该专精的当前状态与主文件。
+
+  - type: input
+    id: spec
+    attributes:
+      label: 专精
+      description: 中文「职业 专精」，并附 `CLASS:SPEC` 大写 token
+      placeholder: "圣骑士 惩戒 / PALADIN:RETRIBUTION"
+    validations:
+      required: true
+
+  - type: input
+    id: apl-file
+    attributes:
+      label: 涉及文件
+      description: 你建议改动的 APL 文件名（不确定可留空，由维护者判断）
+      placeholder: "APL_RetPaladin.lua"
+    validations:
+      required: false
+
+  - type: dropdown
+    id: client
+    attributes:
+      label: 适用的客户端
+      options:
+        - main（泰坦 38002）
+        - client/mop（熊猫人 50504）
+        - client/tbc（燃烧的远征 20506）
+        - client/vanilla（经典旧世 11509）
+        - 多个客户端
+    validations:
+      required: true
+
+  - type: textarea
+    id: scenario
+    attributes:
+      label: 场景
+      description: 什么情况下会出问题/需要这条改动？写清目标数量、战斗时长、有无嗜血、单目标还是多目标
+      placeholder: |
+        单目标木桩，装备 264 装等，天赋 51/20/0。
+        目标血量 20% 以下时应该优先斩杀，但现在仍在打十字军打击。
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected-behavior
+    attributes:
+      label: 期望行为
+      description: 期望的优先级顺序或条件，写成「当…时，先放…，再放…」
+      placeholder: "目标血量 < 20% 且怒气 ≥ 20 时，斩杀优先于十字军打击"
+    validations:
+      required: true
+
+  - type: textarea
+    id: evidence
+    attributes:
+      label: 依据
+      description: |
+        必须给出来源，否则无法采纳。可接受的形式：
+        - 法术 ID 的客户端实测（`/lyid` 输出、技能书截图里的 ID）
+        - 模拟器结果（wowsims 等）的链接与设置
+        - 公认循环的出处（NGA 帖子链接、职业区结论）
+        - 你自己木桩的 DPS/手法记录
+      placeholder: |
+        wowsims/tbc 惩戒骑默认 APL：https://...
+        客户端实测 斩杀 最高级 ID = 47471（/lyid 输出见下）
+    validations:
+      required: true
+
+  - type: textarea
+    id: extra
+    attributes:
+      label: 补充（可选）
+      description: 是否愿意自己提 PR；是否有该专精的实战/开荒经验（可用于认领）
+    validations:
+      required: false

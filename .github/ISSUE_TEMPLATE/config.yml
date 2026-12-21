@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 提问 / 交流 / 认领专精
+    url: https://github.com/kedongwei9-star/HuaGuDuo/discussions
+    about: 用法疑问、循环讨论、专精认领请走 Discussions，不要开 issue
+  - name: 先读开发指南
+    url: https://github.com/kedongwei9-star/HuaGuDuo/blob/main/DEVELOPMENT.md
+    about: 本地怎么跑、改一个技能推荐要动哪些文件、怎么验证不回归
+  - name: 提交前先看规矩
+    url: https://github.com/kedongwei9-star/HuaGuDuo/blob/main/PROCESS.md
+    about: 一次改动一个提交、提交信息格式、验收与合并条件

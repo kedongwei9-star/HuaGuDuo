@@ -1,0 +1,72 @@
+name: 功能请求
+description: 新功能、新面板、新诊断命令、跨客户端支持等（非循环数据问题）
+title: "[Feature] "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        循环/技能顺序类建议请用「APL 建议」模板。另外请先看 [ROADMAP.md](https://github.com/kedongwei9-star/HuaGuDuo/blob/main/ROADMAP.md)：
+        里面已有的条目直接在对应 issue 里讨论即可。
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: 你想解决什么问题
+      description: 描述现在的痛点，而不是先给方案
+      placeholder: "换专精后爆发开关的勾选状态会丢，每次都要重新点一遍"
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 期望的做法
+      description: 你希望它怎么表现（面板位置、命令名、默认值等）
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: 你试过的替代方案
+      description: 现在你是怎么绕过这个问题的；有没有别的插件已经这么做了
+    validations:
+      required: false
+
+  - type: dropdown
+    id: client
+    attributes:
+      label: 关注哪些客户端
+      multiple: true
+      options:
+        - main（泰坦 38002）
+        - client/mop（熊猫人 50504）
+        - client/tbc（燃烧的远征 20506）
+        - client/vanilla（经典旧世 11509）
+        - 全部
+    validations:
+      required: true
+
+  - type: dropdown
+    id: redline
+    attributes:
+      label: 这个请求是否涉及自动操作角色
+      description: 只要涉及"自动施放/自动选目标/自动移动"，一律不会被接受（见 README 的 EULA 合规段与 contracts/engine_api.md §7.1）
+      options:
+        - 不涉及，只是提示/展示/开关
+        - 涉及自动施放或自动选目标
+        - 不确定
+    validations:
+      required: true
+
+  - type: dropdown
+    id: will-pr
+    attributes:
+      label: 是否愿意自己提 PR
+      options:
+        - 愿意，我可以提
+        - 愿意，但需要指导
+        - 只是想提需求
+    validations:
+      required: true

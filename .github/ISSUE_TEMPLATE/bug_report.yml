@@ -1,0 +1,125 @@
+name: Bug 报告
+description: 循环推荐不对、技能按不出去、图标不刷新、报错等问题
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        报之前先跑一遍 `/hgd diag`，把输出贴到下面。**没有客户端版本和接口号的报告无法定位**。
+
+  - type: input
+    id: client-version
+    attributes:
+      label: 客户端版本
+      description: 游戏内登录界面或 [ESC→界面] 里显示的完整版本号，例如 3.80.2 / 5.5.4 / 2.5.6 / 1.15.9
+      placeholder: "3.80.2"
+    validations:
+      required: true
+
+  - type: input
+    id: toc-interface
+    attributes:
+      label: TOC 接口号
+      description: 你安装的那份 HuaGuDuo.toc 第一行的 `## Interface:` 后面的数字
+      placeholder: "38002"
+    validations:
+      required: true
+
+  - type: input
+    id: addon-version
+    attributes:
+      label: 插件版本
+      description: HuaGuDuo.toc 里的 `## Version:`
+      placeholder: "4.9.0"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: branch
+    attributes:
+      label: 你装的是哪个分支/目录
+      options:
+        - main（泰坦 38002）
+        - client/mop（熊猫人 50504）
+        - client/tbc（燃烧的远征 20506）
+        - client/vanilla（经典旧世 11509）
+        - 不确定
+    validations:
+      required: true
+
+  - type: input
+    id: spec
+    attributes:
+      label: 职业与专精
+      description: 中文写法，例如「圣骑士 惩戒」「法师 冰霜」
+      placeholder: "圣骑士 惩戒"
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      description: 从登录开始写，一步一行。写明做了什么、按了什么键、打了多久
+      placeholder: |
+        1. 登录后 /reload
+        2. /hgd diag 显示 循环已挂载
+        3. 上木桩普通输出 30 秒
+        4. 第 12 秒左右图标停在上一个技能不动
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: 期望结果
+      placeholder: "图标应在 GCD 结束后切到下一个技能"
+    validations:
+      required: true
+
+  - type: textarea
+    id: actual
+    attributes:
+      label: 实际结果
+      placeholder: "图标停住约 3 秒，期间点击无效"
+    validations:
+      required: true
+
+  - type: textarea
+    id: diag
+    attributes:
+      label: /hgd diag 输出
+      description: 游戏内输入 `/hgd diag` 后把聊天框内容原样贴进来（含「职业/专精/循环已挂载」三行）
+      render: text
+    validations:
+      required: true
+
+  - type: textarea
+    id: errors
+    attributes:
+      label: Lua 报错 / 报错信息
+      description: 有报错就把 `Interface\Errors` 或 BugSack 里的完整堆栈贴上来；没有写「无」
+      render: text
+    validations:
+      required: true
+
+  - type: dropdown
+    id: other-addons
+    attributes:
+      label: 是否同时装了其它循环/施法辅助插件
+      description: 例如 Hekili、Gnosis、其它一键输出插件。这类插件会抢施放信道，必须说明
+      options:
+        - 没有，只有 HuaGuDuo
+        - 有其它循环插件（会在下方补充）
+        - 不确定
+    validations:
+      required: true
+
+  - type: textarea
+    id: extra
+    attributes:
+      label: 补充信息
+      description: 装备/天赋/是否副本内/是否切换过专精等，能帮助复现的都写
+    validations:
+      required: false
