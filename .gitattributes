@@ -1,0 +1,10 @@
+# 单机 Windows 仓库：不做任何换行符转换，保证入库内容与磁盘字节完全一致
+* -text
+
+# 二进制素材
+*.tga binary
+*.png binary
+*.blp binary
+*.zip binary
+*.ttf binary
+*.out binary
