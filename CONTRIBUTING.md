@@ -19,5 +19,5 @@
 
 本仓库以 **GNU GPL-3.0** 发布（见 [LICENSE](LICENSE)）。
 
-- 你提交的代码视为同意以 GPL-3.0 授权给本仓库。
+- **提交 PR 即表示你同意本次贡献以 GPL-3.0 分发**（授权给本仓库及其下游使用者）；是否合并由仓库作者决定。
 - **任何分发或衍生的修改版本必须以 GPL-3.0 开源**，并保留 `LICENSE`、`THIRD_PARTY_NOTICES.md` 与 `Libs/LibCustomGlow-1.0/LICENSE`。
