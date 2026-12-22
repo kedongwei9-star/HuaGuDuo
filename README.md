@@ -1,3 +1,9 @@
+<p align="center">
+  <img src="docs/assets/icon.png" width="256" alt="花咕朵 HuaGuDuo 插件图标">
+  <br>
+  <sub>上图是花咕朵 HuaGuDuo 的插件图标（金环猫头鹰 + 莲花纹样）</sub>
+</p>
+
 # 花咕朵输出助手 HuaGuDuo · 多版本自适应版 v2.0
 
 一键输出 / 技能循环助手（Hekili 风格）。同一套 Lua 核心按客户端 `WOW_PROJECT_ID` 运行时分支，覆盖三个怀旧服客户端的**全部 DPS 输出专精**。
