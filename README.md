@@ -1,3 +1,9 @@
+<p align="center">
+  <img src="docs/assets/icon.png" width="256" alt="花咕朵 HuaGuDuo 插件图标">
+  <br>
+  <sub>上图是花咕朵 HuaGuDuo 的插件图标（金环猫头鹰 + 莲花纹样）</sub>
+</p>
+
 # 花咕朵输出助手（HuaGuDuo）
 
 《魔兽世界》怀旧系客户端的技能循环提示插件：按当前专精加载对应的 `APL_*.lua` 循环数据，在面板与 HUD 上给出「下一个该按哪个技能」的推荐，并附带爆发 / 冷却 / 资源相关的辅助显示。
