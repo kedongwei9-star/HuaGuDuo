@@ -466,6 +466,9 @@ Nodes 编译/条件命中/白名单拒绝/未知 kind/版本拒绝/版本告警/
 
 | 提交 | 内容 |
 | --- | --- |
-| `fix(apl)` | 泰坦毁伤贼 `C_NamePlate` 特性探测 + `Engine.getAOECount` 回退（P13） |
-| `feat(apl)` | 装载器侧声明式 `Nodes` 编译（`APL_Loader`）+ `APLImporter` 导出编译器 + 8 条用例 |
-| `test(tools)` | 审计工具：27 场景（all-buffs/形态/宠物/连击点/资源）、`@FROZEN` 通道、`@RANGE`、香草可用性口径修正、`@WARN` 口径收窄 |
+| `866dabb` fix(apl) | 泰坦毁伤贼 `C_NamePlate` 特性探测 + `Engine.getAOECount` 回退（P13） |
+| `26d765a` feat(apl) | 装载器侧声明式 `Nodes` 编译（`APL_Loader`）+ `APLImporter` 导出编译器 + 8 条用例 |
+| `9670784` test(tools) | 审计工具：27 场景（all-buffs/形态/宠物/连击点/资源）、`@FROZEN` 通道、`@RANGE`、香草可用性口径修正、`@WARN` 口径收窄 |
+| `0027269` docs(audit) | 本节及以下全部结论入报告 |
+
+分支累计：**15 个提交，50 文件，+2405 / −50**（基线 `51eba78`）。
