@@ -18,6 +18,11 @@
 
 `audit/apl-bugs` 直接从 `51eba78` 拉出，工作区干净，无 detached HEAD。
 
+> **基线提示（第三轮核对）**：远端 `origin/refactor/unified` 已前进到 `ea7c7ce`（"feat: update workspace"，
+> 5034 文件、−27964 行），该提交**删除了 `tools/` 下的校验脚本**（`check_voice.py` / `core_ticks.lua` /
+> `ui_smoke.lua` / `package.py` 等）。本仓库的 `gates.sh` 依赖这些脚本，因此本分支仍以 `51eba78` 为基线；
+> 合并到 `ea7c7ce` 前必须先把 gates 体系补回，否则无法复跑本文所有回归读数。
+
 ### 1.1 收尾轮：rebase 到最新 `c029de1` 的结论
 
 - 核对 `git log --oneline c029de1..51eba78`：`c029de1` 是 `51eba78` 的**祖先**，`51eba78` 的消息就是
@@ -471,4 +476,4 @@ Nodes 编译/条件命中/白名单拒绝/未知 kind/版本拒绝/版本告警/
 | `9670784` test(tools) | 审计工具：27 场景（all-buffs/形态/宠物/连击点/资源）、`@FROZEN` 通道、`@RANGE`、香草可用性口径修正、`@WARN` 口径收窄 |
 | `0027269` docs(audit) | 本节及以下全部结论入报告 |
 
-分支累计：**15 个提交，50 文件，+2405 / −50**（基线 `51eba78`）。
+分支累计：**18 个提交，50 文件，+2413 / −50**（基线 `51eba78`）。
