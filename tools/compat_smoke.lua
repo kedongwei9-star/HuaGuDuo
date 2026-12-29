@@ -396,7 +396,7 @@ eq(psid2, 116, "旧施法签名解析")
 
 -- 面板材质档位
 eq(Compat.Media.Tier, "embossed", "默认浮雕档")
-eq(Compat.Media.Texture("HGD_WinFrame"), "Interface\\AddOns\\HuaGuDuo\\HGD_WinFrame", "浮雕贴图路径")
+eq(Compat.Media.Texture("HGD_WinFrame"), "Interface\\AddOns\\HuaGuDuo\\Media\\HGD_WinFrame", "浮雕贴图路径")
 Compat.Media.SetTier("flat")
 eq(Compat.Media.Texture("HGD_WinFrame"), "Interface\\Buttons\\WHITE8X8", "纯色档回退")
 Compat.Media.SetTier("embossed")

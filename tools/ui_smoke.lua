@@ -1,0 +1,518 @@
+--[[
+tools/ui_smoke.lua  表现层离线加载冒烟（M4 门禁）
+
+用途: 在没有游戏的机器上, 按 HuaGuDuo.toc 的真实顺序把整套插件加载一遍(含 UI/HudModules,
+      Glow, Executor, 全部 APL), 再依次触发 ADDON_LOADED / VARIABLES_LOADED / PLAYER_LOGIN /
+      PLAYER_ENTERING_WORLD 与 /hgd 的若干诊断子命令, 断言"加载期与事件期 0 报错"。
+
+口径:
+  - 只做"能不能跑通", 不校验像素/布局; 控件用宽容 mock(任何方法可调, 取尺寸返回数值),
+    因此它能挡住 nil 调用/字段错位/兼容层签名不匹配这类会真机报错的问题,
+    挡不住"显示错位"这类纯视觉问题(那属 M6 实机)。
+  - 贴图探测 GetTexture 恒返回 nil → HuaGuDuo.hdIcon 的高清映射自动关闭(与未装高清包一致)。
+  - 桩刻意模拟泰坦(Interface 38002, 无 C_* 命名空间)这一最难档: 兼容层必须全走旧全局级联。
+
+用法: COMPAT_PROFILE=titan|lua tools/ui_smoke.lua      (默认 titan)
+      UI_SMOKE_VERBOSE=1 打印每个文件的加载结果
+退出码: 0 全部通过; 1 有报错; 2 环境/结构问题(缺文件、TOC 空)
+]]
+
+local profile = os.getenv("COMPAT_PROFILE") or (arg and arg[1]) or "titan"
+local verbose = os.getenv("UI_SMOKE_VERBOSE") == "1"
+local unpack = unpack or table.unpack
+
+--[Lua 5.4 没有 setfenv(APL 文件头要用)与 setglobal/getglobal; 客户端是 5.1,
+-- 这里补等价实现, 只为本离线冒烟服务(与 tools/apl_ticks.lua 同一套垫片)]
+if not setfenv then
+	setfenv = function(target, env)
+		local func
+		if type(target) == "function" then
+			func = target
+		else
+			local info = debug.getinfo((tonumber(target) or 1) + 1, "f")
+			if not info then return nil end
+			func = info.func
+		end
+		local i = 1
+		while true do
+			local name = debug.getupvalue(func, i)
+			if not name then return nil end
+			if name == "_ENV" then
+				debug.setupvalue(func, i, env)
+				return func
+			end
+			i = i + 1
+		end
+	end
+end
+if not getglobal then getglobal = function(n) return _G[n] end end
+if not setglobal then setglobal = function(n, v) _G[n] = v end end
+
+--[客户端(5.1)在 _G 上直接暴露这些 string/table/math 别名, 标准 5.4 没有;
+-- 缺了它们 LibStub / 内嵌库会直接报 "attempt to call a nil value (global 'strmatch')"]
+local ALIAS = {
+	strbyte = string.byte, strchar = string.char, strfind = string.find,
+	strformat = string.format, strgsub = string.gsub, strlower = string.lower,
+	strmatch = string.match, strrep = string.rep, strrev = string.reverse,
+	strsub = string.sub, strupper = string.upper, strlen = string.len,
+	format = string.format, gsub = string.gsub, gmatch = string.gmatch,
+	tinsert = table.insert, tremove = table.remove, sort = table.sort,
+	concat = table.concat, wipe = function(t) for k in pairs(t) do t[k] = nil end return t end,
+	floor = math.floor, ceil = math.ceil, abs = math.abs, max = math.max,
+	min = math.min, mod = math.fmod, sqrt = math.sqrt, pow = function(a, b) return a ^ b end,
+	random = math.random,
+}
+for k, v in pairs(ALIAS) do if _G[k] == nil then _G[k] = v end end
+-- 仓库根: 兼容 "lua tools/ui_smoke.lua" 与 "lua ./tools/ui_smoke.lua" 两种调用形式
+local here = (arg and arg[0] or ""):match("^(.*)[/\\]tools[/\\]ui_smoke%.lua$") or "."
+
+local pass, fail = 0, 0
+local function ok(cond, msg)
+	if cond then
+		pass = pass + 1
+		if verbose then print("  ok   " .. msg) end
+	else
+		fail = fail + 1
+		print("  FAIL " .. msg)
+	end
+end
+local function err(msg)
+	fail = fail + 1
+	print("  ERR  " .. msg)
+end
+
+-- ============================================================
+-- §1 值对象与控件 mock
+-- ============================================================
+local widgetCount = 0
+local ALL = {}   -- 全部已创建控件/帧, 供事件派发遍历
+
+--[未知键按"方法名前缀"判定的白名单: 命中即给空实现, 未命中返回 nil(模拟真实控件的缺失字段)]
+local VERB_PREFIX = {
+	"Get", "Set", "Is", "Has", "Can", "Register", "Unregister", "Hook", "Create", "Enable",
+	"Disable", "Show", "Hide", "Clear", "Add", "Remove", "Start", "Stop", "Play", "Pause",
+	"Finish", "Update", "Apply", "Lock", "Unlock", "Raise", "Lower", "Bring", "Send", "Format",
+	"Adjust", "Refresh", "Rebuild", "Toggle", "Click", "Drag", "Begin", "End", "Anchor",
+	"Constrain", "Desaturate", "Allow", "Ignore", "On",
+}
+
+local function newWidget(kind, name)
+	widgetCount = widgetCount + 1
+	local w = {
+		_kind = kind or "Frame",
+		_name = name,
+		_w = 58, _h = 58, _alpha = 1, _scale = 1, _shown = true,
+		_text = "", _scripts = {}, _events = {},
+	}
+	ALL[#ALL + 1] = w
+	local methods = {}
+
+	local function ret(v) return function() return v end end
+	methods.GetWidth = function(self) return self._w end
+	methods.GetHeight = function(self) return self._h end
+	methods.GetSize = function(self) return self._w, self._h end
+	methods.GetCenter = function(self) return 0, 0 end
+	methods.GetLeft = function(self) return -29 end
+	methods.GetRight = function(self) return 29 end
+	methods.GetTop = function(self) return 29 end
+	methods.GetBottom = function(self) return -29 end
+	methods.GetPoint = function(self) return "CENTER", nil, "CENTER", 0, 0 end
+	methods.GetNumPoints = ret(1)
+	methods.GetFrameLevel = ret(1)
+	methods.GetFrameStrata = ret("MEDIUM")
+	methods.GetEffectiveScale = ret(1)
+	methods.GetScale = function(self) return self._scale end
+	methods.GetAlpha = function(self) return self._alpha end
+	methods.IsShown = function(self) return self._shown end
+	methods.IsVisible = function(self) return self._shown end
+	methods.GetName = function(self) return self._name end
+	methods.GetObjectType = ret(kind or "Frame")
+	methods.IsObjectType = ret(true)
+	methods.GetID = ret(1)
+	methods.GetParent = function(self) return self._parent end
+	methods.GetFont = ret("Fonts\\FRIZQT__.TTF")
+	methods.GetText = function(self) return self._text end
+	methods.GetStringWidth = ret(24)
+	methods.GetTexture = ret(nil)       -- 贴图探测: 一律"取不到", 高清映射自动关闭
+	methods.GetVertexColor = function() return 1, 1, 1, 1 end
+	methods.GetJustifyH = ret("CENTER")
+	methods.IsMouseEnabled = ret(false)
+	methods.IsMouseWheelEnabled = ret(false)
+	methods.GetValue = ret(1)
+	methods.GetMinMaxValues = function() return 0, 1 end
+	methods.GetChecked = function(self) return self._checked and true or false end
+	methods.GetHitRectInsets = function() return 0, 0, 0, 0 end
+	methods.GetSpacing = ret(0)
+	methods.GetNumChildren = ret(0)
+	methods.GetNumRegions = ret(0)
+	methods.GetRegions = function() return nil end
+
+	-- 赋值型方法: 记录后返回 self
+	local setters = {
+		SetWidth = "_w", SetHeight = "_h", SetSize = false, SetAlpha = "_alpha",
+		SetScale = "_scale", SetText = "_text", Show = "_shown", Hide = "_shown",
+	}
+	setmetatable(w, {
+		__index = function(t, k)
+			local m = rawget(t, k)
+			if m ~= nil then return m end
+			local known = methods[k]
+			if known ~= nil then return known end
+			local setter = setters[k]
+			if setter ~= nil then
+				local fn = function(self, v, h)
+					if setter == "SetSize" then self._w, self._h = v or 58, h or 58
+					elseif setter == "Show" then self._shown = true
+					elseif setter == "Hide" then self._shown = false
+					elseif v ~= nil then self[setter] = v end
+					return self
+				end
+				return fn
+			end
+			if k == "SetChecked" then
+				return function(self, v) self._checked = v and true or false return self end
+			end
+			if k == "SetScript" or k == "HookScript" then
+				return function(self, ev, fn) self._scripts[ev] = fn return self end
+			end
+			if k == "RegisterEvent" then
+				return function(self, ev) self._events = self._events or {} self._events[ev] = true return self end
+			end
+			if k == "UnregisterEvent" then
+				return function(self, ev) if self._events then self._events[ev] = nil end return self end
+			end
+			if k == "UnregisterAllEvents" then
+				return function(self) self._events = {} return self end
+			end
+			if k == "IsEventRegistered" then
+				return function(self, ev) return (self._events and self._events[ev]) and true or false end
+			end
+			if k == "GetScript" then
+				return function(self, ev) return self._scripts[ev] end
+			end
+			if k == "CreateTexture" or k == "CreateFontString" or k == "CreateAnimationGroup"
+				or k == "CreateMaskTexture" or k == "CreateLine" then
+				return function(self, name, layer, template)
+					local child = newWidget(k == "CreateFontString" and "FontString" or "Texture", name)
+					child._parent = self
+					return child
+				end
+			end
+			if k == "CreateFrame" then
+				return function(self, ftype, fname, template)
+					local child = newWidget(ftype, fname)
+					child._parent = self
+					if fname then _G[fname] = child end
+					return child
+				end
+			end
+			if k == "GetChildren" or k == "GetRegions" then
+				return function() return 0 end
+			end
+			--[其余未知键: 只有"方法名形态"才给空实现(返回 self 便于链式), 其余一律 nil ——
+			-- 真实控件上 frame.Left / frame.Grip 这类子控件字段缺失时就是 nil, 给函数会把
+			-- `if c then c:Hide() end` 变成 "attempt to index a function value"]
+			if type(k) == "string" then
+				for _, pre in ipairs(VERB_PREFIX) do
+					if k:sub(1, #pre) == pre then return function(self2) return self2 end end
+				end
+			end
+			return nil
+		end,
+	})
+	return w
+end
+
+-- ============================================================
+-- §2 泰坦(38002)桩 API
+-- ============================================================
+local T = {}
+local SPELL = {
+	[133] = { n = "火球术", i = "Interface\\Icons\\Spell_Fire_FlameBolt", cast = 3500, min = 0, max = 35 },
+	[116] = { n = "寒冰箭", i = "Interface\\Icons\\Spell_Frost_FrostBolt02", cast = 2500, min = 0, max = 30 },
+	[6603] = { n = "攻击", i = "Interface\\Icons\\Ability_Melee01", cast = 0, min = 0, max = 5 },
+	[61304] = { n = "能量洪流", i = "Interface\\Icons\\Spell_Holy_ArcaneIntellect", cast = 0, min = 0, max = 0 },
+}
+local function spellInfoFlat(q)
+	local s = SPELL[tonumber(q) or 0]
+	if not s then
+		-- 名称查询: 反查一张小表
+		for id, v in pairs(SPELL) do if v.n == q then return v.n, v.i, v.cast, v.min, v.max, id end end
+		return nil
+	end
+	return s.n, s.i, s.cast, s.min, s.max, tonumber(q)
+end
+
+function T.setup()
+	WOW_PROJECT_ID = 11                     -- WOTLK_CLASSIC(泰坦)
+	_G.C_UnitAuras, _G.C_Spell, _G.C_SpecializationInfo = nil, nil, nil
+	_G.C_SpellBook, _G.C_Container, _G.C_Item, _G.C_Secrets, _G.AuraUtil = nil, nil, nil, nil, nil
+
+	GetBuildInfo = function() return "3.80.2", "38002", "Nov 1 2025", 38002 end
+	GetLocale = function() return "zhCN" end
+	GetTime = function() return 1000.0 end
+	time = function() return 1767000000 end
+	debugstack = function() return "" end
+	InCombatLockdown = function() return false end
+	IsShiftKeyDown = function() return false end
+	IsControlKeyDown = function() return false end
+	IsAltKeyDown = function() return false end
+
+	UnitExists = function(u) return u == "player" or u == "target" end
+	UnitIsDead = function() return false end
+	UnitAffectingCombat = function() return false end
+	IsMounted = function() return false end
+	IsFlying = function() return false end
+	IsSwimming = function() return false end
+	IsStealthed = function() return false end
+	IsFalling = function() return false end
+	IsInRaid = function() return false end
+	IsInGroup = function() return false end
+	IsResting = function() return false end
+	GetNumGroupMembers = function() return 0 end
+	GetNumSubgroupMembers = function() return 0 end
+	GetRaidRosterInfo = function() return nil end
+	UnitInRaid = function() return nil end
+	UnitInParty = function() return nil end
+	UnitIsPlayer = function() return true end
+	UnitCanAssist = function() return false end
+	UnitIsFriend = function() return false end
+	UnitIsEnemy = function() return true end
+	UnitReaction = function() return 4 end
+	UnitDistanceSquared = function() return 100 end
+	UnitPosition = function() return 0, 0, 0, 0 end
+	GetRealZoneText = function() return "测试副本" end
+	GetSubZoneText = function() return "" end
+	GetMirrorTimerInfo = function() return "UNKNOWN" end
+	GetMirrorTimerProgress = function() return 0 end
+	IsPlayerSpell = function() return true end
+	UnitCanAttack = function() return true end
+	UnitName = function(u) return u == "player" and "测试者" or "木桩" end
+	UnitClass = function() return "Mage", "MAGE" end
+	UnitClassBase = function() return "MAGE" end
+	UnitLevel = function() return 80 end
+	UnitGUID = function() return "0x0000000000000001" end
+	UnitHealth = function() return 8000 end
+	UnitHealthMax = function() return 10000 end
+	UnitPower = function() return 5000 end
+	UnitPowerMax = function() return 10000 end
+	UnitPowerType = function() return 0 end
+	UnitRangedDamage = function() return 100, 2 end
+	UnitAttackPower = function() return 1000, 0, 0 end
+	UnitSpellHaste = function() return 0 end
+	UnitCastingInfo = function() return nil end
+	UnitChannelInfo = function() return nil end
+	UnitBuff = function() return nil end
+	UnitDebuff = function() return nil end
+	UnitAura = function() return nil end
+	UnitIsUnit = function(a, b) return a == b end
+	UnitDetailedThreatSituation = function() return nil end
+	UnitThreatSituation = function() return nil end
+	GetRuneCooldown = function(i) return 1000, 10, true end
+	GetComboPoints = function() return 3 end
+	GetNumPartyMembers = function() return 0 end
+	GetNumRaidMembers = function() return 0 end
+
+	GetSpellInfo = spellInfoFlat
+	GetSpellTexture = function(q) local _, i = spellInfoFlat(q) return i end
+	GetSpellCooldown = function(q)
+		if q == 61304 then return 0, 0, 1 end
+		return 0, 0, 1
+	end
+	GetSpellCharges = function() return nil end
+	IsSpellKnown = function() return true end
+	IsPlayerSpell = function() return true end
+	IsUsableSpell = function() return true, false end
+	IsSpellInRange = function() return 1 end
+	GetSpellPowerCost = function() return { { type = 0, cost = 100 } } end
+	CheckInteractDistance = function() return 1 end
+
+	GetInventoryItemID = function() return 50000 end
+	GetInventoryItemTexture = function() return "Interface\\Icons\\INV_Misc_Gem_01" end
+	GetInventoryItemCooldown = function() return 0, 0 end
+	GetItemInfo = function() return "测试饰品", "link", 4, 80, "Epic" end
+	GetItemCount = function() return 3 end
+	GetItemCooldown = function() return 0, 0, 1 end
+	GetItemSpell = function() return "测试", 12345 end
+
+	GetNumTalentTabs = function() return 3 end
+	GetTalentTabInfo = function(t) return "天赋" .. tostring(t), nil, 51, nil, 51 end
+	GetActiveTalentGroup = function() return 1 end
+	GetNumTalentGroups = function() return 1 end
+	GetSpecialization = function() return nil end
+	GetSpecializationInfo = function() return nil end
+
+	CombatLogGetCurrentEventInfo = function() return 1000, "SPELL_CAST_SUCCESS", false, "player", "测试者", 133, "火球术", 585 end
+
+	GetCVar = function() return "1" end
+	SetCVar = function() end
+	GetMouseFocus = function() return nil end
+	GetScreenWidth = function() return 1920 end
+	GetScreenHeight = function() return 1080 end
+	GetCursorPosition = function() return 0, 0 end
+	GetDifficultyInfo = function() return "10人" end
+	IsInInstance = function() return false, "none" end
+	IsEncounterInProgress = function() return false end
+	GetInstanceInfo = function() return "测试副本", "party", 5, "NORMAL" end
+
+	UIParent = newWidget("Frame", "UIParent")
+	UIParent._w, UIParent._h = 1920, 1080
+	WorldFrame = newWidget("Frame", "WorldFrame")
+	GameTooltip = newWidget("Frame", "GameTooltip")
+	GameFontNormal = newWidget("Font", "GameFontNormal")
+	GameFontNormalSmall = newWidget("Font", "GameFontNormalSmall")
+	GameFontHighlight = newWidget("Font", "GameFontHighlight")
+	InterfaceOptionsFrame = newWidget("Frame", "InterfaceOptionsFrame")
+	StaticPopupDialogs = {}
+	UISpecialFrames = {}
+	SlashCmdList = {}
+	ChatFrame1 = newWidget("Frame", "ChatFrame1")
+
+	CreateFrame = function(ftype, fname, parent, template)
+		local f = newWidget(ftype, fname)
+		f._parent = parent
+		if fname then _G[fname] = f end
+		return f
+	end
+	CreateTexturePool = function() return newWidget("Texture", nil) end
+	CreateFramePool = function() return newWidget("Frame", nil) end
+	RegisterStateDriver = function() end
+	UnregisterStateDriver = function() end
+	UnitFactionGroup = function() return "Horde", "部落" end
+	UnitAttackSpeed = function() return 2.0 end
+	UnitArmor = function() return 5000 end
+	UnitStat = function() return 1000 end
+	UnitRangedAttackPower = function() return 2000 end
+	GetShapeshiftFormID = function() return nil end
+	GetShapeshiftForm = function() return 0 end
+	GetTalentInfo = function() return "天赋", "Interface\\Icons\\INV_Misc_QuestionMark", 5, 3, 1, false end
+	GetSpellBookItemName = function() return "火球术" end
+	GetSpellBookItemInfo = function() return "SPELL", 133 end
+	GetNumSpellTabs = function() return 1 end
+	GetSpellTabInfo = function() return "通用", "tex", 1, 1 end
+end
+
+T.setup()
+
+-- ============================================================
+-- §3 按 TOC 顺序加载整套插件
+-- ============================================================
+local function readToc()
+	local f = io.open(here .. "/HuaGuDuo.toc", "r")
+	if not f then return nil end
+	local list = {}
+	for line in f:lines() do
+		line = line:gsub("^%s+", ""):gsub("%s+$", "")
+		if line ~= "" and line:sub(1, 1) ~= "#" and line:lower():match("%.lua$") then
+			list[#list + 1] = (line:gsub("\\", "/"))
+		end
+	end
+	f:close()
+	return list
+end
+
+local toc = readToc()
+if not toc or #toc == 0 then
+	print("读取 HuaGuDuo.toc 失败: " .. here)
+	os.exit(2)
+end
+
+--[M4 门禁: Libs 也要加载(Select 方向: 内嵌库存在即必须能加载), 但不计入 addon 文件数]
+local loaded, loadFail = 0, 0
+for _, rel in ipairs(toc) do
+	local path = here .. "/" .. rel
+	local chunk, e = loadfile(path)
+	if not chunk then
+		err("加载失败 " .. rel .. ": " .. tostring(e))
+		loadFail = loadFail + 1
+	else
+		local okc, e2 = pcall(chunk)
+		if okc then
+			loaded = loaded + 1
+			if verbose then print("  load " .. rel) end
+		else
+			err("执行失败 " .. rel .. ": " .. tostring(e2))
+			loadFail = loadFail + 1
+		end
+	end
+end
+ok(loadFail == 0, string.format("TOC 顺序加载 %d 个文件, 0 报错", #toc))
+print(string.format("  加载: 文件=%d 成功=%d 失败=%d 控件=%d", #toc, loaded, loadFail, widgetCount))
+
+-- ============================================================
+-- §4 事件与命令
+-- ============================================================
+--[客户端事件派发: 遍历所有注册过该事件的 mock 帧, 调它的 OnEvent(与真实客户端同构);
+-- 插件里有多个匿名驱动帧(migF/loadedF/varsF/hook...), 不能假设只有一个]
+local function fireEvent(event, ...)
+	local hits = 0
+	for _, w in ipairs(ALL) do
+		if w._events and w._events[event] then
+			local fn = w._scripts and w._scripts.OnEvent
+			if fn then
+				hits = hits + 1
+				local okc, e = pcall(fn, w, event, ...)
+				if not okc then err("事件 " .. event .. "(" .. tostring(w._name or w._kind) .. ") 报错: " .. tostring(e)) end
+			end
+		end
+	end
+	return hits
+end
+
+local events = {
+	{ "ADDON_LOADED", "HuaGuDuo" },
+	{ "VARIABLES_LOADED" },
+	{ "PLAYER_LOGIN" },
+	{ "PLAYER_ENTERING_WORLD", true, false },
+}
+local fired = 0
+for _, ev in ipairs(events) do
+	fired = fired + fireEvent(unpack(ev))
+end
+ok(fired > 0, string.format("事件派发命中 %d 个处理体(ADDON_LOADED/VARIABLES_LOADED/PLAYER_LOGIN/PLAYER_ENTERING_WORLD)", fired))
+
+--[先直接求值一次 APL.Callback: /hgd test 也会调它, 万一抛错会被诊断代码当成结果,
+-- 这里单独断言才能定位是桩缺 API 还是真逻辑问题]
+if _G.HuaGuDuo and _G.HuaGuDuo.APL and _G.HuaGuDuo.APL.Callback then
+	if _G.HuaGuDuo.Engine and _G.HuaGuDuo.Engine.invalidate then _G.HuaGuDuo.Engine.invalidate("all") end
+	local okc, val = pcall(_G.HuaGuDuo.APL.Callback)
+	ok(okc, "APL.Callback 可求值" .. (okc and ("(返回 " .. tostring(val) .. ")") or (": " .. tostring(val))))
+else
+	ok(false, "APL 未挂载, 无法求值")
+end
+
+-- 斜杠命令: 注册名不固定, 遍历 SlashCmdList 找本插件的执行体(全局名/HuaGuDuo 前缀无法判定时全跑一遍)
+local cmds = 0
+local seen = {}
+for name, fn in pairs(SlashCmdList or {}) do
+	if type(fn) == "function" and not seen[fn] then
+		seen[fn] = true
+		for _, sub in ipairs({ "", "diag", "status", "test", "cd" }) do
+			local okc, e = pcall(fn, sub)
+			if not okc then err("斜杠命令 " .. tostring(name) .. " [" .. sub .. "] 报错: " .. tostring(e)) end
+			cmds = cmds + 1
+		end
+	end
+end
+ok(cmds > 0, string.format("斜杠命令执行 %d 次(含空参数=打开面板)", cmds))
+
+-- ============================================================
+-- §5 关键控件与模块存在性
+-- ============================================================
+ok(_G.HuaGuDuoPanel ~= nil, "主面板 HuaGuDuoPanel 已创建")
+ok(_G.HuaGuDuoCooldown ~= nil, "GCD 冷却圈 HuaGuDuoCooldown 已创建")
+ok(_G.HuaGuDuo and _G.HuaGuDuo.UI ~= nil, "HuaGuDuo.UI 已导出")
+ok(_G.HuaGuDuo and _G.HuaGuDuo.HudModules ~= nil, "HUD 宿主已加载")
+ok(_G.HuaGuDuo and _G.HuaGuDuo.Glow ~= nil, "发光封装已加载")
+ok(_G.HuaGuDuo and _G.HuaGuDuo.Engine ~= nil, "引擎已导出")
+ok(_G.HuaGuDuo and _G.HuaGuDuo.Executor ~= nil, "执行器已导出")
+ok(_G.HuaGuDuo and _G.HuaGuDuo.Compat ~= nil, "兼容层已导出")
+if _G.HuaGuDuo and _G.HuaGuDuo.UI then
+	local ui = _G.HuaGuDuo.UI
+	ok(type(ui.applySkin) == "function", "UI.applySkin 可调用")
+	ok(type(ui.C) == "table", "UI 配色表存在")
+	ok(type(ui.skins) == "table", "皮肤预设存在")
+end
+
+print(string.format("结果: %d 通过, %d 失败", pass, fail))
+os.exit(fail == 0 and 0 or 1)

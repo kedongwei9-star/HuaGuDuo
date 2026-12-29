@@ -6,10 +6,13 @@
 ## Version: 4.9.0
 # [2026-11-24] 版本 4.8.0 -> 4.9.0: Titanium Aurora UI/HUD 视觉升级(表现层), 老配置只补不改.
 ## SavedVariables: HuaGuDuoDB
-## IconTexture: Interface\AddOns\HuaGuDuo\HuaGuDuo.tga
+## IconTexture: Interface\AddOns\HuaGuDuo\Media\HuaGuDuo.tga
 ## OptionalDeps: LibCustomGlow-1.0
 
-# 2026-12-29 M1 兼容层(方案 §7): TOC 第一个加载, 先于 Libs/Engine/AuraQuery/APL;
+# [2026-12-29 M4 目录归位(方案 §5)]: 核心进 Core\, 纯数据进 Data\, 表现层进 UI\, 贴图进 Media\.
+# 以下相对顺序与 M3 完全一致(只改路径, 不改装载次序), 避免影响任何加载期依赖.
+#
+# 2026-12-29 M1 兼容层(方案 §7): TOC 第一个加载, 先于 Libs/Core/APL;
 # 内部只读客户端 API, 不注入全局, 不依赖 LibStub
 Core\Compat.lua
 
@@ -21,11 +24,13 @@ Core\APLEnv.lua
 Libs\LibStub\LibStub.lua
 Libs\LibCustomGlow-1.0\LibCustomGlow-1.0.lua
 
-Engine.lua
-AuraQuery.lua
-HGD_BossLibrary.lua
-HGD_Mechanism.lua
-HGD_BurstPolicy.lua
+# 2026-12-29 M4: 引擎三件套归入 Core\ (全局名 HuaGuDuo.Engine/AuraQuery/Executor 不变)
+Core\Engine.lua
+Core\AuraQuery.lua
+# 2026-12-29 M4: 纯数据模块归入 Data\ (全局名 HuaGuDuo.BossLibrary/Mechanism/BurstPolicy 不变)
+Data\BossLibrary.lua
+Data\Mechanism.lua
+Data\BurstPolicy.lua
 # 2026-12-29 M3 APL 按 flavor 分池(方案 §8): 四端数据互不覆盖, 由 APL\APL_Loader.lua
 # 在装载末尾只把本端对应的池挂到 HuaGuDuo.APLs; 未识别 flavor 按泰坦池兜底
 APL\HGD_APLUtil.lua
@@ -156,7 +161,8 @@ APL\APL_Loader.lua
 APL\APL_ImportDecode.lua
 APL\APL_Importer.lua
 
-Executor.lua
-HGD_HudModules.lua
-HGD_Glow.lua
-UI.lua
+# 2026-12-29 M4: 执行器归入 Core\; 表现层三件套归入 UI\ (文件改名去掉 HGD_ 前缀, 全局名不变)
+Core\Executor.lua
+UI\HudModules.lua
+UI\Glow.lua
+UI\UI.lua

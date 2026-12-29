@@ -360,9 +360,10 @@ end
 
 local root = here
 if impl == "unified" then
+	--[2026-12-29 M4 目录归位: 统一版核心层在 Core/; 基线(HGD_BASE)仍是 m0 的根目录平铺布局]
 	loadFile(root .. "/Core/Compat.lua")
-	loadFile(root .. "/Engine.lua")
-	loadFile(root .. "/AuraQuery.lua")
+	loadFile(root .. "/Core/Engine.lua")
+	loadFile(root .. "/Core/AuraQuery.lua")
 else
 	loadFile(baseDir .. "/Engine.lua")
 	loadFile(baseDir .. "/AuraQuery.lua")

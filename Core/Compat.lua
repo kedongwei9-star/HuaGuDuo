@@ -815,7 +815,9 @@ end
 -- 档位由打包清单决定: M3 打包时按实际随包素材调 SetTier; 默认按已随包的全套素材给出浮雕档。
 -- ============================================================
 local Media = {
-	Root = "Interface\\AddOns\\HuaGuDuo\\",
+	--[2026-12-29 M4 目录归位(方案 §5): 贴图移入 Media\, 路径前缀随之加一级; 素材名(键)不变,
+	--UI 仍按 Media.Texture("HGD_Xxx") 取, 调用点无需改动]
+	Root = "Interface\\AddOns\\HuaGuDuo\\Media\\",
 	FLAT = "Interface\\Buttons\\WHITE8X8",
 	Tier = "embossed",
 	-- 素材清单: 与仓库根 *.tga 一一对应, 新增素材必须同时加到这里(否则 UI 取到纯色)

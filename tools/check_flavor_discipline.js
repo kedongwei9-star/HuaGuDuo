@@ -83,18 +83,21 @@ const SENSITIVE_APIS = [
 ];
 
 // 核心层三件套：M2 内必须清零（方案 §3 Step 1/2）
-const CORE_ZERO_FILES = ['Engine.lua', 'AuraQuery.lua', 'Executor.lua'];
+// [2026-12-29 M4 目录归位] 路径随文件迁入 Core/，判定口径不变
+const CORE_ZERO_FILES = ['Core/Engine.lua', 'Core/AuraQuery.lua', 'Core/Executor.lua'];
 
 const API_BASELINE = {
   total: 551,
   apl: 446,
   core: 0, // 由 files 派生
+  // [2026-12-29 M4] 路径键随目录归位更新; M4 目标: UI/HGD 两栏由 19/5 收敛到 0,
+  // 收敛后合计从 641 降到 611(APL 数据层 6 处越界项按 M3 设计文档 §9 R4 留待后续)
   files: {
-    'AuraQuery.lua': 9,
-    'Engine.lua': 10,
-    'Executor.lua': 62,
-    'UI.lua': 19,
-    'HGD_*': 5,
+    'Core/AuraQuery.lua': 9,
+    'Core/Engine.lua': 10,
+    'Core/Executor.lua': 62,
+    'UI/UI.lua': 19,
+    'Data/*': 5,
   },
 };
 
@@ -185,7 +188,7 @@ function check() {
   }
   const tocLines = fs.readFileSync(path.join(ROOT, TOC), 'utf8').split(/\r?\n/);
   const idxCompat = tocLines.findIndex((l) => /^Core\\Compat\.lua\s*$/.test(l));
-  const idxEngine = tocLines.findIndex((l) => /^Engine\.lua\s*$/.test(l));
+  const idxEngine = tocLines.findIndex((l) => /^(Core\\)?Engine\.lua\s*$/.test(l));
   if (idxCompat < 0) {
     console.error(`${TOC} 未加载 ${COMPAT_FILE}`);
     process.exit(2);

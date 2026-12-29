@@ -633,12 +633,13 @@ end
 
 loadFile(here .. "/Core/Compat.lua")
 loadFile(here .. "/Core/APLEnv.lua")
-loadFile(here .. "/Engine.lua")
-loadFile(here .. "/AuraQuery.lua")
+--[2026-12-29 M4 目录归位: 引擎三件套在 Core/, 纯数据在 Data/ (与 HuaGuDuo.toc 顺序一致)]
+loadFile(here .. "/Core/Engine.lua")
+loadFile(here .. "/Core/AuraQuery.lua")
 -- 数据模块: APL 会用到 HuaGuDuo.IsBurstBlocked / BossLibrary 等只读查询
-loadFile(here .. "/HGD_BossLibrary.lua")
-loadFile(here .. "/HGD_Mechanism.lua")
-loadFile(here .. "/HGD_BurstPolicy.lua")
+loadFile(here .. "/Data/BossLibrary.lua")
+loadFile(here .. "/Data/Mechanism.lua")
+loadFile(here .. "/Data/BurstPolicy.lua")
 
 if not (HuaGuDuo and HuaGuDuo.Engine) then
 	print("# Engine 未导出, 无法继续")
