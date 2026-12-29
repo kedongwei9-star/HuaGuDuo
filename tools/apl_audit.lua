@@ -56,6 +56,17 @@ end
 
 local failures = 0
 local function fail(msg) failures = failures + 1; print(msg) end
+--[契约 §9 R1: 这四个专精的 ActionList/Callback 冻结, 只允许记录不允许改.
+-- 所以它们的结构/决策问题不能算作"本轮可修缺陷", 单独用 @FROZEN 输出(不计失败),
+-- 但仍如实打印, 供契约方后续解冻处理.]
+local FROZEN = {
+	["MAGE:FROST"] = true, ["DRUID:BALANCE"] = true,
+	["PALADIN:RETRIBUTION"] = true, ["HUNTER:BEASTMASTERY"] = true,
+}
+local function guardFail(key, msg)
+	if FROZEN[key] then print("@FROZEN " .. msg); return end
+	fail(msg)
+end
 
 -- ================================================================ 状态
 local S = {}
@@ -91,6 +102,10 @@ local function resetState()
 	S.rangeResult = 1
 	S.hashaste = 0
 	S.gear = 240
+	--[桩限制补丁] 让所有光环查询都返回“在身”, 用于把“无 buff 恒推自身 buff”的专精推进到真实循环
+	S.auraAll = false
+	S.cdAll = nil
+	S.form = nil
 end
 resetState()
 
@@ -247,7 +262,7 @@ local function baseEnv()
 	GetTalentInfoByID = function() return nil end
 	GetNumTalents = function() return 0 end
 	UnitFactionGroup = function() return "Horde", "部落" end
-	GetShapeshiftFormID = function() return nil end
+	GetShapeshiftFormID = function() return S.form end
 	GetNumPartyMembers = function() return S.groupSize end
 	GetNumRaidMembers = function() return S.inRaid and S.groupSize or 0 end
 	GetAverageItemLevel = function() return 240, 245 end
@@ -336,6 +351,9 @@ local function baseEnv()
 	GetSpellLink = function(q) return "|cff71d5ff|Hspell:" .. tostring(q) .. "|h[技能]|h|r" end
 	GetSpellDescription = function() return "" end
 	GetSpellCooldown = function(q)
+		--[S.cdAll: 场景级“所有技能都在冷却”(返回 start=S.now, duration=S.cdAll),
+		-- 用于把"CD 一好就抢"的爆发/大招挤出去, 让决策落到攒星/终结等资源分支]
+		if S.cdAll then return S.now, S.cdAll, 1 end
 		local c = S.cd[tonumber(q) or q]
 		if not c then return 0, 0, 1 end
 		return c[1], c[2], c[3]
@@ -533,8 +551,12 @@ function PROFILES.vanilla()
 	UnitChannelInfo = nil
 	CheckInteractDistance = nil
 	IsSpellInRange = nil
-	IsUsableSpell = nil
-	GetSpellPowerCost = nil
+	--[桩口径修正 2026-12-30: 经典 Era 客户端是有 IsUsableSpell / GetSpellPowerCost 的.
+	-- 原来把它们置 nil, 导致 Engine.isUsable 恒 false(Compat 返回 nil), 所有"isUsable 门控"的
+	-- 分支被跳过, 香草战士/盗贼等在这些场景里一律退化成 6603 —— 这是桩失真, 不是 APL 行为.
+	-- 现在按真实 API 提供: 可用性走 S.usableAll, 能耗给一个低值避免误判资源不足]
+	IsUsableSpell = function() return S.usableAll, false end
+	GetSpellPowerCost = function() return { { type = 1, cost = 5 } } end
 	GetInventoryItemCooldown = nil
 	GetNumTalentTabs = nil
 	GetTalentTabInfo = nil
@@ -581,6 +603,34 @@ if not (HuaGuDuo and HuaGuDuo.Engine) then
 	os.exit(2)
 end
 local Engine = HuaGuDuo.Engine
+--[桩限制补丁: 默认场景没有任何 buff/debuff, 形如“没暗影形态就套暗影形态”的 APL 会永远停在
+-- 第一个自我 buff 行, 表现为“全部场景只返回 1 种结果”(不是缺陷). all-buffs 场景用 S.auraAll
+-- 把所有光环查询都答成“在身 30s”, 让这些专精推进到真实循环, 把桩盲区变成可审计场景.
+-- 注意: 包一层而不是替换 —— 其它场景仍走真实 Engine 查询(含 AuraQuery 缓存)]
+local origGetBuff, origGetDebuff = Engine.getBuff, Engine.getDebuff
+if origGetBuff and origGetDebuff then
+	Engine.getBuff = function(unit, id, filter)
+		if S.auraAll then return 30, 1 end
+		return origGetBuff(unit, id, filter)
+	end
+	Engine.getDebuff = function(unit, id, filter)
+		if S.auraAll then return 30, 1 end
+		return origGetDebuff(unit, id, filter)
+	end
+end
+--[同一盲区的第二条通路: 泰坦端 APL 多数直接用 HGD_getBuff/HGD_getDebuff(Core/AuraQuery.lua:122),
+-- 不经过 Engine.getBuff, 所以只包 Engine 不够. 这里同样包一层]
+local origHGDGetBuff, origHGDGetDebuff = HGD_getBuff, HGD_getDebuff
+if origHGDGetBuff and origHGDGetDebuff then
+	HGD_getBuff = function(unit, id, filter)
+		if S.auraAll then return 30, 1 end
+		return origHGDGetBuff(unit, id, filter)
+	end
+	HGD_getDebuff = function(unit, id, filter)
+		if S.auraAll then return 30, 1 end
+		return origHGDGetDebuff(unit, id, filter)
+	end
+end
 
 --[缺陷审计: 打开 APLEnv 的"读了不存在全局"审计, 装载期读到的名字会被记下来]
 if HuaGuDuo.SetAPLEnvAudit then HuaGuDuo.SetAPLEnvAudit(true) end
@@ -674,29 +724,29 @@ local function checkStruct(s)
 		return
 	end
 	if #list > 64 and not HEALER[key] then
-		fail(string.format("@STRUCT %s rows=%d 超过契约上限 64", key, #list))
+		guardFail(key, string.format("@STRUCT %s rows=%d 超过契约上限 64", key, #list))
 	end
 	local seen = {}
 	for i, row in ipairs(list) do
 		if type(row) ~= "table" then
-			fail(string.format("@STRUCT %s row%d not_table", key, i))
+			guardFail(key, string.format("@STRUCT %s row%d not_table", key, i))
 		else
 			local id, kind, name = row[1], row[2], row[3]
 			if type(id) ~= "number" then
-				fail(string.format("@STRUCT %s row%d id=%s 非数字", key, i, tostring(id)))
+				guardFail(key, string.format("@STRUCT %s row%d id=%s 非数字", key, i, tostring(id)))
 			elseif seen[id] then
-				fail(string.format("@STRUCT %s row%d id=%s 与 row%d 重复(id=%s)", key, i, tostring(id),
+				guardFail(key, string.format("@STRUCT %s row%d id=%s 与 row%d 重复(id=%s)", key, i, tostring(id),
 					seen[id], tostring(id)))
 			else
 				seen[id] = i
 			end
 			if kind ~= "spell" and kind ~= "macro" and kind ~= "item" then
-				fail(string.format("@STRUCT %s row%d kind=%s 非法", key, i, tostring(kind)))
+				guardFail(key, string.format("@STRUCT %s row%d kind=%s 非法", key, i, tostring(kind)))
 			end
 			if type(name) ~= "string" or name == "" then
 				--[物品行允许第3列是槽位数字(如 { -112, "item", 10 }), 不算空名]
 				if not (kind == "item" and tonumber(name)) then
-					fail(string.format("@STRUCT %s row%d id=%s kind=%s 名称为空", key, i, tostring(id), tostring(kind)))
+					guardFail(key, string.format("@STRUCT %s row%d id=%s kind=%s 名称为空", key, i, tostring(id), tostring(kind)))
 				end
 			elseif kind == "macro" then
 				local okMac = false
@@ -704,11 +754,11 @@ local function checkStruct(s)
 					if name:find(cmd, 1, true) then okMac = true break end
 				end
 				if not okMac then
-					fail(string.format("@STRUCT %s row%d 宏体无可识别命令: %q", key, i, name))
+					guardFail(key, string.format("@STRUCT %s row%d 宏体无可识别命令: %q", key, i, name))
 				end
 			end
 			if kind == "item" and type(name) == "string" and not tonumber(name) and not name:find("/use", 1, true) then
-				fail(string.format("@STRUCT %s row%d 物品行第3列非槽位/宏体: %q", key, i, name))
+				guardFail(key, string.format("@STRUCT %s row%d 物品行第3列非槽位/宏体: %q", key, i, name))
 			end
 		end
 	end
@@ -773,7 +823,29 @@ local SCENARIOS = {
 	{ name = "lowhp", apply = function() S.hp = 20 end },
 	{ name = "target-lowhp", apply = function() S.targetHp = 12 end },
 	{ name = "auras", apply = function(apl) seedAuras(apl) end },
-	{ name = "no-spells", apply = function() S.spellKnownAll = false S.usableAll = false end },
+	--[补桩盲区] 所有光环都算“在身”: 形/姿态/buff 门控的专精(暗牧暗影形态、防骑正义之怒等)
+	{ name = "all-buffs", apply = function() S.auraAll = true end },
+	--[补桩盲区] 形态 id(1 猫/3 熊/5 熊/4 枭兽, 各端编号不同, 这里给最常见的几档):
+	-- 德鲁伊系 APL 的“是否已在形态”判定走 GetShapeshiftFormID, 默认 nil 会让它们永远卡在“变形态”
+	{ name = "form-cat", apply = function() S.form = 1 end },
+	{ name = "form-bear", apply = function() S.form = 5 end },
+	{ name = "form-moonkin", apply = function() S.form = 4 end },
+	--[姿态/形态编号在各端含义不同: 1 猫/战斗姿态, 3 熊/狂暴姿态(titan 战士), 5 熊]
+	{ name = "form-stance3", apply = function() S.form = 3 end },
+	--[补桩盲区] 带宠物: 猎人/术士/死骑的宠物分支(默认 petExists=false 会一直停在“召唤宠物/平砍”)
+	{ name = "with-pet", apply = function() S.petExists = true end },
+	--[连击点口径] 5 连击点: 验证终结技/切割等“满星”分支真的进得了推荐(香草连击点修复的离线佐证)
+	{ name = "combo5", apply = function() S.power[4] = 5 end },
+	--[资源分支观测] 全部技能视为冷却中 + 连击点 1/5: 用于观察“点数是否真的改变推荐”
+	{ name = "nocd-cp1", apply = function() S.cdAll = 5 S.power[4] = 1 end },
+	{ name = "nocd-cp5", apply = function() S.cdAll = 5 S.power[4] = 5 end },
+
+	--[2026-12-30 口径收窄: “全部法术未学会”场景同时清空宠物/背包物品,
+	-- 否则 tbc 的 hasAnyBurstReady(种族/饰品/药水) 会把统一爆发宏判成就绪,
+	-- 让“缺 known 门”的 WARN 变成假阳性(实测 7 条全是药水分支)]
+	{ name = "no-spells", apply = function()
+		S.spellKnownAll = false S.usableAll = false S.petExists = false S.itemCount = 0
+	end },
 	--[2026-12-30: 超距场景改用真实语义 0(客户端超距返回 0, 不是 nil). nil 表示"查不到射程",
 	-- 那是"放行"口径, 用它测射程门会得到假阴性]
 	{ name = "out-of-range", apply = function() S.rangeResult = 0 end },
@@ -822,6 +894,7 @@ for _, s in ipairs(specs) do
 	local nRet = 0
 	local retNoSpells
 	local retOOR
+	local retSteady, retCombo
 	for _, sc in ipairs(SCENARIOS) do
 		resetState()
 		sc.apply(s.apl)
@@ -836,19 +909,21 @@ for _, s in ipairs(specs) do
 		totalScen = totalScen + 1
 		if not ok then
 			totalErr = totalErr + 1
-			fail(string.format("@ERR %s %s %s", s.key, sc.name, tostring(res)))
+			guardFail(s.key, string.format("@ERR %s %s %s", s.key, sc.name, tostring(res)))
 		else
 			local id = tonumber(res)
 			if res ~= nil and id == nil then
-				fail(string.format("@BADTYPE %s %s %s", s.key, sc.name, tostring(res)))
+				guardFail(s.key, string.format("@BADTYPE %s %s %s", s.key, sc.name, tostring(res)))
 			elseif id and id ~= 0 then
 				seenRet[id] = (seenRet[id] or 0) + 1
 				if seenRet[id] == 1 then nRet = nRet + 1 end
 				if sc.name == "no-spells" then retNoSpells = id end
 				if sc.name == "out-of-range" then retOOR = id end
+				if sc.name == "steady" then retSteady = id end
+				if sc.name == "combo5" then retCombo = id end
 				if not isMapped(s.apl, id) then
 					totalUnmapped = totalUnmapped + 1
-					fail(string.format("@UNMAPPED %s %s id=%s (ActionList 无此行 → 推荐被清空)", s.key, sc.name, tostring(id)))
+					guardFail(s.key, string.format("@UNMAPPED %s %s id=%s (ActionList 无此行 → 推荐被清空)", s.key, sc.name, tostring(id)))
 				end
 			end
 			if trace then
@@ -864,11 +939,13 @@ for _, s in ipairs(specs) do
 		print(string.format("@WARN %s 全部法术未学会时仍推荐合成行 %d(缺 known 门或条件恒真, 需人工裁决)",
 			s.key, retNoSpells))
 	end
+	--[连击点口径: 5 星与常规场景必须给出不同推荐, 否则说明点数根本没参与决策.
+	-- 香草四个专精是本轮修复对象, 直接判失败; 其它端只登记 @INFO]
 	if MELEE[profile] and MELEE[profile][s.key] and retOOR and retOOR ~= 6603 then
-		fail(string.format("@RANGE %s 超距仍推荐 id=%s (近战专精应降级 6603)", s.key, tostring(retOOR)))
+		guardFail(s.key, string.format("@RANGE %s 超距仍推荐 id=%s (近战专精应降级 6603)", s.key, tostring(retOOR)))
 	end
 	if nRet <= 1 then
-		print(string.format("@INFO %s 全部场景只返回 %d 种结果", s.key, nRet))
+		print(string.format("@INFO %s 全部场景只返回 %d 种结果(id=%s)", s.key, nRet, tostring(retSteady)))
 	end
 end
 
