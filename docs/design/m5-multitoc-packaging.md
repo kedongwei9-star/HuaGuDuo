@@ -86,12 +86,35 @@ APL 池段（按端裁剪，20/27/30/34）
 - `## Version`：五个完全一致且纯点分数字；
 - 头字段齐全（Title/Notes/Author/Version/SavedVariables/IconTexture/OptionalDeps）；
 - 每条路径用反斜杠、文件必须存在、同一 TOC 不重复登记；
+- **历史 SavedVariables**：代码还在读的旧全局（`LianYunDB`）必须在指定 TOC 里独立声明（见 §3.5）；
 - **一一对应**：142 个运行文件里 141 个 `.lua` 必须被兜底 TOC 登记，且被**恰好一个** flavor TOC 登记；
 - **共享段一致**：四个 flavor TOC 去掉池段后逐行等于兜底 TOC 的共享段；
 - 顺序不变量：Compat 第一、APLEnv 紧随、Loader/Importer 在所有 APL 之后、Executor 先于 UI。
 
 `Media/*.tga` 与 `Libs/LibCustomGlow-1.0/LICENSE` 属素材（靠路径引用，不进 TOC），
 校验器把它们与"可加载文件"分开统计，避免把贴图误判成"漏登记"。
+
+### 3.5 历史 SavedVariables 声明（M6 预检修复，2026-12-29）
+
+**缺陷事实**：M0 基线 Vanilla TOC 是两行 `## SavedVariables: HuaGuDuoDB` + `## SavedVariables: LianYunDB`，
+5.0.0 首版五个 TOC 都只写了 `HuaGuDuoDB`；而 `UI/UI.lua:5229` 仍读全局 `LianYunDB` 做旧存档迁移
+（`type(LianYunDB)=="table" and next(LianYunDB)~=nil` → `HuaGuDuoDB = deepCopy(LianYunDB)`）。
+TOC 未声明该全局，游戏就不会回填它，迁移分支**恒不触发** → 经典旧世老用户升级后配置丢失。
+
+**修复**（只改 TOC 与校验器，不碰业务逻辑）：
+
+| 文件 | 改动 |
+| --- | --- |
+| `HuaGuDuo_Vanilla.toc` | 增加独立一行 `## SavedVariables: LianYunDB`（与 M0 基线一字不差） |
+| `HuaGuDuo.toc`（兜底） | 同上（兜底要覆盖"未识别 flavor"的环境） |
+| `_TBC/_Wrath/_Mists.toc` | **不加**：这三端从来没有过该旧插件，不存在迁移来源；多声明只会凭空造一张空表 |
+| `tools/check_toc.py` | 新增规则：代码仍引用某历史 SV（`LEGACY_SV` 表，当前只有 `LianYunDB`）时，指定的 TOC 必须声明它，且必须**独立成行**、不得逗号合并、不得重复声明；代码已无引用时打印"可从 LEGACY_SV 移除"提示 |
+
+- 不用逗号合并（`HuaGuDuoDB,LianYunDB`）的原因：老客户端对 `## SavedVariables` 逗号列表的解析不一致，
+  基线写法是两行，保持原样风险最低；校验器对合并写法直接判失败。
+- 负向验证：删掉 Vanilla 那一行 → 报 `代码仍在读全局 LianYunDB（UI/UI.lua:5229）… 未声明`；
+  改成 `HuaGuDuoDB,LianYunDB` → 报 `必须独立成一行…不得逗号合并`。两条都能被门禁挡住。
+- 该规则在 `tools/package.py` 打包前自动执行（`check_toc.check()`），所以"打过包的"必然已过此检查。
 
 ---
 
@@ -121,7 +144,7 @@ dist/
 └── HuaGuDuo-5.0.0.zip.sha256
 ```
 
-- 连打两次（`--out /tmp/det1`、`--out /tmp/det2`）得到**相同 zip sha256**：`64ed5cf5…33ee30a`，
+- 连打两次（`--out /tmp/det1`、`--out /tmp/det2`）得到**相同 zip sha256**：`5d670ee4…8117f4`，
   清单文件逐字节相同 → 任何人都能复算自己的包与我这份是否一致。
 - 构建完自动解压复算一遍（结构断言 + 逐文件哈希对拍 + 黑名单扫描），`--verify <zip>` 可单独复跑。
 
@@ -181,7 +204,7 @@ lint 升 error 时点、节奏）在 M2–M4 已按"方案 C + 分步 + 每步�
 | --- | --- |
 | 回滚点 tag | `pre-m5` → `fe67e78cfab464e001d93918cfbb279748e16bbf`（M4 交接 HEAD） |
 | 发布 tag | `v5.0.0`（annotated，指向 M5 最终提交） |
-| 安装包 | `HuaGuDuo-5.0.0.zip`，sha256 `64ed5cf5…33ee30a` |
+| 安装包 | `HuaGuDuo-5.0.0.zip`，sha256 `5d670ee4…8117f4` |
 | 回滚包 | `HuaGuDuo-4.9.0-rollback.zip`（tag `pre-m5` 工作树 + 同一套白名单脚本） |
 | 回滚演练 | 见 [m5-rollback-drill.md](../release/m5-rollback-drill.md)（结构、语法、纪律、冒烟、逐拍逐项复跑） |
 

@@ -40,6 +40,18 @@ VERSION_RE = re.compile(r'^\d+(\.\d+)+$')
 errors = []
 notes = []
 
+# [2026-12-29 M6 预检修复] 旧版存档迁移依赖的"历史 SavedVariables"。
+# 规则：只要代码里还在读这个全局，TOC 就必须声明它（独立一行，不与其他名字逗号合并），
+# 否则游戏不会回填该全局，迁移分支恒不触发（M0 基线 Vanilla TOC 就是这么写的）。
+# 为什么只要求兜底 + Vanilla：LianYunDB 是经典旧世时代的旧插件存档，TBC/MoP/Wrath 从来没有过，
+# 不存在迁移来源；兜底 TOC 覆盖"未识别 flavor"的环境，所以也要声明。
+LEGACY_SV = {
+    'LianYunDB': {
+        'tocs': ('HuaGuDuo.toc', 'HuaGuDuo_Vanilla.toc'),
+        'why': '经典旧世旧存档迁移（UI/UI.lua 的 VARIABLES_LOADED 分支）',
+    },
+}
+
 
 def err(msg):
     errors.append(msg)
@@ -89,6 +101,48 @@ def list_runtime_files(root):
                 rel = os.path.relpath(os.path.join(dirpath, name), root)
                 out.add(rel.replace(os.sep, '\\'))
     return out
+
+
+def saved_vars(root, fn):
+    """返回 [(值, 行号)]：保留重复行，用于"独立成行 / 不逗号合并"的判定。"""
+    out = []
+    path = os.path.join(root, fn)
+    if not os.path.isfile(path):
+        return out
+    with open(path, 'rb') as f:
+        raw = f.read()
+    for lineno, line in enumerate(raw.decode('utf-8', 'replace').split('\n'), 1):
+        s = line.strip()
+        if s.lower().startswith('## savedvariables:'):
+            out.append((s.split(':', 1)[1].strip(), lineno))
+    return out
+
+
+def legacy_sv_references(root):
+    """扫运行目录的 .lua（跳过纯注释行），返回 {历史SV名: 'file:line', ...}。"""
+    hits = {}
+    for d in RUNTIME_DIRS:
+        base = os.path.join(root, d)
+        if not os.path.isdir(base):
+            continue
+        for dirpath, dirnames, filenames in os.walk(base):
+            dirnames[:] = sorted(dirnames)
+            for name in sorted(filenames):
+                if not name.endswith('.lua'):
+                    continue
+                full = os.path.join(dirpath, name)
+                rel = os.path.relpath(full, root).replace(os.sep, '/')
+                try:
+                    text = open(full, encoding='utf-8', errors='replace').read()
+                except OSError:
+                    continue
+                for lineno, line in enumerate(text.split('\n'), 1):
+                    if line.lstrip().startswith('--'):
+                        continue
+                    for sv in LEGACY_SV:
+                        if re.search(r'\b%s\b' % sv, line):
+                            hits.setdefault(sv, '%s:%d' % (rel, lineno))
+    return hits
 
 
 def check(root, quiet=False):
@@ -239,6 +293,26 @@ def check(root, quiet=False):
             err('%s: Core\\Executor.lua 必须在 APL 数据之后' % fn)
         if not (i_ui > i_exec):
             err('%s: UI\\UI.lua 必须在 Executor 之后' % fn)
+
+    # ---- 历史 SavedVariables：代码还在读 → TOC 必须独立声明（M6 预检缺陷的回归防线）
+    refs = legacy_sv_references(root)
+    for sv, spec in LEGACY_SV.items():
+        where = refs.get(sv)
+        if not where:
+            notes.append('%s 已无代码引用（可从 LEGACY_SV 与 TOC 移除）' % sv)
+            continue
+        for fn in spec['tocs']:
+            lines = saved_vars(root, fn)
+            values = [v for v, _ in lines]
+            listed = [v for v in values if sv in [x.strip() for x in v.split(',')]]
+            if not listed:
+                err('%s: 代码仍在读全局 %s（%s，%s），但 TOC 未声明 ## SavedVariables: %s'
+                    % (fn, sv, where, spec['why'], sv))
+            elif listed[0].strip() != sv:
+                err('%s: %s 必须独立成一行 ## SavedVariables: %s，不得与其它名字逗号合并（当前 %r）'
+                    % (fn, sv, sv, listed[0]))
+            elif values.count(sv) > 1:
+                err('%s: ## SavedVariables: %s 重复声明' % (fn, sv))
 
     # ---- 摘要
     if not quiet:

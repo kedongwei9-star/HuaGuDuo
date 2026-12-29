@@ -8,6 +8,11 @@
 # [2026-12-29 M5 版本 4.9.0 -> 5.0.0]: 单包多端(一套源码 + 一包四 TOC)属分发层重大变更, 按语义化版本升主版本;
 # 方案原文未规定版本号, 四个 flavor TOC 与安装包名统一 5.0.0(依据见 docs/design/m5-multitoc-packaging.md §2).
 ## SavedVariables: HuaGuDuoDB
+## SavedVariables: LianYunDB
+# [2026-12-29 M6 预检修复] 旧版迁移: UI\UI.lua 的 VARIABLES_LOADED 分支读全局 LianYunDB
+# (M0 基线 Vanilla TOC 就是这两行), 未在 TOC 声明则游戏不会回填该全局, 迁移恒不触发.
+# 独立成行、不与 HuaGuDuoDB 逗号合并: 老客户端对逗号列表的解析不一致, 保持基线写法.
+# 只有兜底与 Vanilla 声明它: TBC/MoP/Wrath 从没有过这个老插件, 不存在迁移来源.
 ## IconTexture: Interface\AddOns\HuaGuDuo\Media\HuaGuDuo.tga
 ## OptionalDeps: LibCustomGlow-1.0
 ## X-HGD-Flavor: all

@@ -70,8 +70,10 @@ python3 tools/package.py --out /tmp/m5-restore  # 重新打 5.0.0
 sha256sum /tmp/m5-final/dist/HuaGuDuo-5.0.0.zip /tmp/m5-restore/HuaGuDuo-5.0.0.zip
 ```
 
-结果：两个 5.0.0 包 sha256 **完全相同**（`64ed5cf5…33ee30a`），
+结果：两个 5.0.0 包 sha256 **完全相同**（演练时 `64ed5cf5…33ee30a`；
+M6 预检修复后重建的当前发布包为 `5d670ee4…8117f4`，同样两打一致），
 说明"回滚 → 复位 → 重新打包"不会引入差异（打包是确定性的，见设计文档 §4.3）。
+回滚包与回滚点未受这次修复影响：`HuaGuDuo-4.9.0-rollback.zip` 仍是 `93bf2f49…30aee26`。
 
 ---
 

@@ -5,6 +5,10 @@
 ## Author: 大咕咕
 ## Version: 5.0.0
 ## SavedVariables: HuaGuDuoDB
+## SavedVariables: LianYunDB
+# [2026-12-29 M6 预检修复] 经典旧世旧存档迁移: UI\UI.lua 的 VARIABLES_LOADED 分支读全局
+# LianYunDB(M0 基线 Vanilla TOC 的两行原样保留). 不声明则游戏不回填, 迁移失效.
+# 独立成行, 不与 HuaGuDuoDB 逗号合并.
 ## IconTexture: Interface\AddOns\HuaGuDuo\Media\HuaGuDuo.tga
 ## OptionalDeps: LibCustomGlow-1.0
 ## X-HGD-Flavor: Vanilla
