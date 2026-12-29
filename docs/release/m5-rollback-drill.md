@@ -111,3 +111,18 @@ git revert --no-commit a6547ed 8231de8 61567c5 8ed2d60 7ee0b15 3063893
 | 恢复后还能过门禁吗 | 能：语法 0、纪律 0、冒烟 72/74/68/55、UI 15/0、1998 条 diff=0 |
 | 回滚可逆吗 | 可逆：复位后重打 5.0.0，sha256 与发布包相同 |
 | 有没有不可逆动作 | 无：M5 全程只加文件（4 个 TOC、2 个脚本、3 个文档）+ 改 TOC 头，无删文件、无改业务 Lua |
+
+---
+
+## 5. M6 之后的回滚点（2026-12-30 补充）
+
+| 回滚目标 | 做法 | 代价 |
+| --- | --- | --- |
+| 退回 4.9.0（M5 前） | 解 `rollback/HuaGuDuo-4.9.0-rollback.zip`（143 文件 / sha256 `93bf2f49…30aee26`）替换安装目录 | 丢失 5 TOC、HUD 规范、一键驱散、语音、审计修复；存档结构向后兼容（`applyDefaults` 只补不删） |
+| 退回 `pre-m5`（`fe67e78`） | `git checkout pre-m5` 重新打包（143 文件） | 同上，但保留仓库历史 |
+| 只关特效/功能 | `hudFade=false`、`hideHud=false`、`dispelEnabled=false`（默认即关）、删四个 flavor TOC 只留兜底 | 无需回滚安装包，改动可逆 |
+| 退回集成前（`ca6e745`） | `git revert -m 1 e147677` 或 `git checkout ca6e745` 重打包（5003 文件，无合规物） | 丢 `audit/apl-bugs` 的 26 个提交修复 |
+
+- `pre-m5` / `pre-m4` / `pre-m3` / `m0-baseline-*` 本轮**未移动**；`v5.0.0` 的移动只允许在 QA 最终签字后执行。
+- readiness 补丁只动 `tools/package.py` 与发布文档，**不改变**回滚包内容（4.9.0 回滚包 sha256 仍为 `93bf2f49…`）。
+- 回滚演练的判据不变：装回滚包后语法 0 失败、纪律 0、兼容冒烟四档、1998 条逐拍 diff=0。

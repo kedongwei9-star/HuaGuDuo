@@ -51,3 +51,25 @@
 | TOC 与 `WOW_PROJECT_ID` 不一致 → APL 未挂载 | 识别错端 | 同上（兜底 TOC 装全量池，靠 Loader 挂载）；随后修 `Core/Compat.lua` 的映射 |
 | 泰坦 3.80.2 的 Interface 号变动 | 客户端升级 | 只改 `HuaGuDuo_Wrath.toc` + 兜底逗号列表 + 本表 + `check_toc.py` 的期望值 |
 | 新客户端（如未来 Forever） | 新增 flavor | 新增 `APL/<new>/` 池 → 新增 `HuaGuDuo_<New>.toc` → 更新 5 处（TOC/校验器本表/Compat 映射/Loader `SPEC_AVAIL`） → 打包 |
+
+---
+
+## 5. M6 集成后更新（2026-12-30）
+
+集成提交 `e147677`（merge `5b196b3`，84 提交）：`audit/apl-bugs` 合入 `refactor/unified`，
+`tools/` 完整、`Core/Executor.lua` BOM 已清（`bom=0`）、`tools/__pycache__` 已清并加 `.gitignore`。
+
+| 项 | Vanilla | TBC | Wrath | Mists | 兜底 |
+| --- | --- | --- | --- | --- | --- |
+| Interface | 11509 | 20506 | 38002 | 50504 | `11509,20506,38002,50504` |
+| TOC 内 .lua | 43 | 50 | 53 | 57 | 134 |
+| 兼容冒烟 | 55 / 0 | 68 / 0 | 72 / 0 | 74 / 0 | — |
+| 逐专精逐拍（对 M3 基线） | 20 专精 / 360 拍 diff=0 | 27 / 486 diff=0 | 30 / 540 diff=0 | 34 / 612 diff=0 | 111 专精 / 1998 拍 diff=0 |
+| UI 加载冒烟（`ui_smoke`） | 363 / 0 | 362 / 0 | 362 / 0 | 362 / 0 | 362 / 0 |
+| 预置存档回归（`HGD_SEED_SV=1`） | 366 / 0 | 365 / 0 | 365 / 0 | 365 / 0 | 365 / 0 |
+| 实机（M6 四端） | 待 QA 签字 | 待 QA 签字 | 待 QA 签字 | 待 QA 签字 | — |
+
+- 安装包口径：**5005 文件**（5003 运行文件 + 根级合规物 `LICENSE`、`THIRD_PARTY_NOTICES.md`），
+  五 TOC 版本 5.0.0，音频 4851 个 / 7.31 MB；`docs/ tools/ contracts/ .git/ *.ps1 *.json` 一律不进包。
+- 合规物是 readiness 补丁新增的白名单项（此前只留在仓库与发布页，M5-R4 遗留项），按文件名精确放行。
+- 兜底 TOC 仍是四端全量，因此"flavor 识别失败"只损失体积、不损失功能（回退口径见 §1 末条）。
