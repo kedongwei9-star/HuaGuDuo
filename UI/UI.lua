@@ -779,8 +779,10 @@ local function updateResBars()
     end
   end
   -- 施法条
-  local name, _, _, startTime, endTime = UnitCastingInfo("player")
-  if not name then name, _, _, startTime, endTime = UnitChannelInfo("player") end
+  --[M4 兼容层收敛: 读条/引导统一走 Compat(返回 name, spellID, startMS, endMS),
+  -- 客户端间"第几位是起始/结束时间"的差异只在 Core/Compat.lua 里处理]
+  local name, _, startTime, endTime = Compat.CastInfo("player")
+  if not name then name, _, startTime, endTime = Compat.ChannelInfo("player") end
   if name and startTime and endTime then
     castTrack:Show()
     local now = GetTime() * 1000
@@ -1279,7 +1281,7 @@ lastDisp.updatedAt = GetTime()
 --[2026-11-18 真机定位"推荐在快要按键时突然切换": /hgd recwatch 开启后, 每次可见图标变化
 -- 打印 旧→新/内部推荐/GCD/读条剩余/资源, 便于判断是APL结果变了还是显示层被改写]
 if Executor and Executor._recWatch then
-local _cEnd = select(5, UnitCastingInfo("player"))
+local _cEnd = select(4, Compat.CastInfo("player"))
 print(string.format("花咕朵[显示切换] t=%.2f %s→%s 推荐=%s GCD=%.2f 读条剩=%.2f 蓝=%s",
 GetTime(), tostring(lastDisp.id), tostring(spellID), tostring(Executor.lastSpellID),
 (HuaGuDuo.Engine and HuaGuDuo.Engine.getGCD and HuaGuDuo.Engine.getGCD() or -1) + 0,
@@ -1298,8 +1300,9 @@ elseif not isNeg then
 --[2026-11-16 重编号/不同rank: 名称/图标也按名称桥解析后的已学ID查询.
 -- 原ID不在本端DBC时 GetSpellInfo 返回nil → 技能名空白(图标仍有行贴图兜底)]
 local dispID = (Engine and Engine.resolveID and Engine.resolveID(spellID)) or spellID
-name = GetSpellInfo(dispID)
-tex = name and GetSpellTexture(dispID) or nil
+--[M4 兼容层收敛: 名称/图标取 Core/Compat 的缓存接口, 不再直调 GetSpellInfo/GetSpellTexture]
+name = Compat.SpellName(dispID)
+tex = name and Compat.SpellTexture(dispID) or nil
 end
 if not tex then tex = Executor.lastIcon end
 if not tex then tex = "Interface\\Icons\\INV_Misc_Book_01" end
@@ -1357,17 +1360,18 @@ elseif not isNeg then
 -- 会漏掉"冷却暗化"这一视觉提示(与直投校验同一类ID问题)]
 local cdIDResolved = (Engine and Engine.resolveID and Engine.resolveID(spellID)) or spellID
 cdID = cdIDResolved
-local s0, d0 = GetSpellCooldown(cdIDResolved)
+--[M4 兼容层收敛: 冷却读取走 Compat(C_Spell/旧全局/按名称三条路只在兼容层级联)]
+local s0, d0 = Compat.SpellCooldown(cdIDResolved)
 --时长>2s才算技能自身真CD(≤2s按GCD口径, 不暗化)
 if s0 and s0 > 0 and d0 and d0 > 2 and (s0 + d0 - GetTime()) > 0.1 then dimmedCD = true end
 end
-local gs, gd = GetSpellCooldown(61304)
+local gs, gd = Compat.SpellCooldown(61304)
 if gs and gs > 0 and gd and gd > 0 then
 local remG = gs + gd - GetTime()
 if remG > 0 and remG <= 2 then c1, c2 = gs, gd end
 elseif not isNeg and not (cdSlot and cdSlot > 0) then
 --[探针不可用: 退回技能CD且时长≤1.5s(近似GCD), 避免个别客户端完全无转圈]
-local s0, d0 = GetSpellCooldown(cdID or spellID)
+local s0, d0 = Compat.SpellCooldown(cdID or spellID)
 if s0 and s0 > 0 and d0 and d0 > 0 and d0 <= 1.5 then c1, c2 = s0, d0 end
 end
 --[2026-11-13 诊断: /hgd cd 读取最近一次绘制依据(复用一张表, 无每帧分配)]
@@ -3260,7 +3264,7 @@ local raw = tostring(label or "")
 local inner = raw:match("%(([^()]+)%)")
 local name = inner or raw
 if name ~= "" then
-local cn = GetSpellInfo(name)
+local cn = Compat.SpellName(name)
 if cn then return cn end
 end
 return label
@@ -3684,7 +3688,7 @@ local function rebuildSpellPop()
 local function tryTex(v)
 if v == nil then return nil end
 local numCand
-local ok, tex = pcall(GetSpellTexture, v)
+local ok, tex = pcall(Compat.SpellTexture, v)
 if ok then
 if type(tex) == "string" and tex ~= "" then return tex end
 --[若客户端本身就是 FileDataID 图标体系, 这里返回的数字是有效贴图; 先记为候选,
@@ -3693,7 +3697,7 @@ if type(tex) == "number" and tex > 0 then numCand = tex end
 end
 --[GetSpellTexture不可用时回退GetSpellInfo的图标字段(本仓口径第3返回, 但不同客户端顺序有差异,
 -- 按"含Interface的字符串"扫描前3个返回, 避免错位取值)]
-local ok2, a, b, c = pcall(GetSpellInfo, v)
+local ok2, a, b, c = pcall(Compat.SpellInfo, v)
 if ok2 then
 --[显式按下标取(不用ipairs): rank 等中间位可能是 nil, ipairs 会在 nil 处截断而漏掉图标字段]
 local arr = { a, b, c }
@@ -4465,10 +4469,10 @@ elseif msg == "cd" then
 --[2026-11-13 诊断: HUD冷却圈=GCD转圈(不画技能CD), 这里给出最近绘制与当前探针数值]
 local lcd = UI._lastCd or {}
 local id = lcd.id or (Executor and Executor.lastSpellID) or 0
-local nm = id ~= 0 and (GetSpellInfo(id) or tostring(id)) or "无推荐"
+local nm = id ~= 0 and (Compat.SpellName(id) or tostring(id)) or "无推荐"
 local nowT = GetTime()
-local gs, gd = GetSpellCooldown(61304)
-local s0, d0 = GetSpellCooldown(id)
+local gs, gd = Compat.SpellCooldown(61304)
+local s0, d0 = Compat.SpellCooldown(id)
 local function rem(s, d) if not s or not d or d <= 0 then return 0 end return math.max(0, s + d - nowT) end
 print(string.format("花咕朵[CD] 推荐=%s(%s)", tostring(nm), tostring(id)))
 print(string.format("   转圈(GCD): 最近=%.2f/%.2f 剩余=%.2f | 当前探针=%.2f/%.2f 剩余=%.2f",
@@ -4999,7 +5003,7 @@ local function recName(p)
 local row = p and recList[p]
 if row then
 local rid = tonumber(row[1]) or 0
-local g = rid > 0 and GetSpellInfo(rid) or nil
+local g = rid > 0 and Compat.SpellName(rid) or nil
 return (g or tostring(row[3] or rid)) .. "(" .. p .. ")"
 end
 return "-(" .. tostring(p) .. ")"
@@ -5045,7 +5049,7 @@ local B = {
 }
 print("花咕朵[A组判定用ID]必须真实---")
 for _, item in ipairs(A) do
-local name = GetSpellInfo(item[1])
+local name = Compat.SpellName(item[1])
 if name then
 print("花咕朵[✓] " .. item[1] .. " " .. item[2] .. " = " .. tostring(name))
 else
@@ -5054,7 +5058,7 @@ end
 end
 print("花咕朵[B组占位宏ID]预期✗(走宏执行)---")
 for _, item in ipairs(B) do
-local name = GetSpellInfo(item[1])
+local name = Compat.SpellName(item[1])
 if name then
 print("花咕朵[✓] " .. item[1] .. " " .. item[2] .. " = " .. tostring(name))
 else
@@ -5073,7 +5077,7 @@ local win = (tonumber(GetCVar("SpellQueueWindow")) or 400) / 1000
 local ok, result = pcall(APL.Callback)
 local resName = ""
 if result and result > 0 then
-resName = GetSpellInfo(result) or ("id="..result)
+resName = Compat.SpellName(result) or ("id="..result)
 elseif result and result < 0 then
 resName = "物品/宏("..result..")"
 else
@@ -5083,7 +5087,7 @@ end
 if mode == "once" or mode == "" then
 print(string.format("花咕朵[test] GCD剩=%.3f win=%.3f APL返回=%d(%s) 显示=%s",
 gcdRemain, win, result or -1, resName,
-(Executor and Executor.chanID and GetSpellInfo(Executor.chanID)) or "nil"))
+(Executor and Executor.chanID and Compat.SpellName(Executor.chanID)) or "nil"))
 
 if APL.key == "PALADIN:RETRIBUTION" then
 local ids = {
@@ -5116,10 +5120,10 @@ Engine.invalidate("cd"); Engine.invalidate("buff")
 local gcdR = Engine.getSpellCD(61304) or 0
 local ok2, res = pcall(APL.Callback)
 if res ~= lastResult then
-local nm = (res and res > 0) and (GetSpellInfo(res) or "?") or (res or "nil")
+local nm = (res and res > 0) and (Compat.SpellName(res) or "?") or (res or "nil")
 print(string.format("[%.1f] GCD=%.2f → %d(%s) 显示=%s",
 GetTime()-t0, gcdR, res or -1, nm,
-(Executor and Executor.chanID and GetSpellInfo(Executor.chanID)) or "nil"))
+(Executor and Executor.chanID and Compat.SpellName(Executor.chanID)) or "nil"))
 lastResult = res
 end
 if GetTime() - t0 >= dur then

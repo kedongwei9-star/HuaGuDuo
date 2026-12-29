@@ -58,8 +58,9 @@ function HuaGuDuo.IsBurstBlocked(unit)
     local data = byNpcID[npcID]
     if not data or not data.abilities then return false end
 
-    --[2026-11-01 本客户端 UnitCastingInfo 第8位=notInterruptible，第9位=castingSpellID（见 APL_CombatRogue 实测注释）]
-    local _, _, _, _, _, _, _, _, castSpellID = UnitCastingInfo(unit)
+    --[M4 兼容层收敛: 首领读条 ID 走 Compat.CastInfo(归一后第2位=spellID),
+    -- 不再依赖"本客户端第9位才是 castingSpellID"的取位记忆]
+    local _, castSpellID = HuaGuDuo.Compat and HuaGuDuo.Compat.CastInfo(unit) or nil
     for _, ab in ipairs(data.abilities) do
         if ab.burstBlock and ab.spellID then
             if castSpellID == ab.spellID then

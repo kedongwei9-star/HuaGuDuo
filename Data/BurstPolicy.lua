@@ -11,12 +11,11 @@ local HuaGuDuo = HuaGuDuo
 if HuaGuDuo.BurstPolicy then return HuaGuDuo.BurstPolicy end
 
 local Engine = HuaGuDuo.Engine
+--[M4 兼容层收敛: 读条/引导/光环一律走 Core/Compat, 本文件不再判 flavor 的取位差异]
+local Compat = HuaGuDuo.Compat
 local GetTime = GetTime
 local UnitExists = UnitExists
 local UnitIsDeadOrGhost = UnitIsDeadOrGhost
-local UnitBuff = UnitBuff
-local UnitCastingInfo = UnitCastingInfo
-local UnitChannelInfo = UnitChannelInfo
 local GetInventoryItemTexture = GetInventoryItemTexture
 local GetInventoryItemID = GetInventoryItemID
 
@@ -155,9 +154,10 @@ local function buffActive(idOrName, minCount)
 end
 
 --被动饰品/触发类Buff: 用装备图标匹配玩家身上的短时Buff, 避免维护一长串饰品ID.
---客户端UnitBuff字段: name, icon, count, debuffType, duration, expirationTime...
+--[M4: 光环读取走 Compat.AuraScan, 元组已归一(name, icon, count, dtype, duration, exp, ...),
+-- 下面保留 5/6 与 6/7 双档兜底只是为了不改变既有判定口径]
 local function trinketProcActive()
-    if not GetInventoryItemTexture or not UnitBuff then return false end
+    if not GetInventoryItemTexture then return false end
     local icons = {}
     for _, slot in ipairs({ 13, 14 }) do
         local tex = GetInventoryItemTexture("player", slot)
@@ -166,7 +166,7 @@ local function trinketProcActive()
     if not next(icons) then return false end
     local now = GetTime()
     for i = 1, 40 do
-        local a = { UnitBuff("player", i) }
+        local a = { Compat.AuraScan("player", i, false) }
         local name = a[1]
         if not name then break end
         if icons[a[2]] or icons[a[3]] then
@@ -331,15 +331,12 @@ end
 
 local function targetCasting(spellID)
     if not spellID or not state.unit then return false end
-    if UnitCastingInfo then
-        local _, _, _, _, _, _, _, _, sid = UnitCastingInfo(state.unit)
-        if sid == spellID then return true end
-    end
-    if UnitChannelInfo then
-        -- UnitChannelInfo 第8位=spellID(第9位是 isEmpowered); 读条(UnitCastingInfo)才是第9位
-        local _, _, _, _, _, _, _, sid = UnitChannelInfo(state.unit)
-        if sid == spellID then return true end
-    end
+    --[M4 兼容层收敛: Compat.CastInfo/ChannelInfo 已按端归一并把 spellID 放在第 2 位,
+    -- 不再在这里区分"读条第9位/引导第8位"]
+    local _, castID = Compat.CastInfo(state.unit)
+    if castID == spellID then return true end
+    local _, chanID = Compat.ChannelInfo(state.unit)
+    if chanID == spellID then return true end
     return false
 end
 

@@ -45,17 +45,15 @@ local function playerHasAura(spellID)
 end
 
 -- 首领是否正在施放/引导该技能
---[本客户端 UnitCastingInfo 第8位=notInterruptible, 第9位=castingSpellID（见 APL_CombatRogue 实测注释）]
+--[M4 兼容层收敛: 取位差异(读条第9位 / 引导第8位)只在 Core/Compat 处理, 这里用归一后的第2位 spellID]
 local function targetCasting(spellID)
   if not spellID then return false end
-  if UnitCastingInfo then
-    local ok, _, _, _, _, _, _, _, _, castID = pcall(UnitCastingInfo, "target")
-    if ok and castID == spellID then return true end
-  end
-  if UnitChannelInfo then
-    local ok, _, _, _, _, _, _, _, castID = pcall(UnitChannelInfo, "target")
-    if ok and castID == spellID then return true end
-  end
+  local Compat = H.Compat
+  if not Compat then return false end
+  local ok, _, castID = pcall(Compat.CastInfo, "target")
+  if ok and castID == spellID then return true end
+  ok, _, castID = pcall(Compat.ChannelInfo, "target")
+  if ok and castID == spellID then return true end
   return false
 end
 
@@ -216,8 +214,9 @@ function M.GetStatus()
           end
           if kind then
             local nm  -- 技能名，取不到就退化成ID
-            if GetSpellInfo then
-              local n = GetSpellInfo(ab.spellID)
+            --[M4 兼容层收敛: 技能名走 Compat.SpellName(带缓存), 不直调 GetSpellInfo]
+            if H.Compat then
+              local n = H.Compat.SpellName(ab.spellID)
               if n and n ~= "" then nm = n end
             end
             st.windows[#st.windows + 1] = {
