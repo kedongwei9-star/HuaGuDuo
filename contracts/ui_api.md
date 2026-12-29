@@ -16,11 +16,11 @@
 
 | 逻辑模块 | 真实实现路径 |
 | --- | --- |
-| 面板、设置页、主图标、队列、资源条 | `UI.lua` |
-| HUD 模块宿主 | `HGD_HudModules.lua` |
-| 发光库封装 | `HGD_Glow.lua` |
-| 贴图资源 | `HGD_*.tga`、`HuaGuDuo.tga` |
-| 数据来源 | `Executor.lua` 快照 + `Engine.*` 只读接口 |
+| 面板、设置页、主图标、队列、资源条 | `UI/UI.lua` |
+| HUD 模块宿主 | `UI/HudModules.lua` |
+| 发光库封装 | `UI/Glow.lua` |
+| 贴图资源 | `Media/HGD_*.tga`、`Media/HuaGuDuo.tga` |
+| 数据来源 | `Core/Executor.lua` 快照 + `Engine.*` 只读接口 |
 
 约定：
 
@@ -44,7 +44,7 @@ HudModules.Register("hud.mainslot", {
 })
 ```
 
-- 路径：[HGD_HudModules.lua](../HGD_HudModules.lua) `Register`。
+- 路径：[UI/HudModules.lua](../UI/HudModules.lua) `Register`。
 - 返回 `true` 表示注册成功；重复 id、非表 def、缺任一接口均返回 `false` 且不抛错。
 - `Update` 由宿主统一调度，禁止模块内部再建驱动帧。
 
@@ -152,7 +152,7 @@ HudModules.Register("hud.mainslot", {
 
 ### 4.4 跑马灯（术语映射）
 
-- 历史：跑马灯为环绕主图标的霓虹巡边，已于 2026-11-04 整体移除，改为图标四边四向资源条（见 [UI.lua](../UI.lua) `layoutResBars` 注释）。
+- 历史：跑马灯为环绕主图标的霓虹巡边，已于 2026-11-04 整体移除，改为图标四边四向资源条（见 [UI/UI.lua](../UI/UI.lua) `layoutResBars` 注释）。
 - 现行契约中「跑马灯」= 四边资源条轨道 + 高亮，数据源与 §4.3 相同。
 - 如需恢复巡边效果：必须提 RFC，说明渲染开销与可关闭开关，且默认关闭。
 
@@ -195,7 +195,7 @@ UI 主图标刷新(同拍或下一拍)
 ## 7. 红线约束
 
 1. 四专精冻结：UI 不得为「让某专精看起来更好」改动四个冻结 APL 文件。
-2. 禁区注释：UI 不得触碰 [Executor.lua](../Executor.lua) 顶部 1–5 条释放层禁区。
+2. 禁区注释：UI 不得触碰 [Core/Executor.lua](../Core/Executor.lua) 顶部 1–5 条释放层禁区。
 3. 性能预算：0.08s 节拍总耗时 ≤ 0.5 ms；面板隐藏必须停表。
 4. 只推荐不代打：UI 不得模拟点击、不得调用 `CastSpellByName`、不得自动选目标。
 

@@ -32,14 +32,14 @@
 | --- | --- | --- |
 | L1 | **四客户端核心收敛**：目前 `main` 与三个 `client/*` 的核心文件是四条独立演进线（TOC、核心文件、APL 集合都不同） | 目标是一套核心按 `WOW_PROJECT_ID` 运行时分支；前提是先有跨端回归手段，否则仍是硬覆盖风险 |
 | L2 | **性能基线可复现**：`contracts/engine_api.md` §7.2 定了 P95 ≤ 0.3 ms 等预算 | 需要一个可重复的测量脚本（`/hgd` 已有 `rec`、`status` 等诊断命令可作数据源） |
-| L3 | **首领战时间轴数据众包**：`HGD_BossLibrary.lua` 是纯数据表 | 需要定义数据格式与提交校验方式，按首领拆分认领 |
+| L3 | **首领战时间轴数据众包**：`Data/BossLibrary.lua` 是纯数据表 | 需要定义数据格式与提交校验方式，按首领拆分认领 |
 | L4 | **APL 编辑器的跨端统一**：MoP 分支有 `HGD_APLEditor.lua` / `HGD_APLUtil.lua`，`main` 没有 | 与 L1 绑定，先解决核心收敛 |
 
 ## 明确不做
 
 - **不代打**：不自动施法、不自动选目标、不自动移动。所有施放必须由玩家的硬件点击经安全信道触发（`contracts/engine_api.md` §7.1 R4）。
 - **不联网**：插件侧零网络请求，采集只落本地 SavedVariables。
-- **不碰释放层禁区**：`Executor.lua` 顶部 1–5 条不受理任何"优化"PR（见 `contracts/engine_api.md` §7.3）。
+- **不碰释放层禁区**：`Core/Executor.lua` 顶部 1–5 条不受理任何"优化"PR（见 `contracts/engine_api.md` §7.3）。
 - **不做一键覆盖四端**：不接受"用 `main` 覆盖所有客户端目录"的同步方案。
 
 ## 这份路线图怎么维护

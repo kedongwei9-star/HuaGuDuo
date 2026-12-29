@@ -69,18 +69,15 @@
 | 路径 | 内容 |
 | --- | --- |
 | `HuaGuDuo.toc` | 接口号、版本、加载顺序 |
-| `Engine.lua` | 状态机、事件驱动、主循环调度 |
-| `AuraQuery.lua` | 光环 / 单位快照查询与缓存 |
-| `Executor.lua` | 动作执行、序列推进、安全按钮 |
-| `APL_*.lua` | 30 个专精的循环数据（一个专精一个文件） |
-| `APL_Loader.lua` / `APL_Importer.lua` / `APL_ImportDecode.lua` | 循环装载、导入导出、字符串编解码 |
-| `HGD_BossLibrary.lua` | 首领战时间轴与阶段数据（纯数据） |
-| `HGD_BurstPolicy.lua` / `HGD_Mechanism.lua` | 爆发判定、机制判定 |
-| `UI.lua` / `HGD_HudModules.lua` / `HGD_Glow.lua` | 主界面、HUD 模块、高亮表现 |
+| `Core\` | `Compat.lua`（跨端兼容层，最先加载）、`APLEnv.lua`（APL 运行环境）、`Engine.lua`、`AuraQuery.lua`、`Executor.lua` |
+| `Data\` | `BossLibrary.lua`（首领时间轴）、`BurstPolicy.lua` / `Mechanism.lua`（爆发与机制判定），均为纯数据/只读判定 |
+| `APL\` | `APL_Loader.lua` / `APL_Importer.lua` / `APL_ImportDecode.lua` 三个入口 + 按客户端分池的专精循环数据 |
+| `APL\titan\` `APL\mop\` `APL\tbc\` `APL\vanilla\` | 四端各自的 `APL_<职业><专精>.lua`（一专精一文件，装载器只挂本端那一池） |
+| `UI\` | `UI.lua` 主面板与设置页、`HudModules.lua` HUD 模块宿主、`Glow.lua` 高亮封装 |
+| `Media\` | 面板与 HUD 贴图（九宫格窗框、蚀刻边框、徽记、图标 logo） |
 | `Libs\` | 内嵌第三方库（LibStub / LibCustomGlow-1.0） |
 | `contracts\` | 引擎 / UI / APL / 遥测接口契约 |
-| `tools\` | API 静态检查与事实库构建脚本（Node.js） |
-| `*.tga` | 面板与 HUD 素材 |
+| `tools\` | API 静态检查、兼容层冒烟、核心/APL 逐拍对拍、UI 加载冒烟脚本 |
 | `LICENSE` / `THIRD_PARTY_NOTICES.md` | 许可证与第三方组件声明 |
 | `CONTRIBUTING.md` / `DEVELOPMENT.md` / `ROADMAP.md` / `SPEC_OWNERS.md` | 贡献流程、开发指南、路线图、专精认领表 |
 

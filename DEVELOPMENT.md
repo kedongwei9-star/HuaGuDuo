@@ -46,20 +46,27 @@ Copy-Item sync.config.example.ps1 sync.config.ps1   # 填 $ClientDirs 里的四�
 
 ## 3. 目录与模块职责（main）
 
+> [2026-12-29 M4 目录归位] 发布包内的代码已按方案 §5 分层：`Core/`（兼容层与引擎）、`Data/`（纯数据）、
+> `APL/`（循环数据，按客户端分池）、`UI/`（表现层）、`Media/`（贴图）。**只改了路径与文件名，
+> 全局名（`HuaGuDuo.Engine` 等）和加载相对顺序完全不变**；下文表格已同步新路径。
+
 | 路径 | 职责 | 什么时候要动 |
 | --- | --- | --- |
 | `HuaGuDuo.toc` | Interface 号、版本号、**加载顺序** | 新增任何 `.lua` 都要加一行；顺序不许随意调整 |
-| `Engine.lua` | 冷却/光环/资源/目标读取，帧内缓存（`beginFrame` / `invalidate` / `getCacheEpoch`） | 要新增"读客户端状态"的能力时；不写职业逻辑 |
-| `AuraQuery.lua` | 光环与单位快照查询、索引缓存 | 光环查询方式要改时（业务文件不直接调 `UnitAura`） |
-| `HGD_BossLibrary.lua` | 首领战时间轴与阶段数据 | 纯数据表，补首领时 |
-| `HGD_Mechanism.lua` | 机制判定（可打断、需躲避等） | 机制规则调整 |
-| `HGD_BurstPolicy.lua` | 爆发判定策略与冷却时间线 | 爆发阈值调整 |
-| `APL_<Class><Spec>.lua` | **一个专精一个文件**：循环优先级与条件 | 绝大多数"技能推荐不对"的修复都在这里，见 §5 |
-| `APL_Loader.lua` | 专精识别（天赋页点数 + 特征技能指纹）、APL 挂载、爆发/决策项注册表 | 新增专精、新增爆发项或决策开关 |
-| `APL_Importer.lua` / `APL_ImportDecode.lua` | 外部 APL 导入：解码 + 沙箱执行 | 导入格式变更（须同步 `contracts/apl_schema.md`） |
-| `Executor.lua` | 求值、推荐快照、安全按钮载荷、施放配对 | **顶部 1–5 条禁区不得改动**，见 §5.6 |
-| `UI.lua` | 主面板、决策/爆发勾选、斜杠命令与诊断输出 | 只做展示与开关，不写职业判断 |
-| `HGD_HudModules.lua` / `HGD_Glow.lua` | HUD 模块、高亮表现 | 纯表现层 |
+| `Core/Compat.lua` | 跨端兼容层：flavor 检测、统一 API、能力降级、面板材质档 | 只有客户端 API 差异才写这里，禁止散落到业务文件 |
+| `Core/APLEnv.lua` | APL 运行环境：按 flavor 的注册池 + 缺失 API 桥接（不写 `_G`） | APL 数据要用到某端缺失的全局时 |
+| `Core/Engine.lua` | 冷却/光环/资源/目标读取，帧内缓存（`beginFrame` / `invalidate` / `getCacheEpoch`） | 要新增"读客户端状态"的能力时；不写职业逻辑 |
+| `Core/AuraQuery.lua` | 光环与单位快照查询、索引缓存 | 光环查询方式要改时（业务文件不直接调 `UnitAura`） |
+| `Data/BossLibrary.lua` | 首领战时间轴与阶段数据 | 纯数据表，补首领时 |
+| `Data/Mechanism.lua` | 机制判定（可打断、需躲避等） | 机制规则调整 |
+| `Data/BurstPolicy.lua` | 爆发判定策略与冷却时间线 | 爆发阈值调整 |
+| `APL/<flavor>/APL_<Class><Spec>.lua` | **一个专精一个文件**：循环优先级与条件 | 绝大多数"技能推荐不对"的修复都在这里，见 §5 |
+| `APL/APL_Loader.lua` | 专精识别（天赋页点数 + 特征技能指纹）、APL 挂载、爆发/决策项注册表 | 新增专精、新增爆发项或决策开关 |
+| `APL/APL_Importer.lua` / `APL/APL_ImportDecode.lua` | 外部 APL 导入：解码 + 沙箱执行 | 导入格式变更（须同步 `contracts/apl_schema.md`） |
+| `Core/Executor.lua` | 求值、推荐快照、安全按钮载荷、施放配对 | **顶部 1–5 条禁区不得改动**，见 §5.6 |
+| `UI/UI.lua` | 主面板、决策/爆发勾选、斜杠命令与诊断输出 | 只做展示与开关，不写职业判断 |
+| `UI/HudModules.lua` / `UI/Glow.lua` | HUD 模块宿主、高亮表现 | 纯表现层 |
+| `Media/*.tga` | 九宫格窗框 / 蚀刻边框 / 徽记 / logo | 换皮肤素材；新增素材要同时登记 `Compat.Media.Files` |
 | `Libs/LibStub`、`Libs/LibCustomGlow-1.0` | 内嵌第三方库 | **只读**，升级整份替换并在 PR 说明版本 |
 | `contracts/*.md` | 引擎/UI/APL/遥测接口契约 | 改接口先改契约再改代码 |
 | `tools/*.js`、`tools/*.lua` | API 事实库构建与静态检查 | 工具自身能力的改动 |
@@ -206,11 +213,12 @@ COMPAT_PROFILE=tbc     lua tools/compat_smoke.lua
 COMPAT_PROFILE=vanilla lua tools/compat_smoke.lua
 
 # 3) 核心层逐拍对拍：统一版 vs M0 基线（泰坦桩 diff 必须为 0）
+#    基线取自 m0 标签的根目录平铺布局；统一版读 Core/ 下的新路径
 git show m0-baseline-main:Engine.lua     > /tmp/hgd-baseline/Engine.lua
 git show m0-baseline-main:AuraQuery.lua  > /tmp/hgd-baseline/AuraQuery.lua
 HGD_BASE=/tmp/hgd-baseline ENGINE_IMPL=baseline COMPAT_PROFILE=titan lua tools/core_ticks.lua > /tmp/base.txt
 ENGINE_IMPL=unified COMPAT_PROFILE=titan lua tools/core_ticks.lua > /tmp/new.txt
-diff /tmp/base.txt /tmp/new.txt
+diff <(tail -n +2 /tmp/base.txt) <(tail -n +2 /tmp/new.txt)   # 第 1 行 impl= 标记不计
 
 # 另三档只验证"能加载 + 每拍无 ERR"（基线在这三档依赖旧全局，本就跑不起来）
 ENGINE_IMPL=unified COMPAT_PROFILE=mop lua tools/core_ticks.lua
@@ -245,6 +253,24 @@ diff /tmp/base-titan.txt /tmp/new-titan.txt   # 必须为空
 - `APL_ONLY=MAGE:FROST` 可只跑一个专精；`APL_DEBUG=1` 额外打印每个专精的 ActionList 行数。
 - 桩里的 `GetSpellInfo` 取位、光环元组布局与 `core_ticks.lua` 同口径；改桩等于改结论。
 - Lua 5.4 没有 `setfenv`，脚本内置了 `debug.setupvalue` 等价实现，仅为离线对拍服务。
+
+### 6.5 表现层加载冒烟（M4 起）
+
+改动 `UI/`、`Media/`、`Core/Compat.lua` 的材质档或 TOC 顺序后必跑：它按 `HuaGuDuo.toc`
+的真实顺序把整套插件（含 Libs 与全部 APL）加载一遍，再派发
+`ADDON_LOADED` / `VARIABLES_LOADED` / `PLAYER_LOGIN` / `PLAYER_ENTERING_WORLD`
+与 `/hgd` 的空参（打开设置面板，会构建全部页签）/`diag`/`status`/`test`/`cd`。
+
+```bash
+COMPAT_PROFILE=titan lua tools/ui_smoke.lua        # 桩模拟泰坦 38002（无 C_* 命名空间，最难档）
+UI_SMOKE_VERBOSE=1 COMPAT_PROFILE=titan lua tools/ui_smoke.lua   # 逐文件打印加载结果
+```
+
+- 控件是宽容 mock（任何方法可调、取尺寸返回数值），所以它**只挡 nil 调用 / 字段错位 /
+  兼容层签名不匹配**这类会真机报错的问题，挡不住"显示错位"这类纯视觉问题——那仍然只能靠 §7 实机。
+- `GetTexture` 恒返回 nil，等价于"没装高清图标包"，`HuaGuDuo.hdIcon` 的高清映射自动关闭。
+- 缺全局时脚本会直接报 `attempt to call a nil value (global 'Xxx')`：要么是真 bug，要么是桩缺 API，
+  两种情况都要在 PR 里写清楚是哪一种。
 
 ## 7. 木桩测试流程（必须实机）
 

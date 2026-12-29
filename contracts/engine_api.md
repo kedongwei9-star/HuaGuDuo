@@ -16,12 +16,12 @@
 
 | 逻辑模块 | 真实实现路径 |
 | --- | --- |
-| 状态读取与缓存 | `Engine.lua` |
-| 求值、推荐快照、队列 | `Executor.lua` |
-| 光环索引与查询 | `AuraQuery.lua` |
+| 状态读取与缓存 | `Core/Engine.lua` |
+| 求值、推荐快照、队列 | `Core/Executor.lua` |
+| 光环索引与查询 | `Core/AuraQuery.lua` |
 | APL 装载与专精切换 | `APL/APL_Loader.lua` |
-| 爆发策略 | `HGD_BurstPolicy.lua` |
-| 首领 / 机制数据 | `HGD_BossLibrary.lua`、`HGD_Mechanism.lua` |
+| 爆发策略 | `Data/BurstPolicy.lua` |
+| 首领 / 机制数据 | `Data/BossLibrary.lua`、`Data/Mechanism.lua` |
 | 对外命名空间 | `HuaGuDuo.Engine`、`HuaGuDuo.Executor`、`HuaGuDuo.APL` |
 
 约定：
@@ -39,7 +39,7 @@ local spellID, icon = Executor.getNextSpell()
 ```
 
 - 语义：以当前推荐为基准，屏蔽该行后重新求值，返回「下一个该按的技能」。
-- 实现路径：[Executor.lua](../Executor.lua) `getNextSpell`。
+- 实现路径：[Core/Executor.lua](../Core/Executor.lua) `getNextSpell`。
 - 返回 `nil` 表示无后继或 APL 未就绪，调用方不得视为错误。
 
 | 返回值 | 类型 | 说明 |
@@ -87,7 +87,7 @@ local chain = Executor.getRecommendationChain(3)
 
 ## 2. 战斗状态读取
 
-所有接口位于 `HuaGuDuo.Engine`，路径 [Engine.lua](../Engine.lua)。
+所有接口位于 `HuaGuDuo.Engine`，路径 [Core/Engine.lua](../Core/Engine.lua)。
 
 ### 2.1 冷却与公共 CD
 
@@ -246,7 +246,7 @@ Executor OnUpdate  ── throttleInterval / idleEvalFloor ──► updateRecom
 | 编号 | 红线 | 判定方式 |
 | --- | --- | --- |
 | R1 | 四专精冻结 | `APL_FrostMage.lua`、`APL_BalanceDruid.lua`、`APL_RetPaladin.lua`、`APL_BMHunter.lua` 变更需 RFC + 双签 |
-| R2 | 禁区注释 | [Executor.lua](../Executor.lua) 顶部 1–5 条禁区不得改动 |
+| R2 | 禁区注释 | [Core/Executor.lua](../Core/Executor.lua) 顶部 1–5 条禁区不得改动 |
 | R3 | 性能预算 | 见 §7.2，QA 每轮回归 |
 | R4 | 只推荐不代打 | 禁止自动施法、自动选目标、自动移动；施放必须由玩家硬件点击触发 |
 

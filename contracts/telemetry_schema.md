@@ -15,7 +15,7 @@
 - 目标：在真实客户端闭环采集「推荐 → 点击 → 施放」链路，支撑 CPS、失败归因、推荐命中率分析。
 - 边界：只采集本插件自身行为；不采集聊天、队友、公会、坐标、账号标识。
 - 存储：仅本地 SavedVariables，无自动上传、无网络请求。
-- 现状映射：仓库尚无 `telemetry/` 目录。采集实现暂落在 `HuaGuDuoDB` 采集段与 [UI.lua](../UI.lua) 既有调试采集（`/hgd env`、`HuaGuDuoDB.envReport`）。新建 `telemetry/` 目录需 RFC。
+- 现状映射：仓库尚无 `telemetry/` 目录。采集实现暂落在 `HuaGuDuoDB` 采集段与 [UI/UI.lua](../UI/UI.lua) 既有调试采集（`/hgd env`、`HuaGuDuoDB.envReport`）。新建 `telemetry/` 目录需 RFC。
 
 ## 1. 事件类型
 

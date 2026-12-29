@@ -24,7 +24,7 @@
 - [ ] **加载顺序**：新增文件已写进 `HuaGuDuo.toc`，且没有随意调整顺序
 - [ ] **APL 改动**（如涉及）：只动本专精文件，`key` 与 `HuaGuDuo.APLs[CLASS][SPEC]` 仍一致，平砍兜底仍在最后一行
 - [ ] **冻结项**（如涉及）：未触碰 `APL_FrostMage.lua` / `APL_BalanceDruid.lua` / `APL_RetPaladin.lua` / `APL_BMHunter.lua`；确需改动已走 RFC + 双签
-- [ ] **释放层禁区**：未改动 `Executor.lua` 顶部 1–5 条禁区
+- [ ] **释放层禁区**：未改动 `Core/Executor.lua` 顶部 1–5 条禁区
 - [ ] **清理**：无临时 `print`、无注释掉的死代码、无本机绝对路径、无密钥
 - [ ] **专精归属**：如新增/删除专精，已同步 `SPEC_OWNERS.md`
 
