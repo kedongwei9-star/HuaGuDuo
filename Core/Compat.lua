@@ -33,7 +33,9 @@ HuaGuDuo.Compat = Compat
 -- 接口面版本: 新增函数 +1, 改返回结构/语义 +1 并写明迁移
 -- v2 (M2): 新增 SpellInRange / SpellPowerCost / IsUsable / CheckInteractDistance /
 --          WithCooldownMask; SpellCooldown 支持求值期屏蔽
-Compat.VERSION = 2
+-- v3 (M2): SpellCastTime 改为每次直查(不缓存读条时间, 避免急速档位被固化);
+--          SpellInfo 缓存行为不变(名字/图标/射程/ID)
+Compat.VERSION = 3
 
 -- ============================================================
 -- §0 原始 API 快照
@@ -292,15 +294,11 @@ local GetSpellTextureNS = C_Spell and C_Spell.GetSpellTexture
 local GetSpellCooldownNS = C_Spell and C_Spell.GetSpellCooldown
 local GetSpellChargesNS = C_Spell and C_Spell.GetSpellCharges
 
-function Compat.SpellInfo(query)
+-- 直接向客户端查一次(不缓存): 名字/图标/读条/射程/ID。
+-- 布局识别与 M1 一致: 现代命名空间返回表; 旧全局第 2 位是图标路径=无 rank 布局,
+-- 第 2 位是 rank 串=标准 rank 布局(图标在第 3 位)。
+local function querySpellInfo(query)
 	if query == nil then return nil end
-	local key = tostring(query)
-	local c = infoCache[key]
-	if c ~= nil then
-		if c == false then return nil end
-		return c.name, c.icon, c.castTime, c.minRange, c.maxRange, c.spellID
-	end
-
 	local name, icon, castTime, minRange, maxRange, spellID
 	if GetSpellInfoNS then
 		local ok, info = pcall(GetSpellInfoNS, query)
@@ -318,7 +316,6 @@ function Compat.SpellInfo(query)
 		local ok, a, b, c2, d, e, f, g = pcall(rawGetSpellInfo, query)
 		if ok and a then
 			name = a
-			--[布局识别: 第 2 位是图标路径=无 rank 布局; 否则第 3 位是图标(标准 rank 布局)]
 			if type(b) == "string" and b:find("Interface\\", 1, true) then
 				icon, castTime, minRange, maxRange, spellID = b, c2, d, e, f
 			else
@@ -326,7 +323,20 @@ function Compat.SpellInfo(query)
 			end
 		end
 	end
+	if not name then return nil end
+	return name, icon, castTime, minRange, maxRange, spellID
+end
 
+function Compat.SpellInfo(query)
+	if query == nil then return nil end
+	local key = tostring(query)
+	local c = infoCache[key]
+	if c ~= nil then
+		if c == false then return nil end
+		return c.name, c.icon, c.castTime, c.minRange, c.maxRange, c.spellID
+	end
+
+	local name, icon, castTime, minRange, maxRange, spellID = querySpellInfo(query)
 	if not name then
 		infoCache[key] = false
 		return nil
@@ -352,9 +362,11 @@ function Compat.SpellIcon(query)
 	return icon
 end
 
--- 读条时间(秒), 客户端返回值已含天赋/急速修正
+-- 读条时间(秒)。不缓存: Engine 的真机校准记录(2026-10-15)显示本客户端 GetSpellInfo 的
+-- castTime 会随天赋/急速变化, 缓存会把某一急速档位的读数固化; 调用点只有读条判定与治疗 watch,
+-- 频率低, 每次直查的成本可忽略。静态字段(名字/图标/射程)仍走 SpellInfo 缓存。
 function Compat.SpellCastTime(query)
-	local _, _, ms = Compat.SpellInfo(query)
+	local _, _, ms = querySpellInfo(query)
 	ms = tonumber(ms) or 0
 	if ms <= 0 then return 0 end
 	return ms / 1000

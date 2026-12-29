@@ -16,9 +16,8 @@ local rawInEncounter = IsEncounterInProgress
 
 local Engine = {}
 
-local UnitBuff = UnitBuff
+--[M2: 跨端差异的取数一律经 Compat; 本文件不再持有 UnitBuff/GetSpellInfo 这类原始 API 别名]
 local GetTime = GetTime
-local GetSpellInfo = GetSpellInfo
 local UnitExists = UnitExists
 local UnitHealth = UnitHealth
 local UnitHealthMax = UnitHealthMax
@@ -243,9 +242,10 @@ end
 function Engine.getCastTime(id)
 --[2026-11-18 重编号/不同rank: 先解析成已学ID再取读条时间, 否则原ID不在DBC时返回0(被当成瞬发)]
 local rid = (Engine.resolveID and Engine.resolveID(id)) or id
-local _,_,_,ct = GetSpellInfo(rid)
-if not ct or ct <= 0 then return 0 end
-return ct / 1000
+--[M2: 读条时间经 Compat.SpellCastTime 取客户端原始口径(已含天赋/急速修正, 不再做急速除法)]
+local ct = Compat.SpellCastTime(rid)
+if ct <= 0 then return 0 end
+return ct
 end
 
 local function hasOnUseSpell(itemID)
@@ -424,12 +424,12 @@ local spellNormNameCache = {}
 local function getSpellNameCached(auraID)
 local n = spellNameCache[auraID]
 if n ~= nil then return n end
-n = GetSpellInfo(auraID)
+n = Compat.SpellName(auraID)
 --[2026-11-18 重编号/不同rank: 原ID不在本端DBC时, 按名称桥解析成已学ID再取名,
 -- 保证 findAura 的"按名匹配"仍然生效(否则只能按ID匹配, 重编号光环永远查不到)]
 if not n and type(auraID) == "number" and auraID > 0 then
 local rid = Engine.resolveID and Engine.resolveID(auraID)
-if rid and rid ~= auraID then n = GetSpellInfo(rid) end
+if rid and rid ~= auraID then n = Compat.SpellName(rid) end
 end
 spellNameCache[auraID] = n or false
 return n
@@ -547,9 +547,9 @@ if not id or id <= 0 then return nil end
 if id == 6603 then return id end
 if id >= 8000000 then return id end
 if not Engine.aliasEnabled then
---[M1 例外: 此处必须直调旧全局——resolveID 被 isSpellKnown 调用, 走 Compat.SpellIsKnown 会递归。
--- 别名表关闭(Engine.aliasEnabled=false)是显式回滚路径, 只在旧内核上使用]
-return IsSpellKnown(id) and id or nil
+--[M1 例外: 别名表关闭是显式回滚路径(只在旧内核使用). M2: 改走 Compat.SpellIsKnown,
+-- 该函数首选 rawIsSpellKnown, 旧内核结果与直调完全一致, 且不回调 Engine(无递归)]
+return Compat.SpellIsKnown(id) and id or nil
 end
 local cached = aliasCache[id]
 if cached ~= nil then
@@ -557,12 +557,12 @@ if cached == false then return nil end
 return cached
 end
 local resolved = nil
-if IsSpellKnown(id) then
+if Compat.SpellIsKnown(id) then
 resolved = id
-elseif ALIAS_PET_IDS[id] and UnitExists("pet") and GetSpellInfo(id) then
+elseif ALIAS_PET_IDS[id] and UnitExists("pet") and Compat.SpellName(id) then
 resolved = id
 else
-local nm = GetSpellInfo(id)
+local nm = Compat.SpellName(id)
 if nm and aliasNames[nm] then resolved = aliasNames[nm] end
 end
 aliasCache[id] = resolved or false
@@ -668,8 +668,10 @@ end
 -- 约60%+)不校验资源, APL 返回的"法力/怒气/能量不足"技能照样被推荐, 点击即 power fizzle
 -- (全量回归 power 失败 5034 次的主因之一). IsUsableSpell 只看资源/形态, 与 GCD 无关,
 -- GCD 期间校验同样准确. 不可用时由 Executor 退到 6603 死区兜底, 不再推荐按不出的技能]
-local ok2, usable = pcall(IsUsableSpell, Engine.resolveID(id) or id)
-if ok2 and not usable then return false end
+--[M2: 资源/形态校验经 Compat.IsUsable(旧全局优先 → C_Spell.IsSpellUsable; 两端都没有时返回 nil,
+-- 按"就绪放行"处理, 与改动前 pcall 失败即放行的口径一致)]
+local usable = Compat.IsUsable(Engine.resolveID(id) or id)
+if usable == false then return false end
 return true
 end
 
@@ -692,14 +694,16 @@ if not id or id == 0 then return true end
 if id == 6603 or id < 0 or id >= 8000000 then return true end
 --[2026-10-25 C1修复: 统一走resolveID名称桥——泰坦重编号/低rank技能原ID直接IsUsableSpell
 -- 会返回不可用(未学会原ID), 与canUse的isKnownSpell口径对齐, 避免同一技能两处结论相反]
-local ok, usable = pcall(IsUsableSpell, Engine.resolveID(id) or id)
-return ok and usable or false
+--[M2: 经 Compat.IsUsable 取客户端口径; 该端没有可用接口时 Compat 返回 nil, 此处按"不可用"处理,
+-- 与改动前 "pcall 失败 → false" 的返回值一致]
+return Compat.IsUsable(Engine.resolveID(id) or id) == true
 end
 
 function Engine.hasSeal(unit)
 if not UnitExists(unit) then return false end
 for i=1, 200 do
-local name = UnitBuff(unit, i)
+--[M2: 光环取数经 Compat.AuraScan(原生 UnitBuff/UnitDebuff 优先, 缺该全局的端自动降级)]
+local name = Compat.AuraScan(unit, i, false)
 if not name then break end
 if name:find("Seal") or name:find("圣印") then return true end
 end
@@ -839,8 +843,10 @@ if UnitExists(unitid) and UnitCanAttack("player", unitid) and not UnitIsDead(uni
 local guid = UnitGUID(unitid)
 if guid and not counted[guid] then
 local inRange = false
-if CheckInteractDistance then
-inRange = CheckInteractDistance(unitid, distIndex)
+--[M2: 单档距离探测经 Compat.CheckInteractDistance; 该端没有该 API 时返回 nil, 视为不在范围,
+-- 不再在业务层写 "if CheckInteractDistance then" 这类能力探测]
+if Compat.CheckInteractDistance(unitid, distIndex) then
+inRange = true
 end
 if inRange then
 counted[guid] = true
@@ -880,7 +886,7 @@ local parts = {}
 for _, id in ipairs(RACIAL_BURST_IDS) do
 --[M1: 已学判定改走 Compat.SpellIsKnown(旧全局优先, 泰坦端结果不变; 无 IsSpellKnown 的端走命名空间)]
 if Compat.SpellIsKnown(id) then
-local name = GetSpellInfo(id)
+local name = Compat.SpellName(id)
 if name then table.insert(parts, "/cast " .. name) end
 end
 end
@@ -1057,9 +1063,9 @@ and bit.band(affil, COMBATLOG_OBJECT_AFFILIATION_RAID) == 0 then return end
 end
 --[2026-10-20 P1修复: 原第18位取castTime, 但retail/WotLK的CLEU SPELL_CAST_START负载
 -- 仅spellId/spellName/spellSchool三项, castTime恒为nil→dur恒走2.0兜底(大治疗watch偏短,
--- 快速治疗watch偏长). 改用GetSpellInfo取该法术读条时间(ms), 取不到再兜底2.0]
-local ct = select(4, GetSpellInfo(spellId))
-local dur = (ct and ct > 0 and ct / 1000) or 2.0
+-- 快速治疗watch偏长). 改用客户端读条时间(秒), 取不到再兜底2.0]
+local cts = Compat.SpellCastTime(spellId)
+local dur = (cts > 0 and cts) or 2.0
 healWatch[destGUID] = GetTime() + dur + HEAL_WATCH_PAD
 end)
 end

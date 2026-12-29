@@ -18,12 +18,9 @@ if not Engine then return end
 -- 统一由 Core/Compat.AuraRaw 提供, 本文件只做索引缓存与匹配]
 local Compat = HuaGuDuo.Compat
 if not Compat then return end
-local UnitAura = Compat.AuraRaw
+local AuraRaw = Compat.AuraRaw
 
-local UnitBuff = UnitBuff
-local UnitDebuff = UnitDebuff
 local UnitExists = UnitExists
-local GetSpellInfo = GetSpellInfo
 
 --[核心桥接: APL 模块只认 HGD_* 全局, 实际转发到 Engine 内部实现]
 --[2026-11-18 61304(GCD探针)处理: 与4.4完全同口径——直接取客户端返回值, 只做合理性钳制.
@@ -70,7 +67,8 @@ wipe(nameCdCache)
 end
 local rem = nameCdCache[name]
 if rem == nil then
-local start, duration = GetSpellCooldown(name)
+--[M2: 名称口径冷却经 Compat.SpellCooldown(现代命名空间 → 旧全局级联), 返回口径不变]
+local start, duration = Compat.SpellCooldown(name)
 rem = 0
 if start and start ~= 0 then rem = math.max(0, start + duration - GetTime()) end
 nameCdCache[name] = rem
@@ -93,7 +91,8 @@ HGD_canAfford = function(id)
 --[2026-11-16 重编号/不同rank: 客户端对未知ID的 GetSpellPowerCost 返回空 → 资源门被跳过,
 -- 推荐出资源不足的技能. 按名称桥解析成本角色已学ID再查(已知ID原样直通)]
 local costID = (Engine.resolveID and Engine.resolveID(id)) or id
-local costs = GetSpellPowerCost(costID)
+--[M2: 资源成本经 Compat.SpellPowerCost(无该接口/查不到返回 nil, 按"无成本"放行)]
+local costs = Compat.SpellPowerCost(costID)
 if not costs or #costs == 0 then return true end
 -- 预扣正在施法/引导的法术成本(它在execAt才扣, APL看到的是扣前值)
 local inflightCost = 0
@@ -102,10 +101,11 @@ local inflightType
 -- UnitCastingInfo 第9位=spellID; UnitChannelInfo 第8位=spellID(第9位是 isEmpowered).
 -- 两者从第7位起错位(cost 第7=castID 而 channel 第7=notInterruptible), 不能用同一变量数;
 -- 旧注释"读条/引导一致第9位"是错的 → 旧引导行取到 isEmpowered, castId 非数字, 预扣失效]
-local castName, _, _, _, _, _, _, _, castId = UnitCastingInfo("player")
-if not castName then castName, _, _, _, _, _, _, castId = UnitChannelInfo("player") end
-if castId and type(castId) == "number" and castId > 0 then
-local ic = GetSpellPowerCost(castId)
+--[M2: 取位差异收敛到 Core/Compat.CastInfo/ChannelInfo, 这里只取第2返回值(spellID)]
+local castName, castId = Compat.CastInfo("player")
+if not castName then castName, castId = Compat.ChannelInfo("player") end
+if castId and castId > 0 then
+local ic = Compat.SpellPowerCost(castId)
 if ic and #ic > 0 then inflightCost = ic[1].cost or 0; inflightType = ic[1].type end
 end
 for _, c in ipairs(costs) do
@@ -227,7 +227,7 @@ local i = 1
 while i <= 255 do
 --[retail 15值布局: #1名 #3层数 #5时长 #6到期 #7来源 #10技能ID; 全部原样留存,
 -- 命中时按原返回值个数回吐, 下游解包口径不变]
-local a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15 = UnitAura(unit, i, filter)
+local a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15 = AuraRaw(unit, i, filter)
 --[与原实现一致: 遇到空位即结束扫描(后面的索引不再视为存在)]
 if not a1 then break end
 local r = recs[i]
@@ -260,7 +260,7 @@ if rid and rid ~= spell then r = c.byId[rid] end
 if not r then
 local nm = auraNameMemo[spell]
 if nm == nil then
-nm = GetSpellInfo(spell) or false
+nm = Compat.SpellName(spell) or false
 auraNameMemo[spell] = nm
 end
 if nm then r = c.byName[nm] end
@@ -293,11 +293,12 @@ end
 HGD_isInstantCast = function(spellID)
 if not spellID or spellID <= 0 then return true end
 local rid = (Engine.resolveID and Engine.resolveID(spellID)) or spellID
-local _, _, _, castTime = GetSpellInfo(rid)
-if not castTime or castTime == 0 then
+--[M2: 读条时间经 Compat.SpellCastTime(秒, 0=瞬发或未知); 重编号时再按 APL 原ID 兜一次]
+local castTime = Compat.SpellCastTime(rid)
+if castTime <= 0 then
 if rid ~= spellID then
-local _, _, _, ct2 = GetSpellInfo(spellID)
-if ct2 and ct2 > 0 then return false end
+local ct2 = Compat.SpellCastTime(spellID)
+if ct2 > 0 then return false end
 end
 return true
 end
