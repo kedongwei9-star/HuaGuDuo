@@ -478,15 +478,10 @@ end
 return NextSpellID
 end
 
-local function intoCatForm()
-SetCVar("SpellQueueWindow", 200)
-CastWindow = (tonumber(GetCVar("SpellQueueWindow")) or 400)/1000
-end
-
-local function leaveCatForm()
-SetCVar("SpellQueueWindow", 400)
-CastWindow = (tonumber(GetCVar("SpellQueueWindow")) or 400)/1000
-end
+--[2026-12-30 红线修复: 原 intoCatForm()/leaveCatForm() 会 SetCVar("SpellQueueWindow",200/400)
+-- 改用户的游戏设置, 违反"只推荐、不代打/不改设置"红线; 且这两个函数在本文件里从未被调用(死代码).
+-- 现予删除: 施法队列窗口一律只读(本文件顶部 CastWindow 从 GetCVar 读取用户自己的值).
+-- 若确需"猫形态更短窗口"的手感, 由用户在游戏选项里自行设置, 插件只做提示/说明, 不做写入.]
 
 local function onCLEUEvent(event)
 if event == "COMBAT_LOG_EVENT_UNFILTERED" then
