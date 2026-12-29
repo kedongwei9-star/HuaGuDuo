@@ -186,6 +186,33 @@ node tools/api_static_check.js
 - 直接跑 `api_static_check.js` 会因缺 `api_facts.json` 报 `ENOENT`，先跑上一条命令生成。
 - 事实库依赖本机 `~/.wowdoc` 下的 `wow-ui-source` 镜像；没有镜像就跳过这一步，不要伪造事实库。
 
+### 6.3 兼容层与核心层离线门禁（M2 起）
+
+```bash
+# 1) 层级纪律 + 直调原生 API 清单（14 个跨版本敏感 API 计数）
+node tools/check_flavor_discipline.js            # warning 级：打印计数与冻结基线对拍
+node tools/check_flavor_discipline.js --core-zero  # 核心层尚未清零时判失败，M2 收口用
+
+# 2) 兼容层冒烟：四端桩各跑一遍
+COMPAT_PROFILE=titan   lua tools/compat_smoke.lua
+COMPAT_PROFILE=mop     lua tools/compat_smoke.lua
+COMPAT_PROFILE=tbc     lua tools/compat_smoke.lua
+COMPAT_PROFILE=vanilla lua tools/compat_smoke.lua
+
+# 3) 核心层逐拍对拍：统一版 vs M0 基线（泰坦桩 diff 必须为 0）
+git show m0-baseline-main:Engine.lua     > /tmp/hgd-baseline/Engine.lua
+git show m0-baseline-main:AuraQuery.lua  > /tmp/hgd-baseline/AuraQuery.lua
+HGD_BASE=/tmp/hgd-baseline ENGINE_IMPL=baseline COMPAT_PROFILE=titan lua tools/core_ticks.lua > /tmp/base.txt
+ENGINE_IMPL=unified COMPAT_PROFILE=titan lua tools/core_ticks.lua > /tmp/new.txt
+diff /tmp/base.txt /tmp/new.txt
+
+# 另三档只验证"能加载 + 每拍无 ERR"（基线在这三档依赖旧全局，本就跑不起来）
+ENGINE_IMPL=unified COMPAT_PROFILE=mop lua tools/core_ticks.lua
+```
+
+- 无 `lua` 二进制时可用任意 Lua 5.1/5.4 解释器执行；本机用 Python ctypes 调 `liblua5.4` 的脚本替代（等价于 `lua <脚本>`）。
+- `core_ticks.lua` 的桩布局必须与真实客户端一致（泰坦的 `GetSpellInfo` 带 rank 位、光环为 retail 10 值元组），改桩等于改结论，改动须在 PR 说明里写清依据。
+
 ## 7. 木桩测试流程（必须实机）
 
 静态检查只能挡语法和 API 用法，**改循环必须打木桩**。
