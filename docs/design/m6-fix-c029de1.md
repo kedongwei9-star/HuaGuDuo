@@ -278,3 +278,31 @@ QA 取现场证据的建议步骤：
 `CastInfo` 填充 50%**、`/hgd cast` 可执行且含“施法条/填充”、`/hgd debugcast` 输出“调试预览”并产生填充、
 预览中 `/hgd cast` 打印“调试预览”、`debugcast stop` 输出“已停止”且清零。
 四端 UI 冒烟读数：383 / 383 / 383 / 384（兜底 + Wrath/Mists/TBC/Vanilla 为 383/383/383/384/383）。
+
+## 11. 历史槽残留（QA 71b7d67：`BAND hist=1 1:-:0.54`）
+
+**定位结论**：`bandApply` 的“有内容”判定（`e.id and e.id ~= 0 and e.tex`）本身没有失效，
+空槽分支也确实会 `SetAlpha(0)` + 清贴图；残留出在**清历史的三条路径只清数据、不重绘**：
+
+| 路径 | 原实现 | 后果 |
+| --- | --- | --- |
+| 脱战/换目标（`HudManager.onScene`） | `hist={}; chain={}; lastDisp.id=-1` | `band` 与槽 frame 保持上一拍，`bandApply` 要等下一拍 `updateDisplay` |
+| 切换专精 | 同上 | 同上 |
+| 面板隐藏（`hideHud`/关技能带/关总开关） | 只 `panel:Hide()`，`resTicker` 停转 | 隐藏期间不会再重绘，槽 frame 的 `alpha=0.54` 与贴图原样留在内存/重显首帧 |
+
+因此出现“历史已清（`hist=1→0`、`band[1]=nil`）但左槽 frame 仍是 `0.54`”的读数；
+QA 的 `1:-:0.54` 正是“槽 1、无可显示内容、整槽 alpha 0.54”。
+
+**修复**（`UI/UI.lua`，只动表现层清理，不改推荐/执行器）：
+
+- 新增 `bandClearSlot(f)`：`_id/_target/_alpha` 置空、`SetAlpha(0)`、贴图 `SetAlpha(0)+SetTexture(nil)+Hide()`，
+  任何 `id=nil/0` 或 `tex=nil` 的槽（含 `hist=1`）都走这里。
+- 新增 `bandResetHistory()`：清 `hist/chain/chainAt/band` 与 `lastDisp.id/tex` 后**同拍** `bandApply()`；
+  `HudManager.onScene`（脱战/换目标）与切专精统一改走它。
+- `bandApply()` 增加隐藏态守卫：面板不可见时一律清空所有槽，不再保留 alpha/贴图。
+- 面板 `OnHide` 立即清槽，`OnShow` 按 `band` 数据整体重绘（不会出现“重显后空一拍”）。
+- 只读导出 `UI.hudBand.resetHistory()` 供冒烟复现“清历史”路径。
+
+**冒烟新增 9 条断言**（`tools/ui_smoke.lua`）：`hist=1 id=nil` → alpha=0 且贴图清空隐藏；`hist=0` → alpha=0 无贴图；
+有内容 → 按距离公式 0.54 且贴图可见；`resetHistory()` 后历史/后继链为 0 且所有槽 alpha=0、贴图清空（同一拍，不等下一帧）；
+面板隐藏时 `band.apply()` 不保留任何槽 alpha。四端读数：**392 / 392 / 392 / 393**（原 383/384）。
