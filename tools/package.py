@@ -1,0 +1,245 @@
+#!/usr/bin/env python3
+"""白名单打包（M5）：单一安装包 + 文件清单 + 哈希。
+
+白名单（方案 §5/§9，包里只有运行必需的东西）：
+  HuaGuDuo.toc + HuaGuDuo_Vanilla/_TBC/_Wrath/_Mists.toc
+  Core/ APL/ UI/ Data/ Media/ Libs/            （递归全量）
+黑名单（一律不进包，出现即判失败）：
+  docs/ tools/ contracts/ .git/ .github/ dist/ verification/ 以及任意 *.md / *.ps1 / *.json
+
+产物（默认落 <root>/dist/，该目录已被 .gitignore 忽略）：
+  HuaGuDuo-<ver>.zip                安装包（顶层目录 HuaGuDuo/，固定时间戳，可复算）
+  HuaGuDuo-<ver>-SHA256SUMS.txt     逐文件 SHA256（sha256sum -c 可直接校验解压目录）
+  HuaGuDuo-<ver>-MD5SUMS.txt        逐文件 MD5
+  HuaGuDuo-<ver>-MANIFEST.txt       逐文件 size/md5/sha256 + 结构断言摘要
+  HuaGuDuo-<ver>.zip.sha256         安装包自身的 SHA256
+
+用法：
+  python3 tools/package.py                       # 打当前工作树
+  python3 tools/package.py --version 5.0.0 --out dist
+  python3 tools/package.py --root /tmp/pre-m5 --version 4.9.0 --label rollback
+  python3 tools/package.py --verify dist/HuaGuDuo-5.0.0.zip   # 复算哈希 + 结构校验
+退出码：0 通过；1 打包/校验失败；2 结构问题。
+"""
+import argparse
+import hashlib
+import os
+import re
+import shutil
+import sys
+import tempfile
+import zipfile
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import check_toc  # noqa: E402  （同目录的 TOC 校验器，打包前必须过）
+
+ADDON_DIR = 'HuaGuDuo'
+TOCS = ['HuaGuDuo.toc', 'HuaGuDuo_Vanilla.toc', 'HuaGuDuo_TBC.toc',
+        'HuaGuDuo_Wrath.toc', 'HuaGuDuo_Mists.toc']
+RUNTIME_DIRS = ['Core', 'APL', 'UI', 'Data', 'Media', 'Libs']
+FORBIDDEN_DIRS = ('docs', 'tools', 'contracts', '.git', '.github', 'dist', 'verification')
+FORBIDDEN_SUFFIX = ('.md', '.ps1', '.json', '.zip', '.txt', '.yml', '.yaml')
+FIXED_DATE = (1980, 1, 1, 0, 0, 0)
+
+
+def sha256_file(path):
+    h = hashlib.sha256()
+    with open(path, 'rb') as f:
+        for chunk in iter(lambda: f.read(1 << 20), b''):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def md5_bytes(data):
+    return hashlib.md5(data).hexdigest()
+
+
+def sha256_bytes(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def read_version(root):
+    meta, _ = check_toc.parse_toc(os.path.join(root, 'HuaGuDuo.toc'))
+    return meta.get('Version', '')
+
+
+def collect(root):
+    """按白名单收集 (相对路径, 绝对路径)，路径统一用正斜杠（zip 内标准）。"""
+    files, problems = [], []
+    for t in TOCS:
+        p = os.path.join(root, t)
+        if not os.path.isfile(p):
+            problems.append('缺 TOC: %s' % t)
+        else:
+            files.append(t)
+    for d in RUNTIME_DIRS:
+        base = os.path.join(root, d)
+        if not os.path.isdir(base):
+            problems.append('缺运行目录: %s/' % d)
+            continue
+        for dirpath, dirnames, filenames in os.walk(base):
+            dirnames[:] = sorted(dirnames)
+            for name in sorted(filenames):
+                full = os.path.join(dirpath, name)
+                rel = os.path.relpath(full, root).replace(os.sep, '/')
+                files.append(rel)
+    # 黑名单兜底（即使有人误把 docs 放进 Core/ 也会被抓）
+    for rel in files:
+        top = rel.split('/')[0]
+        if top in FORBIDDEN_DIRS:
+            problems.append('黑名单目录混入: %s' % rel)
+        if rel.lower().endswith(FORBIDDEN_SUFFIX):
+            problems.append('非运行文件混入: %s' % rel)
+    return sorted(set(files)), problems
+
+
+def build(root, out_dir, version, label):
+    rc = check_toc.check(root, quiet=True)
+    if rc != 0:
+        print('TOC 校验未通过，拒绝打包（先跑 python3 tools/check_toc.py 看明细）')
+        return 1
+
+    files, problems = collect(root)
+    if problems:
+        print('白名单收集失败：')
+        for p in problems:
+            print('  - ' + p)
+        return 1
+
+    os.makedirs(out_dir, exist_ok=True)
+    name = '%s-%s%s' % (ADDON_DIR, version, ('-' + label) if label else '')
+    zip_path = os.path.join(out_dir, name + '.zip')
+
+    if os.path.exists(zip_path):
+        os.remove(zip_path)
+    with zipfile.ZipFile(zip_path, 'w', zipfile.ZIP_DEFLATED, compresslevel=9) as z:
+        for rel in files:
+            data = open(os.path.join(root, rel), 'rb').read()
+            info = zipfile.ZipInfo('%s/%s' % (ADDON_DIR, rel), date_time=FIXED_DATE)
+            info.compress_type = zipfile.ZIP_DEFLATED
+            info.external_attr = 0o644 << 16
+            info.create_system = 3
+            z.writestr(info, data)
+
+    # 清单：解压后可直接 `sha256sum -c`（路径相对安装目录）
+    sha_lines, md5_lines, manifest = [], [], []
+    total = 0
+    for rel in files:
+        data = open(os.path.join(root, rel), 'rb').read()
+        total += len(data)
+        sha, md5 = sha256_bytes(data), md5_bytes(data)
+        sha_lines.append('%s  %s' % (sha, rel))
+        md5_lines.append('%s  %s' % (md5, rel))
+        manifest.append('%12d  %s  %s  %s' % (len(data), md5, sha, rel))
+
+    def write(fn, text):
+        with open(os.path.join(out_dir, fn), 'w', encoding='utf-8', newline='\n') as f:
+            f.write(text)
+
+    write(name + '-SHA256SUMS.txt', '\n'.join(sha_lines) + '\n')
+    write(name + '-MD5SUMS.txt', '\n'.join(md5_lines) + '\n')
+    write(name + '-MANIFEST.txt',
+          '# HuaGuDuo %s 安装包文件清单（白名单：5 个 TOC + %s）\n'
+          '# 结构：zip 顶层目录 %s/ → 解压到 Interface/AddOns/ 即安装完成\n'
+          '# 文件数 %d，原始字节 %d，zip 字节 %d，zip SHA256 %s\n'
+          '# 列：size  md5  sha256  path\n%s\n'
+          % (version, '/'.join(d + '/' for d in RUNTIME_DIRS), ADDON_DIR,
+             len(files), total, os.path.getsize(zip_path), sha256_file(zip_path),
+             '\n'.join(manifest)))
+    write(name + '.zip.sha256', '%s  %s\n' % (sha256_file(zip_path), os.path.basename(zip_path)))
+
+    print('打包完成：%s' % zip_path)
+    print('  版本 %s | 文件 %d | 原始 %d 字节 | zip %d 字节 | sha256 %s'
+          % (version, len(files), total, os.path.getsize(zip_path), sha256_file(zip_path)))
+    print('  清单：%s-{SHA256SUMS,MD5SUMS,MANIFEST}.txt' % name)
+    return verify(zip_path, out_dir)
+
+
+def verify(zip_path, out_dir):
+    """解压复算：结构断言 + 逐文件哈希与清单对拍（门禁「包内哈希清单可复算」）。"""
+    stem = os.path.basename(zip_path)[:-4]
+    sums = os.path.join(out_dir, stem + '-SHA256SUMS.txt')
+    if not os.path.isfile(sums):
+        print('缺哈希清单: %s' % sums)
+        return 1
+    want = {}
+    for line in open(sums, encoding='utf-8'):
+        line = line.rstrip('\n')
+        if not line:
+            continue
+        h, rel = line.split('  ', 1)
+        want[rel] = h
+    tmp = tempfile.mkdtemp(prefix='hgd-pkg-')
+    problems = []
+    try:
+        with zipfile.ZipFile(zip_path) as z:
+            bad = z.testzip()
+            if bad:
+                problems.append('zip 内文件损坏: %s' % bad)
+            z.extractall(tmp)
+        top = os.path.join(tmp, ADDON_DIR)
+        if not os.path.isdir(top):
+            problems.append('解压后顶层目录不是 %s/' % ADDON_DIR)
+        if sorted(os.listdir(tmp)) != [ADDON_DIR]:
+            problems.append('解压后顶层出现多余条目: %s' % sorted(os.listdir(tmp)))
+        for t in TOCS:
+            if not os.path.isfile(os.path.join(top, t)):
+                problems.append('包内缺 TOC: %s' % t)
+        for d in RUNTIME_DIRS:
+            if not os.path.isdir(os.path.join(top, d)):
+                problems.append('包内缺目录: %s/' % d)
+        got = {}
+        for dirpath, dirnames, filenames in os.walk(top):
+            dirnames[:] = sorted(dirnames)
+            for f in sorted(filenames):
+                rel = os.path.relpath(os.path.join(dirpath, f), top).replace(os.sep, '/')
+                got[rel] = sha256_file(os.path.join(dirpath, f))
+        if set(got) != set(want):
+            problems.append('包内文件与清单不一致：多 %s / 少 %s'
+                            % (sorted(set(got) - set(want))[:5], sorted(set(want) - set(got))[:5]))
+        diff = [r for r in sorted(set(got) & set(want)) if got[r] != want[r]]
+        if diff:
+            problems.append('哈希不符: %s' % diff[:5])
+        for rel in got:
+            top_dir = rel.split('/')[0]
+            if top_dir in FORBIDDEN_DIRS or rel.lower().endswith(FORBIDDEN_SUFFIX):
+                problems.append('包内出现非运行文件: %s' % rel)
+        if any(rel.startswith('.git/') for rel in got):
+            problems.append('包内出现 .git')
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+    if problems:
+        print('  结构/哈希校验失败 %d 项：' % len(problems))
+        for p in problems:
+            print('    - ' + p)
+        return 1
+    print('  结构校验：顶层 %s/、5 个 TOC、%d 个文件、无 docs/tools/contracts/.git、哈希逐条复算一致'
+          % (ADDON_DIR, len(want)))
+    return 0
+
+
+def main(argv):
+    ap = argparse.ArgumentParser()
+    ap.add_argument('--root', default=os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    ap.add_argument('--out', default=None)
+    ap.add_argument('--version', default=None)
+    ap.add_argument('--label', default='')
+    ap.add_argument('--verify', default=None, help='只校验已有 zip（与同目录哈希清单对拍）')
+    a = ap.parse_args(argv[1:])
+    root = os.path.abspath(a.root)
+
+    if a.verify:
+        zp = os.path.abspath(a.verify)
+        return verify(zp, os.path.dirname(zp))
+
+    out_dir = os.path.abspath(a.out or os.path.join(root, 'dist'))
+    version = a.version or read_version(root)
+    if not re.match(r'^\d+(\.\d+)+$', version or ''):
+        print('版本号非法: %r（应取 TOC 的 ## Version 或显式传入）' % version)
+        return 1
+    return build(root, out_dir, version, a.label)
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv))
