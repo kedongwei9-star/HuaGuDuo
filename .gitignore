@@ -45,6 +45,8 @@ desktop.ini
 *.zip
 *.7z
 *.rar
+# [2026-12-29 M5] 白名单打包输出目录（tools/package.py 默认 --out dist）：包与清单都可重新生成
+dist/
 
 # ---- 同步脚本导出的临时目录 ----
 _sync_export/

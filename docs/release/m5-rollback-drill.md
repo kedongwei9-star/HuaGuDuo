@@ -90,8 +90,9 @@ sha256sum /tmp/m5-final/dist/HuaGuDuo-5.0.0.zip /tmp/m5-restore/HuaGuDuo-5.0.0.z
 
 ```bash
 git switch -c rollback/v5  pre-m5        # 从回滚点开分支（不要在 detached HEAD 上改）
-# 或直接在主线 revert：M5 是 4 个独立提交，可逐个撤
-git revert --no-commit a6547ed 8231de8 61567c5 8ed2d60   # 五 TOC → lint → 打包 → 文档
+# 或直接在主线 revert：M5 是可逐个撤的独立提交
+git revert --no-commit a6547ed 8231de8 61567c5 8ed2d60 7ee0b15 3063893
+#   五 TOC → lint 升 error → 白名单打包 → 设计/矩阵文档 → 回滚打包+演练 → .gitignore
 ```
 
 - 只想"关掉多 TOC"而不整体回滚：删除四个 `HuaGuDuo_*.toc`，只留兜底 `HuaGuDuo.toc`
