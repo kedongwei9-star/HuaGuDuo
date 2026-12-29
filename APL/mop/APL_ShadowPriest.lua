@@ -67,6 +67,9 @@ local ActionList = {
     {S.DevouringPlague, "spell", "噬灵疫病", GetSpellTexture("噬灵疫病")},
     {S.MindBlast, "spell", "心灵震爆", GetSpellTexture("心灵震爆")},
     {S.InnerFocus, "spell", "心灵专注", GetSpellTexture("心灵专注")},
+    --[2026-12-30 APL审计: Callback 在宝珠>=2/多目标时返回 S.PowerInfusion(10060), 但 ActionList 缺行,
+    -- mapSpellToIndex 落空会清空推荐(HUD 熄灭) → 爆发窗口无法开启]
+    {S.PowerInfusion, "spell", "能量灌注", GetSpellTexture("能量灌注")},
     {S.ShadowWordDeath, "spell", "暗言术：灭", GetSpellTexture("暗言术：灭")},
     {S.ShadowWordPain, "spell", "暗言术：痛", GetSpellTexture("暗言术：痛")},
     {S.Shadowfiend, "spell", "暗影魔", GetSpellTexture("暗影魔")},
