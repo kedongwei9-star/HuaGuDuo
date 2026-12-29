@@ -561,7 +561,7 @@ for name, fn in pairs(SlashCmdList or {}) do
 	if type(fn) == "function" and not seen[fn] then
 		seen[fn] = true
 		slashFn = slashFn or fn
-		for _, sub in ipairs({ "", "diag", "status", "test", "cd" }) do
+		for _, sub in ipairs({ "", "diag", "status", "test", "cd", "hudstats" }) do
 			local okc, e = pcall(fn, sub)
 			if not okc then err("斜杠命令 " .. tostring(name) .. " [" .. sub .. "] 报错: " .. tostring(e)) end
 			cmds = cmds + 1
@@ -1245,6 +1245,215 @@ if slashFn then
 	slashFn("import showName=true showBorder=true")
 	ok(gdb.showName == nil and gdb.showBorder == nil, "导入设置串不再写回 showName/showBorder")
 	ok(slashFn ~= nil, "斜杠命令可执行导入")
+end
+
+-- ============================================================
+-- §8 HUD 统一调度层（M6 阶段1/阶段3）：只读快照 / P0–P3 / 场景显隐 / 密度 / 隐藏不空转 / 无重建
+-- ============================================================
+local HD = _G.HuaGuDuo.HudData
+local HM = _G.HuaGuDuo.HudManager
+ok(HD ~= nil and type(HD.sample) == "function" and type(HD.sceneRef) == "table",
+	"HudData 只读数据层已加载(场景快照可读)")
+ok(HM ~= nil and type(HM.register) == "function" and type(HM.refresh) == "function",
+	"HudManager 调度层已加载")
+if HD and HM then
+	local realGetTime8 = GetTime
+	local T8 = 2000
+	GetTime = function() return T8 end
+	-- 恢复到"战斗中 + 有效敌对目标 + 小队5人"这一最常见档
+	_G.InCombatLockdown = function() return true end
+	_G.UnitExists = function(u) return u == "player" or u == "target" end
+	_G.UnitCanAttack = function() return true end
+	_G.UnitIsDead = function() return false end
+	_G.UnitHealth = function() return 8000 end
+	_G.GetNumGroupMembers = function() return 5 end
+	gdb.enabled = true; gdb.showIcon = true; gdb.hideHud = false
+	gdb.hudDensity = "minimal"; gdb.hudAutoAdapt = true
+	HD.reset(); HD.sampleNow(); HM.refresh(true)
+
+	-- 8.1 模块注册表: P0–P3 分级 + 密度集合 + 临时层不计常驻限额
+	ok(HM.count() >= 5, "模块注册表 ≥5 个(信息带/资源/施法条/辅助/临时), 实际 " .. tostring(HM.count()))
+	local prioBad, densBad, tempMod = 0, 0, 0
+	for id, m in pairs(HM.modules) do
+		if type(m.priority) ~= "number" or m.priority < 0 or m.priority > 3 then prioBad = prioBad + 1 end
+		if type(m.densities) ~= "table" then densBad = densBad + 1 end
+		if m.temp then tempMod = tempMod + 1 end
+	end
+	ok(prioBad == 0, "所有模块优先级落在 P0–P3")
+	ok(densBad == 0, "所有模块登记了密度集合")
+	ok(tempMod >= 1, "临时提示层以 temp 模块注册(不占常驻限额)")
+	ok(HM.modules["hud.band"] ~= nil and HM.modules["hud.resource"] ~= nil
+		and HM.modules["hud.cast"] ~= nil and HM.modules["hud.aux"] ~= nil and HM.modules["hud.temp"] ~= nil,
+		"模块 id 齐全: 信息带/资源/施法条/辅助/临时")
+	local ids = HM.orderedIds()
+	local sortedOk, prevP = true, -1
+	for i = 1, #ids do
+		local m = HM.modules[ids[i]]
+		if m and m.priority < prevP then sortedOk = false end
+		if m then prevP = m.priority end
+	end
+	ok(sortedOk, "模块按优先级升序排列(P0 先于 P1 先于 P2)")
+	ok(ids[1] == "hud.temp", "P0 临时提示排在最前(紧急信息优先)")
+
+	-- 8.2 场景快照: 战斗/有效目标/队伍规模
+	local sc = HD.sceneRef
+	ok(sc.combat == true, "场景快照: 战斗=true")
+	ok(sc.hasTarget == true and sc.hostileTarget == true, "场景快照: 有效敌对目标")
+	ok(sc.groupSize == 5 and sc.groupKind == "party", "场景快照: 小队 5 人")
+	ok(HM.LIMIT.minimal == 3 and HM.LIMIT.standard == 4 and HM.LIMIT.assist == 5,
+		"三档密度限额: 极简3/标准4/辅助5")
+
+	-- 8.3 密度只改显示组合: 极简无 P2; 标准出现 P2; 辅助有 P3(短暂) 且无常驻 P3 模块
+	gdb.hudDensity = "minimal"; HM.refresh(true)
+	ok(HM.modules["hud.aux"].shown == false, "极简密度: 不显示 P2 关键状态")
+	ok(HM.activeCount() <= HM.LIMIT.minimal, "极简密度: 活跃模块不超过限额 3")
+	gdb.hudDensity = "standard"; HM.refresh(true)
+	ok(HM.modules["hud.aux"].shown == true, "标准密度: 显示 P2 关键状态")
+	ok(HM.auxShown() and (HM.auxText() or "") ~= "", "标准密度: P2 文案非空(" .. tostring(HM.auxText()) .. ")")
+	ok((HM.auxText() or ""):find("小队", 1, true) ~= nil, "P2 文案含可靠场景量(队伍规模)")
+	ok(HM.modules["hud.diag"] == nil, "没有常驻 P3 模块(P3 只能作为短暂提示)")
+	ex2.lastSpellID, ex2.lastMacro = 116, nil
+	ui.refreshNow()
+	local beforeDiag = HM.tempCount()
+	ex2.lastSpellID, ex2.lastMacro = 133, nil
+	ui.refreshNow()
+	ok(HM.tempCount() == beforeDiag, "极简/标准密度: 推荐变化不推 P3 诊断")
+	gdb.hudDensity = "assist"; HM.refresh(true)
+	ex2.lastSpellID, ex2.lastMacro = 116, nil
+	ui.refreshNow()
+	ok(HM.bestTemp() ~= nil and HM.bestTemp().key == "diag", "辅助密度: 推荐变化推 P3 诊断摘要(短暂)")
+	T8 = T8 + 4
+	HM.tick()
+	ok(HM.tempCount() == 0, "P3 诊断 3s 后自动消退(不常驻挤占核心)")
+
+	-- 8.4 P0 紧急提示: 血量危险出现/解除; 目标死亡一次性提示
+	gdb.hudDensity = "minimal"; HM.refresh(true)
+	local realHpPct = _G.HuaGuDuo.Engine.targetHpPct
+	_G.HuaGuDuo.Engine.targetHpPct = function() return 20 end
+	HD.sampleNow(); HM.refresh(true)
+	ok(HD.sceneRef.danger == true, "动态场景: 生命 <35% 判危险")
+	ok(HM.bestTemp() ~= nil and HM.bestTemp().key == "danger", "P0: 血量偏低临时提示已出现")
+	ok(HM.tempText() ~= nil and HM.tempText() ~= "", "P0: 临时提示有文案")
+	_G.HuaGuDuo.Engine.targetHpPct = realHpPct
+	HD.sampleNow(); HM.refresh(true)
+	ok(HD.sceneRef.danger == false and (HM.bestTemp() == nil or HM.bestTemp().key ~= "danger"),
+		"P0: 危险解除后提示立即消失(不残留)")
+	_G.UnitIsDead = function(u) return u == "target" end
+	HD.sampleNow(); HM.refresh(true)
+	ok(HM.bestTemp() ~= nil and HM.bestTemp().key == "target_dead", "P0: 目标死亡提示一次")
+	T8 = T8 + 3
+	HM.tick()
+	ok(HM.tempCount() == 0, "P0: 目标死亡提示 2.5s 自动消退")
+	_G.UnitIsDead = function() return false end
+	HD.sampleNow(); HM.refresh(true)
+
+	-- 8.5 无有效目标: 目标依赖信息隐藏(不显示过期内容), 信息带本身仍在
+	_G.UnitExists = function(u) return u == "player" end
+	HD.sampleNow(); HM.refresh(true)
+	ok(HD.sceneRef.hasTarget == false, "场景快照: 无有效目标")
+	ok(HM.modules["hud.aux"].shown == false, "无有效目标: 目标依赖的 P2 隐藏")
+	ok(HM.modules["hud.band"].shown == true, "无有效目标: 信息带本身不隐藏(只是不显示过期目标信息)")
+	_G.UnitExists = function(u) return u == "player" or u == "target" end
+	HD.sampleNow(); HM.refresh(true)
+
+	-- 8.6 脱战/换目标清理旧信息: 已释放与后继槽立即作废
+	gdb.hudDensity = "minimal"; HM.refresh(true)
+	ex2.lastSpellID, ex2.lastMacro = 116, nil
+	ui.refreshNow()
+	ex2.lastSpellID, ex2.lastMacro = 133, nil
+	ui.refreshNow()
+	local bb = band and band.current()
+	ok(bb and bb[band.mid - 1] and bb[band.mid - 1].id == 116, "脱战前: 左槽=已释放(116)")
+	_G.InCombatLockdown = function() return false end
+	HD.sampleNow(); ui.refreshNow()
+	local bb2 = band and band.current()
+	ok(bb2 and bb2[band.mid - 1] == nil, "脱战: 已释放历史立即清理(不残留上一目标信息)")
+	_G.InCombatLockdown = function() return true end
+	HD.sampleNow(); HM.refresh(true)
+
+	-- 8.7 隐藏不空转: hideHud 时模块全隐、采样帧停、不再跑模块回调
+	gdb.hideHud = true
+	ui.refreshNow()
+	ok(not panelF:IsShown(), "hideHud=true: 信息带隐藏")
+	ok(HM.isSuspended() == true and HM.activeCount() == 0, "hideHud: 调度层暂停且活跃模块=0")
+	ok(HM.tickerActive() == false, "hideHud: 场景采样帧已停(隐藏不空转)")
+	local applyBefore, errBefore = HM.stats.applies, HM.stats.errors
+	for _ = 1, 5 do HM.refresh(true) end
+	ok(HM.stats.applies == applyBefore, "hideHud: 重复刷新不再触发模块显隐(空转=0)")
+	ok(HM.stats.errors == errBefore, "hideHud: 无模块错误")
+	gdb.hideHud = false
+	ui.refreshNow()
+	ok(panelF:IsShown() and HM.activeCount() > 0, "hideHud=false: 信息带与模块恢复")
+	ok(HM.tickerActive() == true, "恢复后战斗中采样帧重新运行")
+
+	-- 8.8 无重建: 槽位对象与 Frame 数在密度切换/多次刷新后不变
+	local slotRef = band and band.slots[1]
+	local framesBefore = HM.stats.frames
+	for i = 1, 6 do HM.cycleDensity() end
+	for _ = 1, 40 do HM.refresh(true) end
+	ok(band.slots[1] == slotRef, "信息带槽位 frame 未重建(稳定对象)")
+	ok(HM.stats.frames == framesBefore, "Frame 数不随密度切换/刷新增长(创建一次复用)")
+	ok(HM.stats.regions <= 2, "调度层只创建 2 个文本区域(辅助/临时), 无新增大面板")
+
+	-- 8.9 设置全链路: 密度/自动适配 的默认、导入、导出、按钮循环
+	gdb.hudDensity = "minimal"; gdb.hudAutoAdapt = true
+	if slashFn then
+		slashFn("import hudDensity=standard hudAutoAdapt=false")
+		ok(gdb.hudDensity == "standard" and gdb.hudAutoAdapt == false,
+			"导入白名单接受 hudDensity/hudAutoAdapt")
+		ok(HM.density() == "standard" and HM.autoAdapt() == false, "调度层立即读到导入后的密度/自动适配")
+		slashFn("import hudDensity=minimal hudAutoAdapt=true")
+		ok(gdb.hudDensity == "minimal" and gdb.hudAutoAdapt == true, "导入可复位密度/自动适配")
+		local exported = {}
+		local realPrint8 = print
+		print = function(...) exported[#exported + 1] = table.concat({ ... }, " ") end
+		slashFn("export")
+		print = realPrint8
+		local exs = table.concat(exported, " ")
+		ok(exs:find("hudDensity=", 1, true) ~= nil, "导出串包含 hudDensity")
+		ok(exs:find("hudAutoAdapt=", 1, true) ~= nil, "导出串包含 hudAutoAdapt")
+	end
+	ok(ui._hudDensityBtn ~= nil and ui._hudAutoAdaptCb ~= nil, "设置页密度按钮/自动适配开关已创建")
+	if ui._hudDensityBtn then
+		gdb.hudDensity = "minimal"
+		ui._hudDensityBtn:GetScript("OnClick")()
+		ok(gdb.hudDensity == "standard", "密度按钮循环: 极简→标准")
+		ok((ui._hudDensityBtn.text:GetText() or ""):find("标准", 1, true) ~= nil, "密度按钮文案同步")
+		ui._hudDensityBtn:GetScript("OnClick")()
+		ui._hudDensityBtn:GetScript("OnClick")()
+		ok(gdb.hudDensity == "minimal", "密度按钮循环回到极简(闭环)")
+	end
+	local t8 = {}
+	ui.applyDefaults(t8)
+	ok(t8.hudDensity == "minimal" and t8.hudAutoAdapt == true, "applyDefaults 补 hudDensity=minimal/hudAutoAdapt=true")
+	local bad8 = { hudDensity = "huge", hudAutoAdapt = false }
+	ui.applyDefaults(bad8)
+	ok(bad8.hudDensity == "minimal" and bad8.hudAutoAdapt == false, "applyDefaults 非法密度回落极简, 显式 false 保留")
+
+	-- 8.10 /hgd hudstats 可读口
+	local out8 = {}
+	local realPrint9 = print
+	print = function(...) out8[#out8 + 1] = table.concat({ ... }, " ") end
+	local okc8, e8 = pcall(slashFn or function() end, "hudstats")
+	print = realPrint9
+	ok(okc8, "/hgd hudstats 执行无报错" .. (okc8 and "" or (": " .. tostring(e8))))
+	local txt8 = table.concat(out8, "\n")
+	ok(txt8:find("密度", 1, true) ~= nil and txt8:find("活跃模块", 1, true) ~= nil,
+		"/hgd hudstats 输出密度与活跃模块")
+	ok(txt8:find("刷新=", 1, true) ~= nil and txt8:find("Frame=", 1, true) ~= nil,
+		"/hgd hudstats 输出刷新次数与 Frame 数")
+
+	-- 复位: 全局桩与设置回到测试前的默认档
+	GetTime = realGetTime8
+	_G.InCombatLockdown = function() return false end
+	_G.UnitExists = function(u) return u == "player" or u == "target" end
+	_G.UnitCanAttack = function() return true end
+	_G.UnitIsDead = function() return false end
+	_G.UnitHealth = function() return 8000 end
+	_G.GetNumGroupMembers = function() return 0 end
+	gdb.hudDensity = "minimal"; gdb.hudAutoAdapt = true
+	gdb.hideHud = false
+	HD.clearDynamic(); HD.sampleNow(); HM.refresh(true)
 end
 
 print(string.format("结果: %d 通过, %d 失败", pass, fail))

@@ -70,6 +70,10 @@ APL\APL_Loader.lua
 APL\APL_ImportDecode.lua
 APL\APL_Importer.lua
 Core\Executor.lua
+# 2026-12-30 M6 阶段1: HUD 只读数据层(场景快照/推荐快照/能力探测), 先于调度层与 UI
+Core\HudData.lua
+# 2026-12-30 M6 阶段1: HUD 统一调度层(模块注册/P0-P3/密度/场景/临时提示/性能账本)
+UI\HudManager.lua
 UI\HudModules.lua
 UI\Glow.lua
 UI\UI.lua

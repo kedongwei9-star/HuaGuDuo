@@ -133,6 +133,14 @@ if t.hideHud == nil then t.hideHud = false end
 --[2026-12-29 3槽HUD: 两侧槽相对中心槽的缩放, 默认 0.75, 合法区间 0.5~1.0;
 -- 旧存档缺键补默认, 越界值在读取时钳制(见 UI.hudSideScale)]
 if t.hudSideScale == nil then t.hudSideScale = 0.75 end
+--[2026-12-30 M6 阶段1(方案 §7): 信息密度三档(极简/标准/辅助), 默认极简; 非法值回落极简.
+-- 密度只决定"显示哪些模块的组合", 不参与任何推荐/施法判定]
+if t.hudDensity ~= "minimal" and t.hudDensity ~= "standard" and t.hudDensity ~= "assist" then
+t.hudDensity = "minimal"
+end
+--[2026-12-30 M6 阶段1(方案 §6): 场景自动适配开关, 默认开; 缺省补 true, 显式 false 保留.
+-- 关闭后只保留规范 §4.2 的"不显示过期信息"硬规则(非战斗/无有效目标不显示过期内容)]
+if t.hudAutoAdapt == nil then t.hudAutoAdapt = true end
 --[2026-12-29 技能朗读(打包音频): 默认关闭; 音色/音量/范围三键缺省补默认, 非法值回落默认]
 if t.ttsEnabled == nil then t.ttsEnabled = false end
 if t.ttsVoice ~= "female_calm" and t.ttsVoice ~= "female_bright" and t.ttsVoice ~= "male_calm" then
@@ -501,6 +509,9 @@ return bandW + 2 * pad, slot + 2 * pad
 end
 
 local slotFrames = {}
+--[2026-12-30 M6 阶段1: 资源带/施法条的可显示开关由 UI/HudManager 的场景调度决定;
+-- 关闭后既不显示也不计算(隐藏不空转), 布局重排时不会被重新 Show 回来]
+local resOn, castOn = true, true
 local layoutHud
 
 local panel = CreateFrame("Frame", "HuaGuDuoPanel", UIParent)
@@ -631,13 +642,20 @@ local function layoutResBars()
     for i = 1, 5 do comboPips[i]:Hide() end
     topTrack:Hide()
   end
+  --[2026-12-30 M6 阶段1: 场景调度把资源带判为"当前不该显示"时(如连击职业无有效目标),
+  -- 布局重排也不把它 Show 回来; 恢复显示由 HudManager 的模块 Show 触发重排]
+  if not resOn then
+    topTrack:Hide()
+    for i = 1, 6 do runePips[i]:Hide() end
+    for i = 1, 5 do comboPips[i]:Hide() end
+  end
 end
 
 local function updateResBars()
   if not panel:IsShown() then return end
   --[2026-12-29 M6 UI取舍: 血条/蓝条读取(UnitHealth/UnitPower)随两条竖条一并删除, 无残留刷新]
   -- 符文(三色灯: 血/冰/邪)
-  if isDK then
+  if resOn and isDK then
     for i = 1, 6 do
       local start, dur, ready = GetRuneCooldown(i)
       local t = runePips[i]
@@ -649,13 +667,18 @@ local function updateResBars()
         t:SetTextColor(col[1] * 0.4, col[2] * 0.4, col[3] * 0.4, 0.35 + 0.55 * prog)
       end
     end
-  elseif isComboClass then
+  elseif resOn and isComboClass then
     local cp = UnitExists("target") and GetComboPoints("player", "target") or 0
     for i = 1, 5 do
       comboPips[i]:SetTextColor(0.95, 0.72, 0.30, (i <= cp) and 1 or 0.22)
     end
   end
   -- 施法条
+  --[2026-12-30 M6 阶段1: 施法条被场景调度关闭时不再读 CastInfo/ChannelInfo(隐藏不计算)]
+  if not castOn then
+    castFill:Hide(); castText:Hide()
+    return
+  end
   --[M4 兼容层收敛: 读条/引导统一走 Compat(返回 name, spellID, startMS, endMS),
   -- 客户端间"第几位是起始/结束时间"的差异只在 Core/Compat.lua 里处理]
   local name, _, startTime, endTime = Compat.CastInfo("player")
@@ -736,7 +759,15 @@ end
 -- 不显示信息带(不占视觉), 推荐计算与按键施放照旧; 用 Hide 而非 alpha 0, 避免残留鼠标命中区]
 local function applyHudVisibility()
 if not panel then return end
-if db.enabled == false or db.showIcon == false or db.hideHud == true then
+local base = not (db.enabled == false or db.showIcon == false or db.hideHud == true)
+--[2026-12-30 M6 阶段1: 可见性交给统一调度层(HudManager.setHudShown 只在值变化时重算),
+-- 隐藏时调度层会把所有模块 Hide 并停掉采样帧(隐藏不空转); 调度层缺失时退回直接 SetShown]
+local hm = HuaGuDuo.HudManager
+if hm and hm.setHudShown then
+hm.setHudShown(base)
+return
+end
+if not base then
 if panel:IsShown() then panel:Hide() end
 else
 if not panel:IsShown() then panel:Show() end
@@ -1234,6 +1265,8 @@ noopLabel:ClearAllPoints()
 noopLabel:SetPoint("CENTER", mid, "CENTER", 0, 0)
 fitNoop()
 resizeCastBtn()
+--[2026-12-30 M6 阶段1: 缩放/侧槽变化后把辅助信息与临时提示层一起重排(字号随缩放)]
+if HuaGuDuo.HudManager then HuaGuDuo.HudManager.layout() end
 end
 UI.layoutHud = layoutHud
 
@@ -1406,12 +1439,74 @@ historyCount = function() return #hist end,
 chainCount = function() return #chain end,
 }
 
+--[2026-12-30 M6 阶段1 统一调度层接入(方案 §8.1/§8.2): 只把"已有元素"注册进 HudManager,
+-- 由它统一决定显隐/排序/限额/生命周期; 这里不新建任何视觉元素, 也不复制职业或推荐判断.
+-- 元素本身创建一次复用, 模块的 Show/Hide 只改已有 frame 的显隐标志, 不重建 Frame]
+local HM = HuaGuDuo.HudManager
+if HM then
+HM.attach(panel)
+-- 信息带(核心推荐, P1): 基础可见性 = 总开关 & 技能带 & !hideHud(由 applyHudVisibility 送入)
+HM.register("hud.band", {
+priority = 1, category = "recommend", desc = "横向信息带(已释放/当前/将释放)",
+densities = { "minimal", "standard", "assist" },
+cond = function() return HuaGuDuo.HudManager.hudShown() end,
+Show = function() if not panel:IsShown() then panel:Show() end end,
+Hide = function() if panel:IsShown() then panel:Hide() end end,
+})
+-- 职业资源(符文/连击点, P1): 只在职业确有资源时显示; 连击点依赖有效目标, 无目标不显示
+HM.register("hud.resource", {
+priority = 1, category = "resource", desc = "职业资源(符文/连击点)",
+densities = { "minimal", "standard", "assist" },
+cond = function() return HuaGuDuo.HudManager.hudShown() and (isDK or isComboClass) end,
+autoCond = function(sc)
+if isComboClass and not isDK then return sc.hasTarget and not sc.targetDead end
+return true
+end,
+Show = function()
+resOn = true
+layoutResBars()
+end,
+Hide = function()
+resOn = false
+topTrack:Hide()
+for i = 1, 6 do runePips[i]:Hide() end
+for i = 1, 5 do comboPips[i]:Hide() end
+end,
+})
+-- 施法条(P1): 自身读条/引导状态属当前决策必需信息, 各密度都保留; 关闭时不读 CastInfo
+HM.register("hud.cast", {
+priority = 1, category = "state", desc = "施法条(读条/引导进度)",
+densities = { "minimal", "standard", "assist" },
+cond = function() return HuaGuDuo.HudManager.hudShown() end,
+Show = function() castOn = true end,
+Hide = function()
+castOn = false
+castFill:Hide(); castText:Hide(); castTrack:Hide()
+end,
+})
+-- 场景变化清理(方案 §4.2 "状态解除恢复原样, 不留残余"): 脱战/换目标时已释放与后继链作废,
+-- 并强制下一拍按新场景整条重建, 不把上一目标的技能当成"已释放"继续显示
+HM.onScene(function(kinds)
+if kinds.combat or kinds.target then
+hist = {}
+chain = {}
+chainAt = 0
+--[同时把上一拍的显示缓存作废(tex 置空): 只置 id=-1 会让下一拍把"已作废的上一技能"
+-- 当成已释放推进历史槽, 等于把旧目标的技能留在左槽, 与"不留残余"相反]
+lastDisp.id = -1
+lastDisp.tex = nil
+end
+end)
+end
+
 local function updateDisplay()
 if badge then
 if db.enabled and Executor then badge:Show() else badge:Hide() end
 end
 if not db.enabled or not Executor or db.showIcon == false then
-if panel:IsShown() then panel:Hide() end
+--[2026-12-30 M6 阶段1: 统一走显隐入口, 让调度层记录到"当前不该显示"(否则之后恢复开关时
+-- 调度层还以为一直是显示的, 不会把面板 Show 回来)]
+applyHudVisibility()
 return
 end
 --[hideHud: 只影响信息带显示; 这里不提前 return, 推荐序列照常推进(按键/模式/朗读不受影响)]
@@ -1529,6 +1624,8 @@ if HuaGuDuo.Voice then
 local nx = chain[1]
 pcall(HuaGuDuo.Voice.notify, spellID, macro, isNoop, nx and nx.id or nil, nx and nx.name or nil)
 end
+--[2026-12-30 M6 阶段1: 推荐变化时通知调度层(仅"辅助"密度会推一条 P3 诊断摘要, 3s 自动消退)]
+if HuaGuDuo.HudManager then HuaGuDuo.HudManager.onRecommendationChanged() end
 end
 local c1, c2 = 0, 0
 local dimmedCD = false
@@ -3121,16 +3218,37 @@ end)
 ttsRefresh()
 y = y - 30
 
+--[2026-12-30 M6 阶段1(方案 §7): 信息密度三档 + 场景自动适配开关.
+-- 密度只改"显示组合"(极简=推荐+必要资源+P0 / 标准=+关键状态 / 辅助=+诊断摘要), 不改推荐与施法]
+local HUD_DENSITY_TXT = { minimal = "极简", standard = "标准", assist = "辅助" }
+UI._hudDensityBtn = makeFlatButton(pageShow, "信息密度: " .. (HUD_DENSITY_TXT[db.hudDensity] or "极简"), 150, 20)
+UI._hudDensityBtn:SetPoint("LEFT", pageShow, "TOPLEFT", COL1, y)
+makeTip(UI._hudDensityBtn, "信息密度(点击循环): 极简(推荐+必要资源+P0) / 标准(+关键状态) / 辅助(+诊断摘要, 显示 3 秒自动消退); 只改显示组合, 不影响推荐与施法")
+UI._hudDensityBtn:SetScript("OnClick", function()
+local hm = HuaGuDuo.HudManager
+if hm and hm.cycleDensity then hm.cycleDensity() else db.hudDensity = "minimal" end
+if UI.hudDensityRefresh then UI.hudDensityRefresh() end
+end)
+UI._hudAutoAdaptCb = makeCheck(pageShow, COL2, y, "场景自动适配", function() return db.hudAutoAdapt ~= false end, function(v)
+db.hudAutoAdapt = v and true or false
+if HuaGuDuo.HudManager then HuaGuDuo.HudManager.refresh(true) end
+end, "按战斗/有效目标/队伍规模/单多目标/移动/危险自动调整显示组合; 关闭后只保留'不显示过期信息'的最小规则")
+function UI.hudDensityRefresh()
+if UI._hudDensityBtn then UI._hudDensityBtn.text:SetText("信息密度: " .. (HUD_DENSITY_TXT[db.hudDensity] or "极简")) end
+if UI._hudAutoAdaptCb then UI._hudAutoAdaptCb:SetChecked(db.hudAutoAdapt ~= false) end
+end
+
 --[恢复默认设置]
 y = y - 32
 local resetBtn = makeFlatButton(pageShow, "恢复默认设置", 180, 24)
 resetBtn:SetPoint("LEFT", pageShow, "TOPLEFT", COL1, y)
-makeTip(resetBtn, "将主面板大小/两侧槽大小/冷却转圈/冷却暗化/技能带显示/隐藏信息带/非战斗渐隐/朗读/锁定/隐藏普攻兜底/键位 恢复默认并即时生效")
+makeTip(resetBtn, "将主面板大小/两侧槽大小/冷却转圈/冷却暗化/技能带显示/隐藏信息带/非战斗渐隐/信息密度/场景自动适配/朗读/锁定/隐藏普攻兜底/键位 恢复默认并即时生效")
 resetBtn:SetScript("OnClick", function()
 db.scale = 1.0
 db.showCD = true
 db.dimCooldown = true; db.showIcon = true; db.hudFade = true
 db.hideHud = false; db.hudSideScale = 0.75
+db.hudDensity = "minimal"; db.hudAutoAdapt = true
 db.ttsEnabled = false; db.ttsVoice = "female_calm"; db.ttsVolume = "mid"; db.ttsScope = "both"
 --[2026-11-04 隐藏普攻兜底也属于显示设置: 清空按专精覆盖, 回到随兜底行性质的默认值]
 db.hideAutoAttack = {}
@@ -3144,6 +3262,8 @@ if hideHudCb then hideHudCb:SetChecked(false) end
 if sideSlider then sideSlider:SetValue(0.75) end
 if UI._ttsEnabledCb then UI._ttsEnabledCb:SetChecked(false) end
 if UI.ttsRefresh then UI.ttsRefresh() end
+if UI.hudDensityRefresh then UI.hudDensityRefresh() end
+if HuaGuDuo.HudManager then HuaGuDuo.HudManager.refresh(true) end
 if hideAutoCb then hideAutoCb:SetChecked(hideAutoAttackOn()) end
 bindBtn.text:SetText("按键绑定1: F8")
 bindBtn2.text:SetText("按键绑定2: 未设置")
@@ -4609,6 +4729,8 @@ elseif msg == "help" or msg == "?" then
 print("花咕朵: /hgd 打开配置面板")
 print("花咕朵: /hgd diag 专精诊断 /hgd detect 施放对比 /hgd data 数据诊断 /hgd status 实时状态 /hgd rec 推荐刷新记录 /hgd mech 机制诊断 /hgd ab on|off|report 真机A/B /hgd cd 冷却圈判定")
 print("花咕朵: /hgd test 查看APL状态 /hgd test w 监控推荐10秒 /hgd export 导出设置 /hgd import <串> 导入设置 /hgd evalfloor <ms> 空闲求值下限")
+--[2026-12-30 M6 阶段1: HUD 调度层性能/场景读数(方案 §9 建议记录项)]
+print("花咕朵: /hgd hudstats HUD 调度统计(密度/场景/刷新/活跃模块/Frame/错误)")
 --[2026-10-14 外部APL导入: help补充apl命令组说明]
 print("花咕朵: /hgd apl list 查看方案 /hgd apl use <id> 切换方案 /hgd apl delete <id> 删除导入方案")
 --[2026-10-15 外部APL导入: help补充shadow影子双跑说明]
@@ -4686,6 +4808,17 @@ print(string.format("   转圈(GCD): 最近=%.2f/%.2f 剩余=%.2f | 当前探针
 lcd.s or 0, lcd.d or 0, rem(lcd.s, lcd.d), gs or 0, gd or 0, rem(gs, gd)))
 print(string.format("   技能自身CD=%.2f/%.2f 剩余=%.2f (仅用于暗化) | 暗化=%s",
 s0 or 0, d0 or 0, rem(s0, d0), lcd.dim and "是" or "否"))
+elseif msg == "hudstats" then
+--[2026-12-30 M6 阶段1: HUD 调度层只读读数(更新次数/活跃模块/Frame/布局/采样/错误/场景).
+-- 先手动触发一拍采样, 让"多目标/移动/危险"这几个没有事件的量在本条命令里也是当下的]
+local hm = HuaGuDuo.HudManager
+if not hm then
+print("花咕朵[HUD] 调度层未加载(检查 TOC 是否登记 UI\\HudManager.lua / Core\\HudData.lua)")
+else
+pcall(hm.sampleTick)
+pcall(function() hm.refresh(true) end)
+for _, line in ipairs(hm.report()) do print(line) end
+end
 elseif msg == "evalfloor" then
 --[2026-11-13 性能开关: GCD空闲期APL周期求值下限(毫秒). 0=每帧(旧行为), 建议50]
 local arg = msg:match("^evalfloor%s+(%d+)$")
@@ -4919,7 +5052,7 @@ end
 elseif msg == "export" then
 
 local parts = {}
-local scalars = { "enabled","keybind","keybind2","keybindCycle","scale","showCD","dimCooldown","showIcon","hudFade","lockPos","autoRacial","autoTrinket","autoPotion","disableAOE","hideHud","hudSideScale","ttsEnabled","ttsVoice","ttsVolume","ttsScope" }
+local scalars = { "enabled","keybind","keybind2","keybindCycle","scale","showCD","dimCooldown","showIcon","hudFade","lockPos","autoRacial","autoTrinket","autoPotion","disableAOE","hideHud","hudSideScale","hudDensity","hudAutoAdapt","ttsEnabled","ttsVoice","ttsVolume","ttsScope" }
 for _, k in ipairs(scalars) do
 local v = db[k]
 if v ~= nil then parts[#parts+1] = k .. "=" .. tostring(v) end
@@ -4933,7 +5066,7 @@ if not arg or arg == "" then print("花咕朵[导入] 用法: /hgd import <导�
 --[2026-10-20 L1修复: 导入串key原样写入db, 任意key注入(如meta=x)会让migrateConfig把meta当表索引而崩溃.
 -- 仅接受与导出一致的标量白名单key, 其余静默跳过]
 local importAllow = { enabled=true,keybind=true,keybind2=true,keybindCycle=true,scale=true,showCD=true,dimCooldown=true,showIcon=true,hudFade=true,lockPos=true,autoRacial=true,autoTrinket=true,autoPotion=true,disableAOE=true,
-hideHud=true,hudSideScale=true,ttsEnabled=true,ttsVoice=true,ttsVolume=true,ttsScope=true }
+hideHud=true,hudSideScale=true,hudDensity=true,hudAutoAdapt=true,ttsEnabled=true,ttsVoice=true,ttsVolume=true,ttsScope=true }
 for k, v in string.gmatch(arg, "([%w_]+)=([^%s]+)") do
 if not importAllow[k] then
 -- 非白名单key跳过
@@ -5423,6 +5556,8 @@ if autoPotionCb then autoPotionCb:SetChecked(db.autoPotion ~= false) end
 if showIconCb then showIconCb:SetChecked(db.showIcon == true) end
 if fadeCb then fadeCb:SetChecked(db.hudFade ~= false) end
 if hideHudCb then hideHudCb:SetChecked(db.hideHud == true) end
+if UI.hudDensityRefresh then UI.hudDensityRefresh() end
+if HuaGuDuo.HudManager then HuaGuDuo.HudManager.refresh(true) end
 if sideSlider then sideSlider:SetValue(hudSideScale()) end
 if UI._ttsEnabledCb then UI._ttsEnabledCb:SetChecked(db.ttsEnabled == true) end
 if UI.ttsRefresh then UI.ttsRefresh() end

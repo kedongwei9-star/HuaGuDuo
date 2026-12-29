@@ -307,6 +307,19 @@ def check(root, quiet=False):
             err('%s: Core\\Executor.lua 必须在 APL 数据之后' % fn)
         if not (i_ui > i_exec):
             err('%s: UI\\UI.lua 必须在 Executor 之后' % fn)
+        # [2026-12-30 M6 阶段1] HUD 数据层/调度层先于 UI.lua：
+        # UI.lua 在加载期就要把已有 HUD 元素注册进 HudManager，且 HudManager 依赖 HudData。
+        i_hdata = order_of(entries, r'^Core\\HudData\.lua$')
+        i_hman = order_of(entries, r'^UI\\HudManager\.lua$')
+        if i_hdata < 0 or i_hman < 0:
+            err('%s: 缺 Core\\HudData.lua 或 UI\\HudManager.lua（M6 阶段1 HUD 调度层）' % fn)
+        else:
+            if not (i_exec < i_hdata):
+                err('%s: Core\\HudData.lua 必须在 Executor 之后' % fn)
+            if not (i_hdata < i_hman):
+                err('%s: UI\\HudManager.lua 必须在 Core\\HudData.lua 之后' % fn)
+            if not (i_hman < i_ui):
+                err('%s: UI\\UI.lua 必须在 UI\\HudManager.lua 之后' % fn)
 
     # ---- 历史 SavedVariables：代码还在读 → TOC 必须独立声明（M6 预检缺陷的回归防线）
     refs = legacy_sv_references(root)

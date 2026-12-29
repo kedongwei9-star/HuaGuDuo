@@ -1,0 +1,620 @@
+--[[
+UI/HudManager.lua  花咕朵 HUD 统一调度层（M6 阶段1）
+
+职责（方案 §8.1 的"HUD 调度层 + 布局/渲染层", 只消费数据, 不改推荐）:
+  1) 模块注册: 每个 HUD 元素一个模块(id/priority/category/密度/条件), 元素创建一次复用,
+     不做"每拍重建 frame";
+  2) 信息分级 P0–P3 + 三种密度(极简/标准/辅助): 排序后按限额取前 N 个, 低优先级不得挤占高优先级;
+  3) 场景驱动: 场景快照来自 Core/HudData(事件驱动 + 低频采样), 变化时才重算显隐;
+     隐藏/脱战/无目标/死亡时模块直接 Hide 且不再参与任何计算(隐藏不空转);
+  4) 生命周期: 临时提示层(P0/P1/P3)随信息带出现并自动消退, 不新增常驻大面板;
+     场景变化(脱战/换目标)清理过期临时提示;
+  5) 性能账本: 刷新/应用/布局/采样/错误次数与活跃模块、Frame 数, `/hgd hudstats` 可读;
+  6) 隔离: 每个模块回调都 pcall 包裹, 单个模块报错只计数并跳过, 不拖垮推荐/HUD 恢复。
+
+边界:
+  - 只读 HudData/UI 已导出的状态, 不调用 APL 回调, 不施加法, 不写 Engine/Executor;
+  - 模块的 Show/Hide/Refresh 由 UI.lua 注册时提供, 本文件不复制任何职业判断;
+  - hudAutoAdapt 只影响"按场景动态调整"(§6), 规范 §4.2 的"不显示过期信息"硬规则始终生效.
+]]
+HuaGuDuo = HuaGuDuo or {}
+local HuaGuDuo = HuaGuDuo
+if HuaGuDuo.HudManager then return HuaGuDuo.HudManager end
+local HudData = HuaGuDuo.HudData
+if not HudData then return end
+
+local HudManager = {}
+HuaGuDuo.HudManager = HudManager
+
+local P0, P1, P2, P3 = 0, 1, 2, 3
+HudManager.P0, HudManager.P1, HudManager.P2, HudManager.P3 = P0, P1, P2, P3
+local PRIORITY_LABEL = { [0] = "P0", [1] = "P1", [2] = "P2", [3] = "P3" }
+HudManager.PRIORITY_LABEL = PRIORITY_LABEL
+
+--[三种密度: 极简(默认)/标准/辅助; 限额是"常驻模块"上限, 临时提示层不计入(它会自动消退)]
+local DENSITIES = { "minimal", "standard", "assist" }
+local DENSITY_LABEL = { minimal = "极简", standard = "标准", assist = "辅助" }
+local LIMIT = { minimal = 3, standard = 4, assist = 5 }
+HudManager.DENSITIES = DENSITIES
+HudManager.DENSITY_LABEL = DENSITY_LABEL
+HudManager.LIMIT = LIMIT
+
+--[动态场景采样周期: 只有"战斗中且信息带可见"才跑, 其余时刻采样帧自停(不高频 OnUpdate)]
+local SAMPLE_INTERVAL = 0.5
+--[临时提示最后 0.3s 淡出, 不做弹跳/闪烁]
+local TEMP_FADE = 0.3
+--[临时提示同时最多 2 条, 挤掉最旧的, 保证 P0 不堆成一堵墙]
+local TEMP_MAX = 2
+
+local stats = {
+refreshes = 0, applies = 0, skipped = 0, layouts = 0, samples = 0,
+errors = 0, tempPushes = 0, frames = 0, regions = 0, lastRefreshAt = 0,
+}
+HudManager.stats = stats
+
+local function setting(k, def)
+local d = _G.HuaGuDuoDB
+local v = d and d[k]
+if v == nil then return def end
+return v
+end
+
+local function density()
+local d = setting("hudDensity", "minimal")
+if d ~= "minimal" and d ~= "standard" and d ~= "assist" then return "minimal" end
+return d
+end
+HudManager.density = density
+local function autoAdapt() return setting("hudAutoAdapt", true) ~= false end
+HudManager.autoAdapt = autoAdapt
+--[循环切换密度(设置页按钮用): 极简→标准→辅助→极简, 只改显示组合, 不改推荐]
+function HudManager.cycleDensity()
+local cur = density()
+local idx = 1
+for i = 1, #DENSITIES do if DENSITIES[i] == cur then idx = i end end
+local nxt = DENSITIES[idx % #DENSITIES + 1]
+if _G.HuaGuDuoDB then _G.HuaGuDuoDB.hudDensity = nxt end
+HudManager.refresh(true)
+return nxt
+end
+
+-- ============================================================
+-- 宿主(信息带主面板) + 可见性
+-- ============================================================
+local host = nil
+local hudShown = true
+local suspended = false
+local auxLine, tempLine
+local modules, order = {}, {}
+
+function HudManager.attach(frame)
+if not frame then return nil end
+if host == frame then return host end
+host = frame
+stats.frames = stats.frames + 1
+HudManager.layout()
+HudManager.refresh(true)
+return host
+end
+HudManager.host = function() return host end
+HudManager.hudShown = function() return hudShown end
+HudManager.isSuspended = function() return suspended end
+
+--[基础可见性(总开关/技能带/hideHud 三者取与)由 UI.applyHudVisibility 计算后送进来;
+-- 只有变化时才重算, 所以 0.05s 的调用不会造成空转]
+function HudManager.setHudShown(v)
+v = v and true or false
+if v == hudShown then return false end
+hudShown = v
+HudManager.refresh(true)
+return true
+end
+
+-- ============================================================
+-- 模块注册
+-- ============================================================
+local function normalizeDensityList(list)
+local set = {}
+if type(list) ~= "table" then
+for i = 1, #DENSITIES do set[DENSITIES[i]] = true end
+return set
+end
+for i = 1, #list do
+if DENSITY_LABEL[list[i]] then set[list[i]] = true end
+end
+return set
+end
+
+local errFP = {}
+local function safeCall(m, what, fn, ...)
+if type(fn) ~= "function" then return true end
+local ok, err = pcall(fn, ...)
+if ok then return true end
+stats.errors = stats.errors + 1
+m.errors = (m.errors or 0) + 1
+HudManager.lastError = tostring(err)
+local fp = m.id .. ":" .. what
+local now = (type(GetTime) == "function" and GetTime()) or 0
+if not errFP[fp] or (now - errFP[fp]) > 10 then
+errFP[fp] = now
+print("花咕朵[HUD] 模块 " .. m.id .. " " .. what .. " 出错(已隔离, 不影响推荐): " .. tostring(err))
+end
+m.shown = false
+return false
+end
+
+function HudManager.register(id, def)
+if type(id) ~= "string" or id == "" then return false end
+if type(def) ~= "table" then return false end
+if modules[id] then return false end
+if type(def.Show) ~= "function" or type(def.Hide) ~= "function" then return false end
+local m = {
+id = id,
+priority = tonumber(def.priority) or P2,
+densities = normalizeDensityList(def.densities),
+category = def.category or "misc",
+desc = def.desc,
+Ensure = def.Ensure, Show = def.Show, Hide = def.Hide,
+Layout = def.Layout, Refresh = def.Refresh,
+cond = def.cond, autoCond = def.autoCond,
+temp = def.temp == true,
+shown = false, ensured = false, errors = 0, seq = (#order + 1),
+}
+modules[id] = m
+order[#order + 1] = m
+table.sort(order, function(a, b)
+if a.priority ~= b.priority then return a.priority < b.priority end
+return a.seq < b.seq
+end)
+return true
+end
+HudManager.modules = modules
+function HudManager.get(id) return modules[id] end
+function HudManager.count() return #order end
+--[模块顺序(P0→P3, 同级按注册顺序): 排序/限额规则的只读审计口]
+function HudManager.orderedIds()
+local out = {}
+for i = 1, #order do out[i] = order[i].id end
+return out
+end
+function HudManager.activeCount() return #(HudManager.active or {}) end
+
+-- ============================================================
+-- 临时提示层(P0/P1/P3): 贴在信息带上方, 随信息带出现, 到期自动淡出, 不常驻
+-- ============================================================
+local tempQueue = {}
+local tempTicker
+
+local function bestTemp()
+local best = nil
+for i = 1, #tempQueue do
+local q = tempQueue[i]
+if not best or (q.priority or P0) < (best.priority or P0) then best = q end
+end
+return best
+end
+HudManager.bestTemp = bestTemp
+function HudManager.tempCount() return #tempQueue end
+--[审计口: 临时提示/辅助信息的当前文案与可见性(冒烟断言用, 不参与业务)]
+function HudManager.tempText() return tempLine and tempLine:GetText() or nil end
+function HudManager.auxText() return auxLine and auxLine:GetText() or nil end
+function HudManager.auxShown() return (auxLine and auxLine:IsShown()) and true or false end
+function HudManager.tempKeys()
+local out = {}
+for i = 1, #tempQueue do out[i] = tempQueue[i].key end
+return out
+end
+
+local function ensureTemp()
+if tempLine or not host then return tempLine end
+tempLine = host:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+stats.regions = stats.regions + 1
+tempLine:SetJustifyH("CENTER")
+tempLine:SetShadowColor(0, 0, 0, 0.9)
+tempLine:SetShadowOffset(1, -1)
+tempLine:Hide()
+HudManager.layout()
+return tempLine
+end
+
+local function ensureAux()
+if auxLine or not host then return auxLine end
+auxLine = host:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+stats.regions = stats.regions + 1
+auxLine:SetJustifyH("CENTER")
+auxLine:SetShadowColor(0, 0, 0, 0.9)
+auxLine:SetShadowOffset(1, -1)
+auxLine:SetTextColor(0.70, 0.74, 0.80)
+auxLine:Hide()
+HudManager.layout()
+return auxLine
+end
+
+--[辅助信息(P2)文案: 只用可靠场景量, 不写会连续变化的数字(避免高频刷新);
+-- 拿不到的数据直接不写, 不猜]
+local function buildAuxText(sc)
+local parts = {}
+if sc.groupKind == "raid" then parts[#parts + 1] = "团队" .. tostring(sc.groupSize)
+elseif sc.groupKind == "party" then parts[#parts + 1] = "小队" .. tostring(sc.groupSize) end
+if sc.multiCount and sc.multiCount > 1 then parts[#parts + 1] = "多目标 " .. tostring(sc.multiCount) end
+if sc.moving == true then parts[#parts + 1] = "移动中" end
+if sc.danger then parts[#parts + 1] = "血量偏低" end
+if #parts == 0 then return nil end
+return table.concat(parts, " · ")
+end
+HudManager.buildAuxText = buildAuxText
+
+local function addTemp(key, text, priority, duration)
+if type(key) ~= "string" or type(text) ~= "string" or text == "" then return false end
+priority = tonumber(priority) or P0
+duration = tonumber(duration) or 2.5
+local now = GetTime()
+for i = 1, #tempQueue do
+if tempQueue[i].key == key then
+tempQueue[i].text = text
+tempQueue[i].priority = priority
+tempQueue[i].expireAt = now + duration
+stats.tempPushes = stats.tempPushes + 1
+return true
+end
+end
+tempQueue[#tempQueue + 1] = { key = key, text = text, priority = priority, expireAt = now + duration }
+if #tempQueue > TEMP_MAX then table.remove(tempQueue, 1) end
+stats.tempPushes = stats.tempPushes + 1
+return true
+end
+
+local function removeTemp(key)
+local removed = false
+for i = #tempQueue, 1, -1 do
+if key == nil or tempQueue[i].key == key then
+table.remove(tempQueue, i)
+removed = true
+end
+end
+return removed
+end
+
+local function tickTemps()
+local now = GetTime()
+local changed = false
+for i = #tempQueue, 1, -1 do
+if now >= (tempQueue[i].expireAt or 0) then
+table.remove(tempQueue, i)
+changed = true
+end
+end
+if tempLine then
+local q = bestTemp()
+if q then
+local left = (q.expireAt or 0) - now
+if left < TEMP_FADE then tempLine:SetAlpha(math.max(0, left / TEMP_FADE)) end
+else
+tempLine:SetAlpha(1)
+end
+end
+if #tempQueue == 0 and tempTicker then tempTicker:Hide() end
+if changed then HudManager.refresh(true) end
+return #tempQueue
+end
+--[测试/诊断口: 驱动一次临时提示到期检查(与采样帧同一实现)]
+HudManager.tick = tickTemps
+
+local function ensureTempTicker()
+if tempTicker then return tempTicker end
+tempTicker = CreateFrame("Frame")
+stats.frames = stats.frames + 1
+tempTicker:SetScript("OnUpdate", function() tickTemps() end)
+tempTicker:Hide()
+return tempTicker
+end
+
+function HudManager.push(key, text, priority, duration)
+local ok = addTemp(key, text, priority, duration)
+if not ok then return false end
+ensureTempTicker()
+if tempTicker and #tempQueue > 0 then tempTicker:Show() end
+HudManager.refresh(true)
+return true
+end
+function HudManager.clearTemp(key)
+local removed = removeTemp(key)
+if removed then HudManager.refresh(true) end
+return removed
+end
+HudManager.clearAllTemp = function() removeTemp(nil) HudManager.refresh(true) end
+
+-- ============================================================
+-- 动态采样帧(场景 ticker): 仅"战斗中 + 信息带可见"时运行, 其余时刻自停
+-- ============================================================
+local ticker, tickAcc = nil, 0
+local function ensureTicker()
+if ticker then return ticker end
+ticker = CreateFrame("Frame")
+stats.frames = stats.frames + 1
+ticker:SetScript("OnUpdate", function(_, dt)
+tickAcc = tickAcc + (dt or 0)
+if tickAcc < SAMPLE_INTERVAL then return end
+tickAcc = 0
+stats.samples = stats.samples + 1
+if suspended or not host or not host:IsShown() then
+HudManager.stopTicker()
+return
+end
+--[多目标/移动/危险没有事件, 只能低频采样; sample 内部变化时才回调 refresh]
+HudData.sample(true)
+end)
+ticker:Hide()
+return ticker
+end
+function HudManager.startTicker()
+if host then ensureTicker():Show() end
+end
+function HudManager.stopTicker()
+if ticker then ticker:Hide() end
+tickAcc = 0
+end
+function HudManager.tickerActive() return (ticker and ticker:IsShown()) and true or false end
+--[测试/诊断口: 手动推进一次采样(等价采样帧到点)]
+HudManager.sampleTick = function()
+stats.samples = stats.samples + 1
+if not suspended and host and host:IsShown() then HudData.sample(true) end
+end
+
+-- ============================================================
+-- 刷新: 只有"密度/自动适配/场景/基础可见性/临时提示"变化时才重算, 否则直接跳过
+-- ============================================================
+local activeIds = {}
+HudManager.active = activeIds
+local lastSig = nil
+local lastTargetDead = false
+
+local function tempSig()
+local q = bestTemp()
+return tostring(#tempQueue) .. "/" .. (q and q.key or "-") .. "/" .. (q and q.text or "-")
+end
+
+local function sceneSig(sc, d, auto)
+return table.concat({
+d, auto and "1" or "0", hudShown and "1" or "0",
+sc.combat and "1" or "0",
+sc.hasTarget and "1" or "0",
+sc.hostileTarget and "1" or "0",
+sc.targetDead and "1" or "0",
+sc.dead and "1" or "0",
+sc.groupKind or "-",
+tostring(sc.groupSize or 0),
+sc.multi and "1" or "0",
+tostring(sc.multiCount == nil and "-" or sc.multiCount),
+sc.moving == nil and "-" or (sc.moving and "1" or "0"),
+sc.danger and "1" or "0",
+tostring(sc.encounter and 1 or 0),
+tempSig(),
+}, "|")
+end
+
+--[P0 内置规则: 只用可靠量. 目标死亡=一次性提示; 血量危险=条件维持(解除立即清)]
+local function updateP0(sc)
+if sc.targetDead and not lastTargetDead then
+addTemp("target_dead", "目标已死亡", P0, 2.5)
+end
+lastTargetDead = sc.targetDead and true or false
+if sc.combat and sc.danger then
+addTemp("danger", "血量偏低", P0, 1.2)
+else
+removeTemp("danger")
+end
+if tempTicker and #tempQueue > 0 then tempTicker:Show() end
+end
+
+local function condOk(m, fn, sc, ctx, kind)
+if type(fn) ~= "function" then return true end
+local ok, v = pcall(fn, sc, ctx)
+if not ok then
+stats.errors = stats.errors + 1
+m.errors = (m.errors or 0) + 1
+HudManager.lastError = tostring(v)
+local fp = m.id .. ":" .. kind
+local now = (type(GetTime) == "function" and GetTime()) or 0
+if not errFP[fp] or (now - errFP[fp]) > 10 then
+errFP[fp] = now
+print("花咕朵[HUD] 模块 " .. m.id .. " " .. kind .. " 判定出错(已隔离): " .. tostring(v))
+end
+return false
+end
+return v and true or false
+end
+
+function HudManager.refresh(force)
+stats.refreshes = stats.refreshes + 1
+stats.lastRefreshAt = (type(GetTime) == "function" and GetTime()) or 0
+local sc = HudData.sceneRef or {}
+local d = density()
+local auto = autoAdapt()
+updateP0(sc)
+suspended = (not hudShown) or (sc.dead == true)
+local sig = sceneSig(sc, d, auto)
+if not force and sig == lastSig then
+stats.skipped = stats.skipped + 1
+return false
+end
+lastSig = sig
+local ctx = { density = d, auto = auto, scene = sc, suspended = suspended }
+if suspended then
+--[暂停(隐藏/死亡): 全部 Hide, 不跑任何模块计算, 也不采动态量 —— 隐藏不空转]
+for i = 1, #order do
+local m = order[i]
+if m.shown then safeCall(m, "Hide", m.Hide, ctx) end
+m.shown = false
+end
+activeIds = {}
+HudManager.active = activeIds
+HudManager.stopTicker()
+if tempTicker then tempTicker:Hide() end
+return true
+end
+for i = #activeIds, 1, -1 do activeIds[i] = nil end
+local used = 0
+for i = 1, #order do
+local m = order[i]
+local active = m.densities[d] and true or false
+if active then active = condOk(m, m.cond, sc, ctx, "条件") end
+if active and auto then active = condOk(m, m.autoCond, sc, ctx, "场景") end
+if active and not m.temp and used >= (LIMIT[d] or 3) then active = false end
+if active then
+if m.Ensure and not m.ensured then m.ensured = safeCall(m, "Ensure", m.Ensure, ctx) end
+if not m.shown then
+if safeCall(m, "Show", m.Show, ctx) then
+m.shown = true
+stats.applies = stats.applies + 1
+end
+elseif m.Refresh then
+safeCall(m, "Refresh", m.Refresh, ctx)
+end
+if m.shown then
+activeIds[#activeIds + 1] = m.id
+if not m.temp then used = used + 1 end
+end
+elseif m.shown then
+safeCall(m, "Hide", m.Hide, ctx)
+m.shown = false
+stats.applies = stats.applies + 1
+end
+end
+if sc.combat then HudManager.startTicker() else HudManager.stopTicker() end
+return true
+end
+
+--[场景变化/推荐变化(供 UI 调用): 推荐变化只在辅助密度下推一条 P3 诊断摘要, 3s 自动消退]
+function HudManager.onScene(fn)
+return HudData.onChange(fn)
+end
+function HudManager.onRecommendationChanged()
+if density() ~= "assist" then return false end
+local r = HudData.recommend()
+if not r.id or r.isNoop or not r.name then return false end
+local text = "诊断: " .. tostring(r.name) ..
+" · 已释放" .. tostring(r.history or 0) .. " · 后继" .. tostring(r.chain or 0)
+HudManager.push("diag", text, P3, 3)
+return true
+end
+
+--[布局: 字号随缩放, 临时/辅助两层贴在信息带上方(不遮中心区、不新增大底板)]
+function HudManager.layout()
+stats.layouts = stats.layouts + 1
+if not host then return end
+local scale = (type(_G.HuaGuDuoDB) == "table" and tonumber(_G.HuaGuDuoDB.scale)) or 1
+local pt = math.max(9, math.floor(10 * scale + 0.5))
+local function setPt(fs)
+if not fs then return end
+local font, _, flags = fs:GetFont()
+if font then fs:SetFont(font, pt, flags) end
+end
+setPt(auxLine)
+setPt(tempLine)
+local w = host.GetWidth and (host:GetWidth() or 200) or 200
+if auxLine then
+auxLine:ClearAllPoints()
+auxLine:SetPoint("BOTTOM", host, "TOP", 0, 3)
+auxLine:SetWidth(math.max(120, w * 1.6))
+end
+if tempLine then
+tempLine:ClearAllPoints()
+if auxLine and auxLine:IsShown() then
+tempLine:SetPoint("BOTTOM", auxLine, "TOP", 0, 2)
+else
+tempLine:SetPoint("BOTTOM", host, "TOP", 0, 3)
+end
+tempLine:SetWidth(math.max(160, w * 1.8))
+end
+for i = 1, #order do
+local m = order[i]
+if m.Layout and m.shown then safeCall(m, "Layout", m.Layout) end
+end
+end
+
+-- ============================================================
+-- 内置模块: 辅助信息(P2) 与 临时提示(P0/P3). 信息带/资源/施法条由 UI.lua 注册
+-- ============================================================
+HudManager.register("hud.aux", {
+priority = P2, category = "status", desc = "关键状态一行(队伍规模/多目标/移动/危险)",
+densities = { "standard", "assist" },
+Ensure = function() ensureAux() end,
+cond = function() return hudShown and host ~= nil end,
+autoCond = function(sc) return sc.combat and sc.hostileTarget and buildAuxText(sc) ~= nil end,
+Show = function()
+local fs = ensureAux()
+if not fs then return end
+fs:SetText(buildAuxText(HudData.sceneRef) or "")
+fs:Show()
+HudManager.layout()
+end,
+Refresh = function()
+local fs = ensureAux()
+if not fs then return end
+fs:SetText(buildAuxText(HudData.sceneRef) or "")
+end,
+Hide = function() if auxLine then auxLine:Hide() end end,
+})
+
+HudManager.register("hud.temp", {
+priority = P0, category = "alert", desc = "临时提示层(P0/P3, 自动消退, 不常驻)",
+temp = true,
+Ensure = function() ensureTemp() end,
+cond = function() return hudShown and host ~= nil and #tempQueue > 0 end,
+Show = function()
+local fs = ensureTemp()
+local q = bestTemp()
+if not fs or not q then return end
+fs:SetText(q.text)
+if (q.priority or P0) <= P0 then
+fs:SetTextColor(1, 0.38, 0.32)
+else
+fs:SetTextColor(0.72, 0.76, 0.80)
+end
+fs:SetAlpha(1)
+fs:Show()
+HudManager.layout()
+end,
+Refresh = function()
+local fs = ensureTemp()
+local q = bestTemp()
+if not fs or not q then return end
+fs:SetText(q.text)
+end,
+Hide = function() if tempLine then tempLine:Hide() end end,
+})
+
+--[数据层变化 → 调度层重算(去抖后才会回调, 不构成高频刷新)]
+HudData.onChange(function() HudManager.refresh(false) end)
+
+--[诊断汇总: /hgd hudstats 直接打印; 冒烟读同一个函数做断言]
+function HudManager.report()
+local sc = HudData.sceneRef or {}
+local caps = HudData.capabilities and HudData.capabilities() or {}
+local function yn(v) if v == nil then return "未知" end return v and "是" or "否" end
+local function cap(v) return v and "有" or "无" end
+local lines = {}
+lines[#lines + 1] = string.format("花咕朵[HUD] 密度=%s(%s) 自动适配=%s 信息带可见=%s 暂停=%s",
+DENSITY_LABEL[density()], density(), autoAdapt() and "开" or "关", hudShown and "是" or "否", suspended and "是" or "否")
+lines[#lines + 1] = string.format("   场景: 战斗=%s 目标=%s(可攻击=%s 已死=%s) 队伍=%s(%d) 多目标=%s 移动=%s 危险=%s 首领战=%s",
+sc.combat and "是" or "否", sc.hasTarget and "有" or "无",
+sc.hostileTarget and "是" or "否", sc.targetDead and "是" or "否",
+tostring(sc.groupKind or "-"), tonumber(sc.groupSize) or 0,
+(sc.multiCount and tostring(sc.multiCount)) or "未知",
+yn(sc.moving), sc.danger and "是" or "否", sc.encounter and "是" or "否")
+lines[#lines + 1] = string.format("   刷新=%d 应用=%d 跳过=%d 布局=%d 采样=%d 临时提示=%d 错误=%d",
+stats.refreshes, stats.applies, stats.skipped, stats.layouts, stats.samples, stats.tempPushes, stats.errors)
+local ids = {}
+for i = 1, #activeIds do ids[i] = activeIds[i] end
+lines[#lines + 1] = string.format("   活跃模块=%d [%s] 注册=%d Frame=%d 文本区域=%d 采样帧=%s 限额=%d",
+#ids, table.concat(ids, ", "), #order, stats.frames, stats.regions,
+HudManager.tickerActive() and "运行" or "停止", LIMIT[density()] or 3)
+lines[#lines + 1] = string.format("   接口: InCombatLockdown=%s 组队人数=%s 移动=%s 多目标=%s 生命=%s 首领战=%s",
+cap(caps.InCombatLockdown), cap(caps.GetNumGroupMembers or caps.GetNumPartyMembers),
+cap(caps.GetUnitSpeed or caps.engineIsMoving), cap(caps.engineAOECount),
+cap(caps.engineTargetHpPct), cap(caps.engineInEncounter))
+return lines
+end
+
+return HudManager

@@ -64,6 +64,8 @@ Copy-Item sync.config.example.ps1 sync.config.ps1   # 填 $ClientDirs 里的四�
 | `APL/APL_Loader.lua` | 专精识别（天赋页点数 + 特征技能指纹）、APL 挂载、爆发/决策项注册表 | 新增专精、新增爆发项或决策开关 |
 | `APL/APL_Importer.lua` / `APL/APL_ImportDecode.lua` | 外部 APL 导入：解码 + 沙箱执行 | 导入格式变更（须同步 `contracts/apl_schema.md`） |
 | `Core/Executor.lua` | 求值、推荐快照、安全按钮载荷、施放配对 | **顶部 1–5 条禁区不得改动**，见 §5.6 |
+| `Core/HudData.lua` | HUD 只读数据层：场景快照（战斗/目标/队伍/单多/移动/危险）+ 推荐快照 + 能力探测 | 只读消费，不写 Engine/Executor、不施法；新增场景量先确认客户端可可靠获取 |
+| `UI/HudManager.lua` | HUD 统一调度层：模块注册、P0–P3 排序/限额、密度、场景显隐、临时提示生命周期、性能账本（`/hgd hudstats`） | 新 HUD 元素按模块注册，不自行创建常驻 frame |
 | `UI/UI.lua` | 主面板、决策/爆发勾选、斜杠命令与诊断输出 | 只做展示与开关，不写职业判断 |
 | `UI/HudModules.lua` / `UI/Glow.lua` | HUD 模块宿主、高亮表现 | 纯表现层 |
 | `Media/*.tga` | 九宫格窗框 / 蚀刻边框 / 徽记 / logo | 换皮肤素材；新增素材要同时登记 `Compat.Media.Files` |

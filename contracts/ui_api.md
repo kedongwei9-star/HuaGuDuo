@@ -256,3 +256,56 @@ UI 主图标刷新(同拍或下一拍)
 - 保留：`UI.C` 默认配色表、`UI.paintDefault(fn)`（创建时按默认配色画一次）、`Media/HGD_*.tga` 浮雕素材、主面板/HUD 基础布局。
 - 迁移：旧存档 `skin`/`skinCustom` 在 `applyDefaults` 中一次性清为 `nil`（幂等）。
 - 结论：插件只有一套默认外观，不再有主题切换/预览/按主题重刷入口；`git grep -i skin` 不应命中活代码。
+
+## 9. HUD 统一调度层（M6 阶段1，方案 §8.1/§8.2，2026-12-30）
+
+> 本节只新增**只读消费接口**与调度规则，不改变既有推荐/施法链路；`UI.lua` 里已有的信息带/角标/渐隐接口（§8）不变。
+
+### 9.1 数据层 `HuaGuDuo.HudData`（`Core/HudData.lua`）
+
+只读快照，禁止写入；`UI`/`HudManager` 只能读。
+
+| 接口 | 返回 | 说明 |
+| --- | --- | --- |
+| `HudData.sceneRef` | table | 场景快照（唯一实例，只读）：`combat / hasTarget / hostileTarget / targetDead / targetGUID / groupSize / groupKind / multi / multiCount / moving / danger / hpPct / dead / encounter / rev` |
+| `HudData.sample(full)` | boolean | 采样并提交；`full=true` 同时采动态量（多目标/移动/危险）。返回"这一拍是否有变化" |
+| `HudData.sampleNow()` | boolean | 跳过去抖，立即提交静态+动态（诊断/测试用） |
+| `HudData.onChange(fn)` | number | 注册场景变化回调 `fn(kinds, scene)`；`kinds = {combat/target/group/dynamic/dead}` |
+| `HudData.recommend()` | table | 推荐快照（复用实例）：`id / name / icon / isNoop / history / chain` |
+| `HudData.capabilities()` | table | 本客户端接口可用性（供 `/hgd hudstats` 与差距报告引用，不写猜的） |
+| `HudData.clearDynamic()` | — | 脱战/进出世界时把多目标/移动/危险归零 |
+
+数据来源与可信度：
+
+- 战斗：`InCombatLockdown()` / `UnitAffectingCombat("player")`；目标：`UnitExists/UnitCanAttack/UnitIsDeadOrGhost/UnitGUID`；队伍：`GetNumGroupMembers`（缺失回落 `GetNumPartyMembers+1`）。
+- 单/多目标：`Engine.getAOECount(9.9)`（与 APL 同一数据源，自带 `targetMode`/`disableAOE` 口径）；取不到则 `multiCount=nil`（未知），**不推断**。
+- 移动：`Engine.isMoving()`（内部优先 `GetUnitSpeed`），拿不到 `moving=nil`。
+- 危险：`Engine.targetHpPct("player")`，滞回 35% 进 / 45% 出；不做机制预测、不做首领技能预警。
+- 去抖：目标 0.15s、队伍 0.30s（一次性延时帧，事件后自停）；战斗/生死即时提交。
+
+### 9.2 调度层 `HuaGuDuo.HudManager`（`UI/HudManager.lua`）
+
+| 接口 | 说明 |
+| --- | --- |
+| `HudManager.register(id, def)` | 注册模块；`def` 必填 `Show`/`Hide`，可选 `priority`(P0–P3=0–3)、`densities`、`Ensure`、`Layout`、`Refresh`、`cond(scene,ctx)`（硬规则）、`autoCond`（仅 `hudAutoAdapt` 开时生效）、`temp` |
+| `HudManager.attach(frame)` | 绑定信息带主面板（宿主），只调一次 |
+| `HudManager.setHudShown(v)` | 基础可见性入口（总开关 & 技能带 & `!hideHud`），值变化才重算 |
+| `HudManager.refresh(force)` | 重算显隐；签名未变时直接跳过（不计应用） |
+| `HudManager.push(key,text,priority,duration)` / `clearTemp(key)` | 临时提示层（P0/P1/P3），到期自动淡出；同时最多 2 条 |
+| `HudManager.onRecommendationChanged()` | 推荐变化通知：仅"辅助"密度推一条 P3 诊断摘要（3s 消退） |
+| `HudManager.layout()` | 字号/锚点随缩放重排（由 `UI.layoutHud` 调用） |
+| `HudManager.stats` / `HudManager.report()` | 性能账本与 `/hgd hudstats` 输出行 |
+
+规则：
+
+- **分级与限额**：模块按 `priority` 升序；常驻模块上限 `极简 3 / 标准 4 / 辅助 5`，临时提示层不计入（自动消退）。低优先级不得挤占高优先级。
+- **密度**：`hudDensity`（`minimal|standard|assist`，默认 `minimal`）；只决定"显示哪些模块的组合"，**不参与任何推荐/施法判定**。P3 只作短暂提示，不存在常驻 P3 模块。
+- **自动适配**：`hudAutoAdapt`（默认 `true`）。关闭后 `autoCond` 不生效，但规范 §4.2 的"不显示过期信息"硬规则（`cond`）仍生效——玩家手动配置优先于自动规则，因此 `hudFade=false`（用户显式要求常显）时信息带常显。
+- **性能**：元素创建一次复用；`refresh` 只在密度/自动适配/场景/可见性/临时提示变化时真正执行；隐藏/死亡时全部 `Hide` 且不跑模块回调、停掉 0.5s 采样帧（隐藏不空转）；不新增高频 `OnUpdate`。
+- **隔离**：每个模块 `cond/Ensure/Show/Hide/Refresh/Layout` 均 `pcall` 包裹，报错只计数并跳过该模块，不影响推荐链路与其它模块恢复。
+- **场景清理**：脱战/换目标时 `UI` 通过 `HudManager.onScene` 清空"已释放/后继链"并作废上一拍显示缓存，不留上一目标的残留信息。
+- **审计口**：`HudManager.{count,orderedIds,get,active,activeCount,tempCount,tempKeys,bestTemp,tempText,auxText,auxShown,tickerActive,isSuspended,density,autoAdapt,cycleDensity,LIMIT,DENSITIES,DENSITY_LABEL}`。
+
+### 9.3 设置项（新增）
+
+`hudDensity`、`hudAutoAdapt`：写入 `applyDefaults`（默认 `minimal` / `true`，非法值回落），参与设置页"显示"页、恢复默认、`/hgd export` / `/hgd import` 白名单、`syncUI` 回填与 `HudManager.refresh(true)`。
