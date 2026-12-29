@@ -564,7 +564,7 @@ for name, fn in pairs(SlashCmdList or {}) do
 	if type(fn) == "function" and not seen[fn] then
 		seen[fn] = true
 		slashFn = slashFn or fn
-		for _, sub in ipairs({ "", "diag", "status", "test", "cd", "hudstats", "perf", "dispel" }) do
+		for _, sub in ipairs({ "", "diag", "status", "test", "cd", "hudstats", "perf", "cast", "dispel" }) do
 			local okc, e = pcall(fn, sub)
 			if not okc then err("斜杠命令 " .. tostring(name) .. " [" .. sub .. "] 报错: " .. tostring(e)) end
 			cmds = cmds + 1
@@ -1048,6 +1048,114 @@ if band then
 	ok(band.slots[band.mid - 1].tex:IsShown() == true, "有内容后贴图重新显示")
 	-- GCD 圈锚在中心槽(创建时 SetPoint 到 mid), 这里断言锚点未被本次修复改动
 	ok(_G.HuaGuDuoCooldown ~= nil and band.mid == 2, "GCD 圈仍在中心槽锚点(中心槽序号不变)")
+end
+--[2026-12-30 复验项1: 施法条填充(读条→填充>0 / 结束→隐藏 / 中断→隐藏清零).
+--用 Compat.CastInfo 打桩 + 手动驱动一次 updateResBars, 不依赖 OnUpdate 计时]
+local cast = ui.hudCast
+ok(cast ~= nil and cast.track ~= nil and cast.fill ~= nil, "施法条三件套已导出(UI.hudCast)")
+if cast then
+	local realCastInfo2 = _G.HuaGuDuo.Compat.CastInfo
+	local tCast = 4000
+	GetTime = function() return tCast end
+	gdb.enabled, gdb.showIcon, gdb.hideHud = true, true, false
+	_G.HuaGuDuoPanel:Show()
+	ui.applyHudVisibility()
+	ok(cast.on() == true, "施法条在 HUD 显示态处于开启(castOn=true)")
+	_G.HuaGuDuo.Compat.CastInfo = function() return "愈合", 48443, 3000000, 3001500 end
+	tCast = 3000.75
+	ui.updateResBars()
+	local w1 = cast.fillWidth()
+	ok(cast.fill:IsShown() == true and w1 > 0, "开始施法: 填充可见且宽度>0(实际 " .. tostring(w1) .. ")")
+	local trackW = cast.track:GetWidth() or 0
+	ok(trackW > 0 and math.abs(w1 - trackW * 0.5) < 0.01, "填充宽度 = 轨道宽 × 进度(50%)")
+	_G.HuaGuDuo.Compat.CastInfo = function() return nil end
+	ui.updateResBars()
+	ok(cast.fill:IsShown() == false and cast.text:IsShown() == false and cast.fillWidth() <= 0,
+		"施法结束: 填充归零并隐藏/倒计时文本隐藏")
+	_G.HuaGuDuo.Compat.CastInfo = function() return "愈合", 48443, 3000000, 3001500 end
+	tCast = 3000.2
+	ui.updateResBars()
+	ok(cast.fill:IsShown() == true and cast.fillWidth() > 0, "再次开始施法: 填充恢复")
+	_G.HuaGuDuo.Compat.CastInfo = function() return nil end
+	ui.updateResBars()
+	ok(cast.fill:IsShown() == false and cast.fillWidth() <= 0,
+		"施法中被打断(CastInfo 空): 填充清零隐藏")
+	gdb.hideHud = true
+	ui.applyHudVisibility()
+	_G.HuaGuDuo.Compat.CastInfo = function() return "愈合", 48443, 3000000, 3001500 end
+	tCast = 3000.9
+	ui.updateResBars()
+	ok(cast.on() == false, "hideHud 开启: 施法条模块被调度层关闭(隐藏态本就不绘制)")
+	gdb.hideHud = false
+	ui.applyHudVisibility()
+	--[复验项1 口径证据: 非战斗且鼠标不在 HUD 上时,
+	-- 整条 HUD 按 hudFade 渐隐到 alpha 0; 施法条逻辑上仍在绘制(填充>0)
+	-- 但整条不可见—— 这是"自疗读条多帧未见填充"的成因(设计行为),
+	-- 不是填充逻辑缺陷. 战斗中 / 悬停 / 关闭 hudFade 时 alpha=1, 填充可见]
+	local fadeE = ui.hudFade
+	local fadeOrig = gdb.hudFade
+	if fadeE and cast.fill then
+		gdb.hudFade = true
+		_G.InCombatLockdown = function() return false end
+		fadeE.setHover(false)
+		fadeE.tick(1.0)
+		_G.HuaGuDuo.Compat.CastInfo = function() return "愈合", 48443, 3000000, 3001500 end
+		GetTime = function() return 3000.75 end
+		ui.updateResBars()
+		ok(fadeE.state().alpha <= 0.01 and cast.fillWidth() > 0,
+			"口径证据: 非战斗+未悬停 → 整条 HUD alpha=0(填充仍>0, 肉眼不可见)")
+		fadeE.setHover(true)
+		fadeE.tick(1.0)
+		ok(fadeE.state().alpha >= 0.99 and cast.fillWidth() > 0, "鼠标悬停 HUD → alpha=1 且填充>0(可见)")
+		_G.InCombatLockdown = function() return true end
+		fadeE.setHover(false)
+		fadeE.tick(1.0)
+		ok(fadeE.state().alpha >= 0.99 and cast.fillWidth() > 0, "战斗中 → alpha=1 且填充>0(QA 应在此场景复验)")
+		_G.InCombatLockdown = function() return false end
+		gdb.hudFade = fadeOrig
+		fadeE.setHover(true)
+		fadeE.tick(1.0)
+	end
+	_G.HuaGuDuo.Compat.CastInfo = realCastInfo2
+	GetTime = realGetTime
+end
+--[2026-12-30 复验项2: 合成动作ID(>=8000000)的图标必须取 APL 行图标(Executor.lastIcon),
+--不能拿伪ID去 SpellTexture(部分客户端会返回资源/占位图标)]
+local exI = _G.HuaGuDuo.Executor
+local midSlotI = band and band.slots[band.mid]
+if exI and midSlotI and midSlotI.tex then
+	local gotTex
+	local realSetTex = midSlotI.tex.SetTexture
+	midSlotI.tex.SetTexture = function(_, t) gotTex = t end
+	local realNameI, realTexI = _G.HuaGuDuo.Compat.SpellName, _G.HuaGuDuo.Compat.SpellTexture
+	_G.HuaGuDuo.Compat.SpellName = function(id)
+		if tonumber(id) == 8080002 then return "生命绽放" end
+		return realNameI(id)
+	end
+	_G.HuaGuDuo.Compat.SpellTexture = function(id)
+		if tonumber(id) == 8080002 then return "Interface\\Icons\\INV_Misc_QuestionMark" end
+		if tonumber(id) == 133 then return "Interface\\Icons\\Spell_Fire_FlameBolt" end
+		return realTexI(id)
+	end
+	local realItemSlot = exI.lastItemSlot
+	exI.lastItemSlot = nil
+	midSlotI._id = -1
+	exI.lastSpellID, exI.lastMacro = 8080002, nil
+	exI.lastIcon = "Interface\\Icons\\Spell_Nature_Regrowth"
+	exI._displayPos = nil
+	ui.refreshNow()
+	ok(gotTex == "Interface\\Icons\\Spell_Nature_Regrowth",
+		"伪action(8080002)图标=APL行图标(不取伪ID的占位/资源图标), 实际 " .. tostring(gotTex))
+	gotTex = nil
+	midSlotI._id = -1
+	exI.lastSpellID, exI.lastMacro = 133, nil
+	exI.lastIcon = nil
+	exI._displayPos = nil
+	ui.refreshNow()
+	ok(gotTex == "Interface\\Icons\\Spell_Fire_FlameBolt", "真实技能ID(133)仍按 SpellTexture 解析")
+	midSlotI.tex.SetTexture = realSetTex
+	exI.lastItemSlot = realItemSlot
+	_G.HuaGuDuo.Compat.SpellName, _G.HuaGuDuo.Compat.SpellTexture = realNameI, realTexI
 end
 GetTime = realGetTime
 

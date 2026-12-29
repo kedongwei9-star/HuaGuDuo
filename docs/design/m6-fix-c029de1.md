@@ -142,3 +142,79 @@
 | `docs/qa/voice_manifest.txt` | 由生成器重写（文件数/体积/参数） |
 | `tools/check_voice.py` | 新增"可推荐技能名 ↔ 索引"完整性对拍、空文件检测、`files` 声明一致性 |
 | `tools/ui_smoke.lua` | 新增 6 条角标层级/菜单 Esc/存档迁移断言、4 条朗读缺文件统计断言、`perf` 子命令 |
+
+## 8) 5ff3e3a 复验（施法条填充 / 伪 action 图标 / 性能基线）
+
+### 8.1 施法条填充"未见填充"——结论：填充逻辑无缺陷，是整条 HUD 的非战斗渐隐口径
+
+**离线复现**（`tools/ui_smoke.lua`，用 `Compat.CastInfo` 打桩 + 直接驱动 `UI.updateResBars()`，不依赖 OnUpdate 计时）：
+
+| 场景 | 期望 | 实际（门禁每档都跑） |
+| --- | --- | --- |
+| 开始施法（愈合，进度 50%） | 填充可见且 >0，宽度 = 轨道宽 × 进度 | 通过 |
+| 施法结束（CastInfo 空） | 填充隐藏且宽度归零 | 通过 |
+| 再次开始施法 | 填充恢复 | 通过 |
+| 施法中被打断（CastInfo 空） | 填充清零隐藏 | 通过 |
+| `hideHud=true` | 调度层关闭施法条模块（`castOn=false`），隐藏态不绘制 | 通过 |
+
+**"看不到"的真实原因**：非战斗且鼠标不在 HUD 上时，`hudFade`（默认开启）把**整条**信息带（含施法条）alpha 平滑降到 0，
+填充其实一直在画。同一次冒烟里的三条口径证据：
+
+1. 非战斗 + 未悬停 → 整条 `alpha=0`，但填充有效宽 > 0（肉眼不可见，`/hgd cast` 会打印 `>> 整条 HUD 当前 alpha=0`）；
+2. 鼠标悬停 HUD 热区 → `alpha=1`，填充 > 0，可见；
+3. 战斗中（`InCombatLockdown()`）→ `alpha=1`，填充 > 0，可见。
+
+因此**不改渐隐行为**（该渐隐是 2026-12-29 用户点名的需求：非战斗不占视觉），只做两件事把口径钉死：
+
+- `updateResBars` 的两条隐藏分支（调度关闭 / 读条结束 / 中断）在 `Hide()` 之外把填充**宽度清零**，
+  避免"隐藏了但 `GetWidth()` 还是上一拍的值"造成误判；
+- 新增 `/hgd cast` 只读诊断：面板显隐 + alpha、`castOn`、`enabled/showIcon/hideHud/hudFade/密度`、
+  `CastInfo`/`ChannelInfo` 四元组、轨道/填充有效宽/文本——真机一条命令即可区分"逻辑没画"和"整条不可见"。
+
+**QA 应显示场景（任一条满足即可见填充）**：
+
+1. **战斗中**（木桩/副本读条任意技能）——施法条在底部横条上按进度填充，中央显示剩余秒数；
+2. 非战斗时**把鼠标停在信息带上**（HUD 热区，含 3 个槽位与上下功能带）——整条淡入到 alpha=1；
+3. 设置页关闭「非战斗渐隐」（`hudFade=false`）→ 常显；
+4. 同时满足 `enabled=true`、`showIcon=true`、`hideHud=false`（`/hgd cast` 会逐项打印）。
+
+**观察提示**：填充以轨道**中心**为锚点左右对称生长（不是从左边缘拉起），读条刚开始的几帧只是一条居中的短亮条；
+自疗读条若发生在非战斗且鼠标不在 HUD 上，按设计整条渐隐，此时请先用 `/hgd cast` 看 `alpha` 再判定。
+
+**不复现路径（设计行为，不是缺陷）**：非战斗 + 鼠标不在 HUD 上 + `hudFade` 开 → 整条 alpha=0；
+`hideHud=true` 或 `enabled=false` / `showIcon=false` → 整条 HUD 隐藏（`/hgd cast` 显示 `施法条开关=关`）。
+
+### 8.2 推荐条目 `8080002/8280000` 显示资源图标——结论：真实映射缺陷，已修
+
+**根因**：治疗 APL 的「单位宏」行用合成动作 ID（`initializedId + 序号`，均 ≥ 8000000，见 `APL/titan/APL_RestoDruid.lua`
+的 `addUnitMacro`）。`UI.updateDisplay` 原先把任何非负 ID 都送进 `Engine.resolveID` → `Compat.SpellName/SpellTexture`：
+`resolveID` 对 ≥8000000 原样返回，名字能解析出真实技能（如「生命绽放」），但 `SpellTexture(伪ID)` 在本端返回占位/资源图标——
+于是出现"名字对、图标错"。这类行的图标权威来源是 `ActionList` 行[4]（生成期 `GetSpellTexture(spellId)` 的结果），
+也就是 `Executor.lastIcon`，与负 ID 宏行完全同口径。
+
+**改法**：`UI.lua` 图标分支改为 `elseif not isNeg and spellID < 8000000 then`——只对真实技能 ID 做名字/贴图桥，
+合成 ID 直接落到 `Executor.lastIcon`；真实技能 ID 的解析路径与优先级完全不变。
+
+**断言**（`tools/ui_smoke.lua`）：① 伪 ID（8080002）图标 = APL 行图标（`Spell_Nature_Regrowth`），即使
+`Compat.SpellTexture(8080002)` 返回占位图也不采用；② 真实 ID（133）仍按 `SpellTexture` 解析（未被改坏）。
+
+### 8.3 `/hgd perf` 基线
+
+斜杠冒烟列表已含 `perf` 与新增的 `cast`，本轮门禁在 5 档 TOC（兜底 + Wrath/Mists/TBC/Vanilla）与包内复跑里各执行一次，
+`/hgd perf`（= `hudstats`）读数均为 0 错误（例：`刷新=8 应用=2 跳过=0 布局=5 采样=2 临时提示=0 错误=0`）。
+
+### 8.4 本轮变更文件
+
+| 文件 | 变更 |
+| --- | --- |
+| `UI/UI.lua` | 施法条隐藏分支清零填充宽度；导出 `UI.updateResBars`/`UI.hudCast`；新增 `/hgd cast` 诊断；合成 ID（≥8000000）图标改取 `Executor.lastIcon` |
+| `tools/ui_smoke.lua` | 新增 13 条断言（施法填充 8 + 渐隐口径证据 3 + 伪 action 图标 2），并把 `cast` 纳入斜杠冒烟列表 |
+
+### 8.5 真机待验（离线无法覆盖）
+
+| 编号 | 场景 | 期望 |
+| --- | --- | --- |
+| T-B1 | 战斗中读条（愈合/寒冰箭等） | 底部横条按进度填充、剩余秒数递减、结束即消失 |
+| T-B2 | 非战斗自疗读条（鼠标不在 HUD 上） | 整条渐隐（设计行为）；`/hgd cast` 打印 `alpha=0` 与 `>> 整条 HUD 当前 alpha=0` |
+| T-B3 | 非战斗把鼠标移到 HUD 上再读条 | 整条淡入，填充可见 |
+| T-B4 | 治疗专精（恢复德）推荐到合成行（生命绽放等） | 图标为技能图标，不再是资源/问号图标 |

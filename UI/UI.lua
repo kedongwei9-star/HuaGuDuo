@@ -680,8 +680,10 @@ local function updateResBars()
   end
   -- 施法条
   --[2026-12-30 M6 阶段1: 施法条被场景调度关闭时不再读 CastInfo/ChannelInfo(隐藏不计算)]
+  --[2026-12-30 复验项1: 隐藏时同时把填充宽度清零,
+  -- 保证"结束/中断 → 填充=0"(不留上一拍的残宽, 诊断口径一致)]
   if not castOn then
-    castFill:Hide(); castText:Hide()
+    castFill:Hide(); castFill:SetWidth(0); castText:Hide()
     return
   end
   --[M4 兼容层收敛: 读条/引导统一走 Compat(返回 name, spellID, startMS, endMS),
@@ -699,9 +701,15 @@ local function updateResBars()
     castText:Show()
     castText:SetText(string.format("%.1f", (endTime - now) / 1000))
   else
-    castFill:Hide(); castText:Hide()
+    castFill:Hide(); castFill:SetWidth(0); castText:Hide()
   end
 end
+--[2026-12-30 供冒烟门禁: 直接驱动一次资源/施法条刷新并读回施法条三件套,
+--用于断言"开始施法→填充>0 / 结束→归零隐藏 / 中断→清零"而不依赖 OnUpdate 计时]
+UI.updateResBars = updateResBars
+UI.hudCast = { track = castTrack, fill = castFill, text = castText,
+on = function() return castOn end,
+fillWidth = function() return (castFill:IsShown() and (castFill:GetWidth() or 0)) or 0 end }
 local resTicker = CreateFrame("Frame")
 local resAcc = 0
 resTicker:SetScript("OnUpdate", function(self, dt)
@@ -1592,11 +1600,15 @@ local tex
 local itemSlot = Executor.lastItemSlot
 if itemSlot and itemSlot > 0 then
 tex = GetInventoryItemTexture and GetInventoryItemTexture("player", itemSlot) or nil
-elseif not isNeg then
+elseif not isNeg and spellID < 8000000 then
 --[2026-11-16 重编号/不同rank: 图标按名称桥解析后的已学ID查询]
 local dispID = (Engine and Engine.resolveID and Engine.resolveID(spellID)) or spellID
 if Compat.SpellName(dispID) then tex = Compat.SpellTexture(dispID) end
 end
+--[2026-12-30 修复(5ff3e3a 复验): 合成动作ID(>=8000000, 治疗"单位宏"/伪action)不是真实技能ID,
+-- 对它调 SpellTexture 在部分客户端会拿到资源/占位图标(名字却能解析出真实技能, 表现为
+-- "解析成生命绽放却显示资源图标"). 这类行的图标权威来源是 ActionList 行[4] → Executor.lastIcon,
+-- 与负ID宏行走同一口径, 因此上面一排只对真实技能ID做名字/贴图查询]
 if not tex then tex = Executor.lastIcon end
 if not tex then tex = "Interface\\Icons\\INV_Misc_Book_01" end
 local prevNoop = lastDisp.noopOn
@@ -4780,6 +4792,8 @@ print("花咕朵: /hgd test 查看APL状态 /hgd test w 监控推荐10秒 /hgd e
 print("花咕朵: /hgd hudstats(/hgd perf) HUD 调度统计(密度/场景/刷新/活跃模块/Frame/错误)")
 --[2026-12-30 M6 一键驱散: 开关/本端法术表/动作行/当前选择]
 print("花咕朵: /hgd dispel 一键驱散状态(开关/本端驱散法术/动作行/当前选择)")
+--[2026-12-30 施法条诊断: 面板显隐/alpha/调度开关/CastInfo 元组/填充宽度, 排查"看不到填充"]
+print("花咕朵: /hgd cast 施法条状态(面板/开关/读条元组/填充宽度)")
 --[2026-10-14 外部APL导入: help补充apl命令组说明]
 print("花咕朵: /hgd apl list 查看方案 /hgd apl use <id> 切换方案 /hgd apl delete <id> 删除导入方案")
 --[2026-10-15 外部APL导入: help补充shadow影子双跑说明]
@@ -4868,6 +4882,32 @@ pcall(hm.sampleTick)
 pcall(function() hm.refresh(true) end)
 for _, line in ipairs(hm.report()) do print(line) end
 end
+elseif msg == "cast" then
+--[2026-12-30 施法条诊断(QA 复验项1): 一次打印"该不该显示/为什么没显示"的全部输入 ——
+--面板显隐与 alpha、调度层开关(castOn)、hideHud/showIcon、CastInfo/ChannelInfo 原样元组、
+--填充宽度与显隐。真机如果看不到填充, 用这条命令即可区分"逻辑没画"还是"整条 HUD 本就不可见"]
+local p = UI.panel or _G.HuaGuDuoPanel
+local ci, cn, cs, ce = Compat.CastInfo("player")
+local chi, chn, chs, che = Compat.ChannelInfo("player")
+print(string.format("花咕朵[施法条] 面板显示=%s alpha=%.2f 施法条开关=%s",
+p and (p:IsShown() and "是" or "否") or "无", p and p:GetAlpha() or -1, castOn and "开" or "关"))
+print(string.format("   设置: enabled=%s showIcon=%s hideHud=%s hudFade=%s 密度=%s",
+tostring(db.enabled ~= false), tostring(db.showIcon ~= false), tostring(db.hideHud == true),
+tostring(db.hudFade ~= false), tostring(db.hudDensity)))
+print(string.format("   读条: name=%s id=%s start=%s end=%s", tostring(ci), tostring(cn), tostring(cs), tostring(ce)))
+print(string.format("   引导: name=%s id=%s start=%s end=%s", tostring(chi), tostring(chn), tostring(chs), tostring(che)))
+if castTrack and castFill then
+print(string.format("   轨道: 显示=%s 宽=%.1f | 填充: 显示=%s 有效宽=%.1f | 文本: 显示=%s",
+castTrack:IsShown() and "是" or "否", castTrack:GetWidth() or 0,
+castFill:IsShown() and "是" or "否",
+(castFill:IsShown() and (castFill:GetWidth() or 0)) or 0,
+castText and (castText:IsShown() and "是" or "否") or "无"))
+end
+if p and (p:GetAlpha() or 1) <= 0.01 then
+print("   >> 整条 HUD 当前 alpha=0(非战斗渐隐): 施法条逻辑上在绘制, 但整条不可见; 鼠标移入 HUD 或关闭 hudFade 即可看到")
+end
+print("   提示: 非战斗渐隐(hudFade)开启且鼠标不在 HUD 上时整条 alpha=0, 施法条同样不可见(设计行为);")
+print("         hideHud/关闭技能带时整条 HUD 不显示, 施法条一并隐藏; 战斗中或鼠标悬停时应可见")
 elseif msg == "dispel" then
 --[2026-12-30 M6 一键驱散: 只读诊断(开关/专精/本端法术表/动作行/当前选择/是否被推迟)]
 local d = HuaGuDuo.Dispel
