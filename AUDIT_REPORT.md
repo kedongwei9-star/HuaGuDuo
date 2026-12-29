@@ -3,7 +3,7 @@
 - 分支：`audit/apl-bugs`（基于 `refactor/unified` 尖端 `51eba78`）
 - 审计范围：四端（titan/mop/tbc/vanilla）共 111 个专精 APL、`APL_Loader`、`APL_Importer`、`Loader→Engine/AuraQuery/Executor` 接口
 - 约束遵守：未改 `UI/`、`HUD`、`Libs/`、任何 `.toc`、任何重构流程产物；未合并 main；契约 §9 R1 冻结的四个专精只记录不改
-- 结论：**修复 12 类缺陷（19 个文件）** + **收尾轮 4 项（红线/射程门/契约 Nodes·版本字段/行数例外）**，四端审计 0 抛错 / 0 落空 / 0 结构违规 / 0 射程违规；全量门禁 rc=0，1998 拍逐拍基线 diff=0
+- 结论：**修复 13 类缺陷（20 个文件）** + **收尾轮 4 项** + **第三轮：9 项未解决项逐项收口（2 项新修 / 4 项已修确认 / 3 项结论+验证条件）**，四端审计 0 抛错 / 0 落空 / 0 结构违规 / 0 射程违规；全量门禁 rc=0，1998 拍逐拍基线 diff=0
 
 ---
 
@@ -344,3 +344,128 @@ Nodes 编译/条件命中/白名单拒绝/未知 kind/版本拒绝/版本告警/
 | 1998 拍逐拍（主门） | 四端 **diff=0**，对 M3 基线 **diff=0**，对兜底 TOC **diff=0**，四套同端同时加载 **diff=0** |
 | 四端审计 `apl_audit` | titan 540 / mop 612 / tbc 486 / vanilla 360 场景：errors 0、unmapped 0、globalmiss 0、`@RANGE` 0 |
 | 导入用例 `apl_import_test` | **26/26 通过**（D11 曾失败，暴露 `select+and/or` 多返回值 bug 并修复） |
+
+---
+
+## 9. 第三轮：9 项未解决项逐项收口（2026-12-30）
+
+按上一版 §6 的原编号逐项给最终状态。约定：**已修** = 代码改动 + 针对性用例；**结论** = 不改代码，
+给出定性结论、影响范围、风险与验证条件。
+
+### 9.1 （原 1）契约 §6 版本字段 / §2.2 声明式 `Nodes` —— **已修（导入 + 装载两侧）**
+
+- 上一轮已在**导入链路**实现：`compileNodes` / `normalizeNode` / 条件白名单 / 版本字段。
+- 本轮补齐**装载器侧**：`Executor.setAPL` 只认 `ActionList`（`Core/Executor.lua:3751`），
+  只有 `Nodes` 的对象会被直接拒之门外 → `APLLoader.Check` 现在在激活前调用
+  `HuaGuDuo.APLImporter.compileNodes` 补出 `ActionList + Callback`（`APL/APL_Loader.lua:609-630`）。
+  命令式对象原样返回，零改写。
+- 兼容读取原则不变：同时给出 `Callback + ActionList` 时完全走原路径，不读 `Nodes`。
+- 用例：`tools/apl_import_test.lua` 26 条（导入侧）+ 新增 `tools/apl_loader_nodes_test.lua`
+  8 条（装载侧：Nodes-only 可激活 / 补出 6603 兜底 / 编译后的 Callback 可执行 /
+  命令式对象不被改写 / 坏 Nodes 不崩且不误激活）。**未修复时实测 A1–A3 三条失败**。
+- 仍不做：把 111 个内置 APL 改写成声明式（属重构，契约不要求，风险大收益低）。
+
+### 9.2 （原 2）治疗 APL 行数超契约 64 —— **结论：不拆，记录例外（需契约裁决）**
+
+- 结论不变：拆成多个表就没有"单一有序 ActionList"可注入，等价于改语义/行为。
+- 影响范围：16 个文件（清单见 §8.4，最大 tbc 神圣牧 523 行），非治疗专精全部 ≤37 行。
+- 风险：不动 → 契约偏差长期存在；动 → 治疗决策序列必须重做实机验证。
+- 验证条件（若将来压缩）：治疗 APL 逐场景推荐序列对拍 diff=0（木桩 + 5 人本 + 团本各一次）。
+- 建议：契约按角色分类放宽上限（DPS 64 / 治疗不设硬上限），或下一轮用"行模板 + 目标维度"压缩。
+
+### 9.3 （原 3）香草鸟德"飓风"按普通 spell 行 —— **R1 冻结，不动（结论 + 验证条件）**
+
+- 代码事实：全仓库 `SpellIsTargeting` 在 `Core/Executor.lua` 中 **0 处命中**（本轮复核），
+  即引擎没有"指向技能"专门分支；`16914` 与普通 spell 行等价处理。
+- 定性结论：按键后进入**指向模式**（地面绿圈），需再点一次才施放 —— 不是"放不出"，
+  是"两步操作"的交互差异；不会触发 `spellIDCastable` 失败（`IsUsableSpell` 为真）。
+- 风险：AOE 场景玩家按键后若不再点击，会停在指向模式（与内置循环无关，属客户端行为）。
+- 验证条件：实机香草鸟德 AOE 时按推荐键 → 出现范围圈 → 点击可施放；HUD 不闪烁、不熄灭。
+- 为什么不在本轮改：`APL_BalanceDruid.lua` 属契约 §9 R1 冻结（ActionList/Callback 均不得改）。
+
+### 9.4 （原 4）泰坦猫德写用户设置 —— **已修（提交 `7b68b6f`）**
+
+删除 `intoCatForm/leaveCatForm` 里的 `SetCVar("SpellQueueWindow", …)`（两函数无调用点，死代码）；
+队列窗口改为只读。`grep -rn "SetCVar" APL/` 只剩注释。
+
+### 9.5 （原 5）mop/tbc 缺射程判定 —— **已修（提交 `562ffcf`，24 个近战 APL）**
+
+`U.rangeGuard` 出口包装 + 审计 `@RANGE` 断言。未覆盖：`APL/{mop,tbc}/APL_RetPaladin.lua`（R1 冻结）、
+远程/治疗（有意不加：超距提示法术本身是期望行为）。
+
+### 9.6 （原 6）香草连击点 —— **代码已修 + 离线证据补强；"满星终结技"仍需 M6 实机**
+
+- 离线新增证据：审计工具新增 `combo5` / `nocd-cp1` / `nocd-cp5` 三个资源场景后，
+  香草 20 个专精的"全部场景只返回 1 种结果"从 **6 个降到 0 个**（含三系盗贼 + 猫德），
+  说明决策确实随连击点/资源状态变化；四端 0 抛错、0 落空。
+- 仍不能离线证明的部分：`GetComboPoints` 在真实客户端返回的是**目标身上的点数**（桩里是
+  `S.power[4]`），以及"5 星时优先割裂/刺骨而不是继续攒星"的序列。按 §8.5 的 7 项清单交给 M6：
+  木桩 2 分钟（猫德/战斗/敏锐/毁伤）、目标切换、`/hgd` 诊断、副本一致性。
+
+### 9.7 （原 7）R1 冻结四专精 —— **不动；但新登记 1 个实证缺陷**
+
+- 保持冻结：`APL_FrostMage` / `APL_BalanceDruid` / `APL_RetPaladin` / `APL_BMHunter`（四端共 16 文件）。
+- 审计工具新增 `@FROZEN` 通道：冻结项的问题只记录、不计入失败（否则审计永远红）。
+- **新发现（需解冻后修）**：`APL/vanilla/APL_RetPaladin.lua` 在 `all-cd` / `no-power` / `nocd-cp1`
+  场景返回 **31801（命令圣印）**，而该文件的 ActionList 没有 31801 行 → `Executor.mapSpellToIndex`
+  落空 → 推荐被清空（HUD 熄灭）。证据：`@FROZEN @UNMAPPED PALADIN:RETRIBUTION ... id=31801`。
+  同类问题在 titan/mop/tbc 的惩戒骑未复现。修复方案就是"补一行 31801"，但触碰冻结的 ActionList，
+  故只登记。
+
+### 9.8 （原 8）审计桩限制 —— **已大幅收窄，剩余 10 个专精已定性**
+
+本轮把桩从"18 场景 / 无光环、无形态、无宠物、香草可用性接口缺失"补到 **27 场景**：
+
+| 补充 | 作用 |
+| --- | --- |
+| `all-buffs`（`Engine.getBuff/getDebuff` + `HGD_getBuff/HGD_getDebuff` 双层覆盖） | 解除"没 buff 就永远推自我 buff"的短路 |
+| `form-cat` / `form-bear` / `form-moonkin` / `form-stance3` | 形态/姿态门控（`GetShapeshiftFormID`） |
+| `with-pet` | 猎人/术士/死骑宠物分支 |
+| `combo5` / `nocd-cp1` / `nocd-cp5` | 连击点与资源分支 |
+| 香草 `IsUsableSpell` / `GetSpellPowerCost` 按真实 API 提供 | 原来置 nil 导致 `Engine.isUsable` 恒 false，香草近战一律退化成 6603（桩失真） |
+
+效果："只返回 1 种结果"由 titan 12 / mop 1 / tbc 5 / vanilla 6 → **titan 5 / tbc 5 / mop 0 / vanilla 0**；
+剩下 10 个全是**治疗专精**（无伤时返回固定治疗行/`nil`，属设计行为）。同时暴露并修复了 2 个真实缺陷
+（见 9.9 的 `C_NamePlate`、9.7 的惩戒骑 31801）。
+
+### 9.9 （原 9）tbc 7 处 `@WARN` —— **结论：设计行为；已消除假阳性**
+
+- 代码证据：`Engine.hasBurstReady`（`Core/Engine.lua:971-1005`）依次判「已学种族爆发技就绪 /
+  已装备的 on-use 饰品就绪 / 背包爆发药水就绪」，任一成立即返回 `true`；
+  tbc 兽王/射击/生存猎、惩戒骑、元素萨、武器战、狂暴战都用 `Engine.hasAnyBurstReady()` 作为
+  统一爆发宏的门 → 与"是否学会本专精爆发技"无关，属**设计**。
+- 本轮收窄口径：`no-spells` 场景同时清空宠物与背包物品，7 条 `@WARN` 全部归零 →
+  证明它们此前都是"药水分支"造成的假阳性，而不是缺 `known` 门。
+- 不改 APL。若产品希望"没学爆发技就不显示爆发键"，应改 `hasAnyBurstReady` 的契约口径（跨端影响），
+  不属于 APL 缺陷。
+
+### 9.10 第三轮新增缺陷（审计桩修正后才暴露）
+
+**P13 泰坦毁伤贼：`C_NamePlate` 是 8.x+ API，3.3.5 无此全局 → 剑舞分支每拍抛错**
+
+- 现象：剑舞期（`BladeFlurryDuration > 0`）走到名板计数时抛
+  `attempt to index a nil value (global 'C_NamePlate')`，被 Executor 的 pcall 兜底后推荐被清空。
+- 证据：审计 `@ERR ROGUE:ASSASSINATION all-buffs ./APL/titan/APL_MutilateRogue.lua:232`。
+- 根因：`C_NamePlate.GetNamePlates()` 是 8.x 命名空间；3.3.5 只有 `GetNumNamePlates`/`NAME_PLATE_UNIT_ADDED`。
+- 修复：`APL/titan/APL_MutilateRogue.lua:232` 起改特性探测 —— 有 `C_NamePlate` 仍按名板计数，
+  否则退回 `Engine.getAOECount()`（9.9 码内敌人数，与武器战/狂暴战同口径），都没有则按 1 个目标处理。
+- 状态：已修，四端审计 0 抛错。
+
+### 9.11 第三轮回归读数
+
+| 门 | 结果 |
+| --- | --- |
+| 全量 `gates.sh` | **rc=0**（多 TOC / 语法 142 文件 0 错误 / flavor 纪律含 core-zero / 冒烟 72·74·68·55 / 核心层逐拍 diff=0 / UI 343·343·343·344 / 打包结构与哈希 / 音频） |
+| 1998 拍逐拍 | 四端 **diff=0**；对 M3 基线 diff=0；对兜底 TOC diff=0；四套同载 diff=0 |
+| 四端审计（27 场景） | titan 810 / mop 918 / tbc 729 / vanilla 540 = **2997 场景**：errors 0、unmapped 0（冻结项 4 条记 @FROZEN）、globalmiss 0、@RANGE 0、@WARN 0 |
+| 导入用例 | 26/26 |
+| 装载器用例 | 8/8 |
+| 单结果专精 | 10 个，全部为治疗专精（设计行为） |
+
+### 9.12 第三轮提交
+
+| 提交 | 内容 |
+| --- | --- |
+| `fix(apl)` | 泰坦毁伤贼 `C_NamePlate` 特性探测 + `Engine.getAOECount` 回退（P13） |
+| `feat(apl)` | 装载器侧声明式 `Nodes` 编译（`APL_Loader`）+ `APLImporter` 导出编译器 + 8 条用例 |
+| `test(tools)` | 审计工具：27 场景（all-buffs/形态/宠物/连击点/资源）、`@FROZEN` 通道、`@RANGE`、香草可用性口径修正、`@WARN` 口径收窄 |
