@@ -9,12 +9,13 @@
 ## IconTexture: Interface\AddOns\HuaGuDuo\HuaGuDuo.tga
 ## OptionalDeps: LibCustomGlow-1.0
 
+# 2026-12-29 M1 兼容层(方案 §7): TOC 第一个加载, 先于 Libs/Engine/AuraQuery/APL;
+# 内部只读客户端 API, 不注入全局, 不依赖 LibStub
+Core\Compat.lua
+
 # 2026-11-22 内嵌第三方库: 先 LibStub 后 LibCustomGlow, 锁 MINOR 25, 无库时代码降级为纹理闪烁
 Libs\LibStub\LibStub.lua
 Libs\LibCustomGlow-1.0\LibCustomGlow-1.0.lua
-
-# 2026-12-29 M1 兼容层: 必须最先加载(先于 Engine/AuraQuery/APL), 内部只读客户端 API, 不注入全局
-Core\Compat.lua
 
 Engine.lua
 AuraQuery.lua

@@ -88,6 +88,15 @@ local function installCommon()
 		return 100 + tab, names[tab] or "", "desc", "icon", tab == 3 and 56 or 5
 	end
 	GetActiveTalentGroup = function() return 1 end
+	-- 距离桩: 目标在 11 码 → 档位 3(9.9) 不过, 档位 2(11.1) 过, 期望 Range=11
+	CheckInteractDistance = function(unit, dist) return dist == 2 end
+	-- 施法桩: 读条 spellID 在第 9 位, 引导 spellID 在第 8 位(第9位是 isEmpowered)
+	UnitCastingInfo = function(unit)
+		return "寒冰箭", "", "Interface\\Icons\\x", 1000, 3500, false, "cast-1", false, 116
+	end
+	UnitChannelInfo = function(unit)
+		return "奥术飞弹", "", "Interface\\Icons\\x", 1000, 4000, false, false, 5143, false
+	end
 	BOOKTYPE_SPELL = "spell"
 end
 
@@ -98,6 +107,7 @@ local PROFILES = {}
 PROFILES.titan = function()
 	installCommon()
 	GetBuildInfo = function() return "3.80.2", "38002", "Nov 2025", 38002 end
+	WOW_PROJECT_ID = 11
 	UnitAura = function(unit, i, filter)
 		local l = (type(filter) == "string" and filter:find("HARMFUL", 1, true)) and debuffs or buffs
 		return auraFlat(l, unit, i, filter)
@@ -135,6 +145,7 @@ end
 PROFILES.mop = function()
 	installCommon()
 	GetBuildInfo = function() return "5.5.4", "50504", "Mar 2025", 50504 end
+	WOW_PROJECT_ID = 19
 	C_UnitAuras = {
 		GetAuraDataByIndex = function(unit, i, filter)
 			local l = (type(filter) == "string" and filter:find("HARMFUL", 1, true)) and debuffs or buffs
@@ -183,6 +194,7 @@ end
 PROFILES.tbc = function()
 	installCommon()
 	GetBuildInfo = function() return "2.5.6", "20506", "Jan 2026", 20506 end
+	WOW_PROJECT_ID = 5
 	UnitBuff = function(unit, i) return auraRank(buffs, unit, i) end
 	UnitDebuff = function(unit, i) return auraRank(debuffs, unit, i) end
 	GetSpellInfo = getSpellInfoRank
@@ -205,6 +217,10 @@ end
 PROFILES.vanilla = function()
 	installCommon()
 	GetBuildInfo = function() return "1.15.9", "11509", "Dec 2025", 11509 end
+	WOW_PROJECT_ID = 2
+	CheckInteractDistance = nil
+	UnitCastingInfo = nil
+	UnitChannelInfo = nil
 	UnitBuff = function(unit, i) return auraFlat(buffs, unit, i) end
 	UnitDebuff = function(unit, i) return auraFlat(debuffs, unit, i) end
 	GetSpellInfo = getSpellInfoFlat
@@ -243,7 +259,10 @@ print("== 档位 " .. profile .. " (" .. Compat.Flavor .. ") ==")
 
 -- 版本识别
 local wantFlavor = ({ titan = "TITAN", mop = "MOP", tbc = "TBC", vanilla = "VANILLA" })[profile]
-eq(Compat.Flavor, wantFlavor, "Flavor 识别")
+eq(Compat.Flavor, wantFlavor, "Flavor 识别(优先 WOW_PROJECT_ID)")
+eq(Compat.ProjectID, ({ titan = 11, mop = 19, tbc = 5, vanilla = 2 })[profile], "ProjectID 读取")
+eq(HuaGuDuo.flavor, Compat.Flavor, "HuaGuDuo.flavor 与 Compat.Flavor 一致")
+ok(HuaGuDuo.C == Compat, "HuaGuDuo.C 指向同一张统一 API 表")
 ok(type(Compat.Interface) == "number" and Compat.Interface > 0, "Interface 号可读")
 
 -- 能力位
@@ -366,6 +385,51 @@ Compat.Media.SetTier("flat")
 eq(Compat.Media.Texture("HGD_WinFrame"), "Interface\\Buttons\\WHITE8X8", "纯色档回退")
 Compat.Media.SetTier("embossed")
 eq(Compat.Media.Texture("HGD_NotExist"), "Interface\\Buttons\\WHITE8X8", "缺素材回退")
+
+-- 距离档位(档位映射 3→10 / 2→11 / 4→28 / 1→30, 桩给 11 码)
+if profile == "vanilla" then
+	eq(Compat.Range("target"), 999, "无 CheckInteractDistance 返回 999")
+else
+	eq(Compat.Range("target"), 11, "距离档位 11 码")
+end
+
+-- 施法/引导信息(读条 spellID 第9位, 引导第8位)
+if profile == "vanilla" then
+	eq(Compat.CastInfo("player"), nil, "无 UnitCastingInfo 返回 nil")
+	eq(Compat.ChannelInfo("player"), nil, "无 UnitChannelInfo 返回 nil")
+else
+	local cn, cid, cs, ce = Compat.CastInfo("player")
+	eq(cn, "寒冰箭", "读条名")
+	eq(cid, 116, "读条 spellID(第9位)")
+	eq(cs, 1000, "读条起始")
+	eq(ce, 3500, "读条结束")
+	local hn, hid, _, he = Compat.ChannelInfo("player")
+	eq(hn, "奥术飞弹", "引导名")
+	eq(hid, 5143, "引导 spellID(第8位)")
+	eq(he, 4000, "引导结束")
+end
+
+-- 面板背景: 老客户端(无 BackdropTemplateMixin)走手拼底/边
+local function fakeTex()
+	return {
+		SetPoint = function() end, SetTexture = function() end, SetVertexColor = function() end,
+		SetHeight = function() end, SetWidth = function() end,
+	}
+end
+local plainFrame = { CreateTexture = function() return fakeTex() end }
+local mb = Compat.MakeBackdrop(plainFrame)
+eq(mb and mb.mode, "manual", "无 BackdropTemplate 走手拼")
+eq(mb and #mb.edges, 4, "手拼四条边线")
+local mixinFrame = {
+	CreateTexture = function() return fakeTex() end,
+	SetBackdrop = function() end, SetBackdropColor = function() end, SetBackdropBorderColor = function() end,
+}
+Mixin = function(obj, m) for k, v in pairs(m) do obj[k] = v end end
+BackdropTemplateMixin = { __name = "BackdropTemplateMixin" }
+local mb2 = Compat.MakeBackdrop(mixinFrame)
+eq(mb2 and mb2.mode, "backdrop", "有 BackdropTemplate 走 Mixin+SetBackdrop")
+Mixin = nil
+BackdropTemplateMixin = nil
 
 -- 全局纯净性: 兼容层不得注入/覆盖任何全局（contracts/engine_api.md §6）
 for k, v in pairs(_G) do

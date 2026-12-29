@@ -778,19 +778,12 @@ return rem
 end
 
 function Engine.getRange(unit)
-unit = unit or "target"
-if not UnitExists(unit) then return 999 end
-if CheckInteractDistance then
 --[2026-10-12 重大修复: CheckInteractDistance档位真实距离为 1=30码(Inspect) 2=11.1码(Trade) 3=9.9码(Duel) 4=28码(Follow),
 -- 旧映射 1→5/2→10/3→15/4→25 全错且按1→5顺序先查30码, 导致30码内目标全部误报为"5码",
 -- 远程法系近战AOE(法师冰锥/新星 MaxRange<=10, 术士暗影烈焰 isSFRange<=10)对30码目标乱放.
 -- 修正: 必须由近到远按 3→2→4→1 顺序查询]
-if CheckInteractDistance(unit, 3) then return 10 end
-if CheckInteractDistance(unit, 2) then return 11 end
-if CheckInteractDistance(unit, 4) then return 28 end
-if CheckInteractDistance(unit, 1) then return 30 end
-end
-return 999
+--[M1: 档位查询已进 Core/Compat.Range(方案 §7.1.2 "距离档位"), 本函数只保留对外语义]
+return Compat.Range(unit or "target")
 end
 
 --[2026-10-08 v0.2 性能优化: AOE计数改为精确距离检测，阈值8码]

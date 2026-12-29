@@ -52,6 +52,10 @@ local rawGetItemCooldown = GetItemCooldown
 local rawGetItemSpell = GetItemSpell
 local rawGetInventoryItemCooldown = GetInventoryItemCooldown
 local rawUnitClassBase = UnitClassBase
+local rawUnitExists = UnitExists
+local rawCheckInteractDistance = CheckInteractDistance
+local rawUnitCastingInfo = UnitCastingInfo
+local rawUnitChannelInfo = UnitChannelInfo
 local rawGetSpecialization = GetSpecialization
 local rawGetSpecializationInfo = GetSpecializationInfo
 local rawGetActiveSpecGroup = GetActiveSpecGroup
@@ -102,12 +106,29 @@ local function flavorFromInterface(iface)
 	return nil
 end
 
-Compat.Flavor = flavorFromInterface(clientInterface)
+--[方案 §6.1 / §7.1: flavor 优先看 WOW_PROJECT_ID(客户端常量), 缺失或不认识时再用
+-- GetBuildInfo 的 Interface 号兜底。
+-- 注意: §6.1 的取值(2/5/11/19)标注"需逐端实测确认", 其中 MISTS_CLASSIC=19 尚未在
+-- 熊猫人客户端实机落证 → 已列入 docs/design/m1-sec7-audit.md 的"待实测"项;
+-- 实测若不同, 只改这张表, 不影响任何业务分支(业务分支读 §2 能力位)]
+local PROJECT_FLAVOR = {
+	[2] = Compat.FLAVOR.VANILLA,  -- WOW_PROJECT_CLASSIC
+	[5] = Compat.FLAVOR.TBC,      -- WOW_PROJECT_BURNING_CRUSADE_CLASSIC
+	[11] = Compat.FLAVOR.TITAN,   -- WOW_PROJECT_WRATH_CLASSIC(泰坦 3.80.2)
+	[19] = Compat.FLAVOR.MOP,     -- WOW_PROJECT_MISTS_CLASSIC(待实测)
+}
+
+Compat.ProjectID = tonumber(rawget(_G, "WOW_PROJECT_ID"))
+Compat.Flavor = PROJECT_FLAVOR[Compat.ProjectID]
+	or flavorFromInterface(clientInterface)
 	or flavorFromInterface(clientBuild)
 	or Compat.FLAVOR.UNKNOWN
 
--- 客户端自报的工程号(现代客户端才有), 仅诊断用; 不做分支依据, 因为各端取值未逐一核实
-Compat.ProjectID = rawget(_G, "WOW_PROJECT_ID")
+--[方案 §7.1.1 要求对外输出 HGD.flavor。本仓库的命名空间表是 HuaGuDuo(contracts/engine_api.md §0
+-- 禁止新增裸全局), 故等价落在 HuaGuDuo.flavor; HuaGuDuo.C 是"统一内部 API 表"的原文命名别名,
+-- 与本模块同一张表(业务代码可直接 HGD.C.* 口径读, 不产生第二份实现)]
+HuaGuDuo.flavor = Compat.Flavor
+HuaGuDuo.C = Compat
 
 local FLAVOR_LABEL = {
 	TITAN = "泰坦",
@@ -535,6 +556,24 @@ function Compat.ClassToken()
 	return nil
 end
 
+-- 距离档位(方案 §7.1.2 "距离档位"): 用 CheckInteractDistance 的四个交互档位近似,
+-- 由近到远按 3→2→4→1 查询(档位真实距离 9.9 / 11.1 / 28 / 30 码, 顺序反了会把 30 码目标
+-- 判成 10 码 —— 泰坦端 2026-10-12 已修); 无该 API 或目标不存在一律返回 999。
+function Compat.Range(unit)
+	unit = unit or "target"
+	if rawUnitExists and not rawUnitExists(unit) then return 999 end
+	if not rawCheckInteractDistance then return 999 end
+	local ok3, r3 = pcall(rawCheckInteractDistance, unit, 3)
+	if ok3 and r3 then return 10 end
+	local ok2, r2 = pcall(rawCheckInteractDistance, unit, 2)
+	if ok2 and r2 then return 11 end
+	local ok4, r4 = pcall(rawCheckInteractDistance, unit, 4)
+	if ok4 and r4 then return 28 end
+	local ok1, r1 = pcall(rawCheckInteractDistance, unit, 1)
+	if ok1 and r1 then return 30 end
+	return 999
+end
+
 -- 专精系统(存在 GetSpecialization 的客户端): 索引、信息、当前天赋组
 -- 旧客户端(经典旧世/燃烧远征)无该系统, 一律返回 nil, 由 APL_Loader 回退天赋页识别。
 function Compat.SpecIndex(group)
@@ -622,6 +661,31 @@ function Compat.ParseSpellcast(a1, a2, a3, a4, a5)
 	return spellID, token
 end
 
+-- 施法/引导信息(方案 §7.1.2 "施法信息"): 统一返回 name, spellID, startMS, endMS。
+-- 取位依据(泰坦端 AuraQuery 注释 + 真机注释): UnitCastingInfo 第 9 位是 spellID;
+-- UnitChannelInfo 第 8 位是 spellID(第 9 位是 isEmpowered), 两者从第 7 位起错位。
+-- 现代客户端改为返回表(含 spellID/startTimeMS/endTimeMS), 这里一并归一。
+local function readCast(fn, unit, isChannel)
+	if not fn then return nil end
+	local ok, name, _, _, startMS, endMS, _, _, slot8, slot9 = pcall(fn, unit or "player")
+	if not ok or not name then return nil end
+	if type(name) == "table" then
+		return name.name, tonumber(name.spellID), tonumber(name.startTimeMS), tonumber(name.endTimeMS)
+	end
+	if type(name) ~= "string" then return nil end
+	-- 位置参数: #1 名 #4 起始 #5 结束; 读条 spellID 在 #9, 引导在 #8(第9位是 isEmpowered)
+	local spellID = isChannel and slot8 or slot9
+	return name, tonumber(spellID), tonumber(startMS), tonumber(endMS)
+end
+
+function Compat.CastInfo(unit)
+	return readCast(rawUnitCastingInfo, unit, false)
+end
+
+function Compat.ChannelInfo(unit)
+	return readCast(rawUnitChannelInfo, unit, true)
+end
+
 -- ============================================================
 -- §8 面板背景（材质档位）
 -- 立体浮雕风格 = 13 张 TGA 九宫格/饰纹; 纯色档 = 全部退成 WHITE8X8 + 顶点色。
@@ -663,6 +727,72 @@ end
 function Media.Texture(name)
 	if not Media.Has(name) then return Media.FLAT end
 	return Media.Root .. name
+end
+
+--[方案 §7.1.4 面板背景统一: 老客户端没有 BackdropTemplate, UI 直接 SetBackdrop 会 nil 报错。
+-- 路径 A(现代客户端): Mixin(BackdropTemplateMixin) + SetBackdrop, 跟随原生皮肤。
+-- 路径 B(老客户端/Mixin 失败): 用 CreateTexture 手拼 1 张底色 + 4 条 1px 边线, 不依赖模板。
+-- 返回 { mode = "backdrop"|"manual", ... }; 两条都不可用时返回 nil, 调用方自己画。
+-- 战斗内不得对受保护帧调用(与现有 UI 的脱战惰性构建一致), 本函数不代替调用方做战斗判断。]
+function Compat.MakeBackdrop(frame, opts)
+	if not frame or not frame.CreateTexture then return nil end
+	opts = opts or {}
+	local bgc = opts.color or { 0, 0, 0, 0.8 }
+	local edc = opts.borderColor or { 0.4, 0.35, 0.25, 1 }
+	local r, g, b, a = bgc[1] or 0, bgc[2] or 0, bgc[3] or 0, bgc[4] or 0.8
+	local er, eg, eb, ea = edc[1] or 0.4, edc[2] or 0.35, edc[3] or 0.25, edc[4] or 1
+
+	if not opts.forceManual and frame.SetBackdrop and BackdropTemplateMixin and Mixin then
+		local ok = pcall(function()
+			Mixin(frame, BackdropTemplateMixin)
+			frame:SetBackdrop({
+				bgFile = Media.FLAT,
+				edgeFile = Media.FLAT,
+				edgeSize = opts.edgeSize or 1,
+				insets = { left = 0, right = 0, top = 0, bottom = 0 },
+			})
+			frame:SetBackdropColor(r, g, b, a)
+			frame:SetBackdropBorderColor(er, eg, eb, ea)
+		end)
+		if ok then return { mode = "backdrop", frame = frame } end
+	end
+
+	local built
+	local ok = pcall(function()
+		local bg = frame:CreateTexture(nil, "BACKGROUND")
+		bg:SetPoint("TOPLEFT", frame, "TOPLEFT", 1, -1)
+		bg:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -1, 1)
+		bg:SetTexture(Media.FLAT)
+		bg:SetVertexColor(r, g, b, a)
+
+		local edges = {}
+		local function edge()
+			local t = frame:CreateTexture(nil, "BORDER")
+			t:SetTexture(Media.FLAT)
+			t:SetVertexColor(er, eg, eb, ea)
+			edges[#edges + 1] = t
+			return t
+		end
+		local top = edge()
+		top:SetPoint("TOPLEFT", frame, "TOPLEFT", 0, 0)
+		top:SetPoint("TOPRIGHT", frame, "TOPRIGHT", 0, 0)
+		top:SetHeight(1)
+		local bottom = edge()
+		bottom:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", 0, 0)
+		bottom:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", 0, 0)
+		bottom:SetHeight(1)
+		local left = edge()
+		left:SetPoint("TOPLEFT", frame, "TOPLEFT", 0, 0)
+		left:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", 0, 0)
+		left:SetWidth(1)
+		local right = edge()
+		right:SetPoint("TOPRIGHT", frame, "TOPRIGHT", 0, 0)
+		right:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", 0, 0)
+		right:SetWidth(1)
+		built = { mode = "manual", frame = frame, bg = bg, edges = edges }
+	end)
+	if ok then return built end
+	return nil
 end
 
 -- ============================================================
