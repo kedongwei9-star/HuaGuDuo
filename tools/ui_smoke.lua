@@ -407,6 +407,29 @@ end
 
 T.setup()
 
+--[2026-12-29 M6 回归(P2 开关复位): HGD_SEED_SV=1 时在加载前预置一份"用户已把开关关掉"的存档,
+-- 等价于"面板里逐项点掉 → /reload"。加载期 applyDefaults/迁移/回绑若把显式 false 重置回默认,
+-- 本模式下的断言会直接失败; 同时预置旧版残留键(alpha/showHealth/showPower/showMarquee),
+-- 校验迁移清理只清废弃键、不波及其它设置。]
+local SEED_FALSE = {
+	"enabled", "showCD", "showName", "showBorder", "dimCooldown",
+	"autoRacial", "autoTrinket", "autoPotion", "showIcon",
+	"useDirectDispatch",
+}
+--(autoBurst 不列入: 对有爆发技能的专精它是 burstFlags 的聚合态, 由 syncBurst 按设计重算;
+-- 该项的"显式 false 不被默认值重置"由 §6.0 直测 applyDefaults 覆盖)
+local seeded = os.getenv("HGD_SEED_SV") == "1"
+if seeded then
+	local sv = {
+		meta = { cfgVersion = 30 },   -- 与 UI.lua 的 CONFIG_VERSION 一致, 跳过版本迁移干扰
+		keybind = "F8", scale = 1.0, lockPos = false, throttleInterval = 0,
+		alpha = 0.35,                 -- 旧「资源条轨道」键(本次随血条/蓝条/跑马灯删除)
+		hud = { modules = { ["hud.health"] = false, ["hud.power"] = false, ["hud.marquee"] = false } },
+	}
+	for _, k in ipairs(SEED_FALSE) do sv[k] = false end
+	_G.HuaGuDuoDB = sv
+end
+
 -- ============================================================
 -- §3 按 TOC 顺序加载整套插件
 -- ============================================================
@@ -527,6 +550,89 @@ if _G.HuaGuDuo and _G.HuaGuDuo.UI then
 	ok(type(ui.applySkin) == "function", "UI.applySkin 可调用")
 	ok(type(ui.C) == "table", "UI 配色表存在")
 	ok(type(ui.skins) == "table", "皮肤预设存在")
+end
+
+-- ============================================================
+-- §6 回归: 开关复位缺陷(P2) + 跑马灯/血条/蓝条删除 + 旧存档残留清理
+-- ============================================================
+local gdb = _G.HuaGuDuoDB or {}
+local DEFAULTS_TRUE = {
+	"enabled", "showCD", "showName", "showBorder", "dimCooldown",
+	"autoBurst", "autoRacial", "autoTrinket", "autoPotion", "showIcon",
+}
+
+-- 6.0 直测 applyDefaults(每次加载/重载都由 rebindDB 调它): 显式 false 必须原样保留
+if _G.HuaGuDuo.UI and type(_G.HuaGuDuo.UI.applyDefaults) == "function" then
+	local apply = _G.HuaGuDuo.UI.applyDefaults
+	local t = { useDirectDispatch = false, lockPos = false, throttleInterval = 0, sounds = { enabled = false } }
+	for _, k in ipairs(DEFAULTS_TRUE) do t[k] = false end
+	apply(t)
+	for _, k in ipairs(DEFAULTS_TRUE) do ok(t[k] == false, "applyDefaults 保留显式 false: " .. k) end
+	ok(t.useDirectDispatch == false, "applyDefaults 保留显式 false: useDirectDispatch")
+	ok(t.lockPos == false, "applyDefaults 保留显式 false: lockPos")
+	ok(t.throttleInterval == 0, "applyDefaults 保留数值 0: throttleInterval")
+	ok(t.sounds and t.sounds.enabled == false, "applyDefaults 保留显式 false: sounds.enabled")
+	ok(t.keybind == "F8" and t.scale == 1.0 and t.poolSize == 500, "applyDefaults 其它默认值不变")
+	-- 缺省(nil)时仍补默认值: 语义与修复前一致
+	local u = {}
+	apply(u)
+	for _, k in ipairs(DEFAULTS_TRUE) do ok(u[k] == true, "applyDefaults 缺省补 true: " .. k) end
+	ok(u.throttleInterval == 0 and u.scale == 1.0 and u.keybind == "F8", "applyDefaults 缺省补数值/键位不变")
+	ok(u.alpha == nil, "applyDefaults 不再写入 alpha(资源条轨道)键")
+else
+	ok(false, "UI.applyDefaults 未导出, 无法直测开关零复位")
+end
+
+-- 6.1 真实加载路径的默认值(未预置存档): 应补成修复前的默认值
+if not seeded then
+	for _, k in ipairs(DEFAULTS_TRUE) do
+		ok(gdb[k] == true, "加载后默认值 " .. k .. " = true")
+	end
+	ok(gdb.alpha == nil, "加载后不写入 alpha(资源条轨道)键")
+	ok(gdb.lockPos == false, "加载后默认值 lockPos = false")
+	ok(type(gdb.sounds) == "table" and gdb.sounds.enabled == false, "加载后默认值 sounds.enabled = false")
+end
+
+-- 6.2 重载路径: 存档里已写入的 false 在 defaults/迁移/回绑后必须仍是 false
+--(HGD_SEED_SV=1 的独立进程 = 一次真实 /reload; autoBurst 在有爆发技能的专精里是
+-- burstFlags 的聚合态, 由 syncBurst 按设计重算, 故只在此处用 6.0 的直测覆盖)
+if seeded then
+	for _, k in ipairs(SEED_FALSE) do
+		ok(gdb[k] == false, "重载后 " .. k .. " 仍为 false(未被默认值重置)")
+	end
+	ok(gdb.lockPos == false, "重载后 lockPos 仍为 false")
+	ok(gdb.throttleInterval == 0, "重载后 throttleInterval 仍为 0")
+	ok(gdb.alpha == nil, "旧存档 alpha(资源条轨道)残留键已清理")
+	ok(gdb.hud == nil, "旧存档 hud 模块开关表(含已删模块 id)已清理")
+	ok(gdb.keybind == "F8" and gdb.scale == 1.0, "其它设置(keybind/scale)未被残留清理波及")
+end
+
+-- 6.3 设置项不再出现: 控件文案里不应再有跑马灯/血条/蓝条/资源条轨道
+local bannedText = { "资源条轨道", "血条", "蓝条", "跑马灯" }
+local hitText = {}
+for _, w in ipairs(ALL) do
+	local txt = w._text
+	if type(txt) == "string" then
+		for _, b in ipairs(bannedText) do
+			if txt:find(b, 1, true) then hitText[#hitText + 1] = txt .. "/" .. b end
+		end
+	end
+end
+ok(#hitText == 0, "界面文案不再出现 跑马灯/血条/蓝条/资源条轨道"
+	.. (#hitText > 0 and (": " .. table.concat(hitText, ", ")) or ""))
+
+-- 6.4 HUD 其余元素与立体浮雕仍在: 面板/冷却圈存在, 三套皮肤重绘与刷新入口均不报错
+--(原 applyPanelAlpha 已随设置项删除, 换肤重绘改由创建点的 skinAdd 承担)
+ok(_G.HuaGuDuoPanel ~= nil, "HUD 主面板仍在")
+ok(_G.HuaGuDuoCooldown ~= nil, "HUD 冷却圈仍在")
+if _G.HuaGuDuo.UI then
+	local ui = _G.HuaGuDuo.UI
+	for _, sk in ipairs({ "dark", "gold", "default" }) do
+		local okc, e = pcall(ui.applySkin, sk)
+		ok(okc, "换肤 " .. sk .. " 重绘无报错" .. (okc and "" or (": " .. tostring(e))))
+	end
+	local okc, e = pcall(ui.refreshNow or function() end)
+	ok(okc, "HUD 刷新入口无报错" .. (okc and "" or (": " .. tostring(e))))
 end
 
 print(string.format("结果: %d 通过, %d 失败", pass, fail))

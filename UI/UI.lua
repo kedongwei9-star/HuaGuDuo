@@ -22,7 +22,7 @@ local cfg
 local activePage = 1
 local syncBurst, rebuildBurst, syncHeal, rebuildHeal
 local enableCb, bindBtn, bindBtn2, bindBtn3, aoeCb
-local scaleSlider, alphaSlider, showCb, nameCb, borderCb, dimCb, showIconCb, lockCb, hideAutoCb
+local scaleSlider, showCb, nameCb, borderCb, dimCb, showIconCb, lockCb, hideAutoCb
 local autoRacialCb, autoTrinketCb, autoPotionCb
 --[2026-11-29 精简: 档案/工具/说明页已移除, 相关前向声明与过时注释一并清理;
 -- updateModeShow仍需早于使用点可见(同步配置时刷新目标模式显示), 保留为文件级前向声明]
@@ -44,7 +44,7 @@ local loadTimeDB = db
 -- 1) 决策/爆发/治疗辅助开关表整体重置: 引擎侧以==false判关(缺key=开), UI复选框按APL默认渲染,
 --    重置后两者一致且回到新代码默认; 旧版bug期间写入的异常值/废弃key一并清除
 -- 2) 语义变过的标量字段重置: throttleInterval旧版残留0.1/0.05会让新版推荐被节流卡顿, 强制回0
--- 3) 用户自定义保留: enabled/keybind/scale/alpha/显示开关/位置/lockPos/poolSize等不受影响
+-- 3) 用户自定义保留: enabled/keybind/scale/显示开关/位置/lockPos/poolSize等不受影响
 -- /hgd import导入旧版设置串后也会调用本函数, 保证导入配置同样经过迁移]
 local CONFIG_VERSION = 30
 function HuaGuDuo.migrateConfig(d)
@@ -90,26 +90,31 @@ end)
 -- (存档实证: burstFlags/decisionFlags/healFlags全空, 而Executor直写全局的keybind幸存).
 -- 默认值应用抽成幂等函数; db在VARIABLES_LOADED/ADDON_LOADED/PLAYER_LOGIN三处重绑到真实存档表]
 local function applyDefaults(t)
-t.enabled = t.enabled ~= nil and t.enabled or true
+--[2026-12-29 M6 P2缺陷修复(开关复位): 原写法 `t.x = t.x ~= nil and t.x or true` 在 t.x==false 时
+-- 因 Lua 的 and/or 取值规则落到 `or true`, 用户关掉开关后 /reload 又被重置为开(enabled/showCD/
+-- showName/showBorder/dimCooldown/autoBurst/autoRacial/autoTrinket/autoPotion/showIcon 全中).
+-- 统一改为"仅在缺省(nil)时补默认值", 显式 false 原样保留; 各键默认值与修复前完全一致]
+if t.enabled == nil then t.enabled = true end
 t.keybind = t.keybind or "F8"
 if t.keybind == "ALT-1" then t.keybind = "F8" end
 t.scale = t.scale or 1.0
-t.alpha = t.alpha ~= nil and t.alpha or 0.6
-t.showCD = t.showCD ~= nil and t.showCD or true
+--[2026-12-29 M6 UI取舍: 「资源条轨道」透明度设置项随跑马灯/血条/蓝条一并删除,
+-- 旧存档残留 alpha 键在此一次性清理(幂等), 不影响其它显示设置]
+t.alpha = nil
+if t.showCD == nil then t.showCD = true end
 --[2026-11-13 安全按钮直投: 默认开启; 关闭后回退旧GAP派发, 供真机A/B回归]
 t.useDirectDispatch = t.useDirectDispatch ~= false
-t.showName = t.showName ~= nil and t.showName or true
-t.showBorder = t.showBorder ~= nil and t.showBorder or true
-t.dimCooldown = t.dimCooldown ~= nil and t.dimCooldown or true
-t.autoBurst = t.autoBurst ~= nil and t.autoBurst or true
-t.autoRacial = t.autoRacial ~= nil and t.autoRacial or true
-t.autoTrinket = t.autoTrinket ~= nil and t.autoTrinket or true
-t.autoPotion = t.autoPotion ~= nil and t.autoPotion or true
-t.keybindCycle = t.keybindCycle ~= nil and t.keybindCycle or nil
+if t.showName == nil then t.showName = true end
+if t.showBorder == nil then t.showBorder = true end
+if t.dimCooldown == nil then t.dimCooldown = true end
+if t.autoBurst == nil then t.autoBurst = true end
+if t.autoRacial == nil then t.autoRacial = true end
+if t.autoTrinket == nil then t.autoTrinket = true end
+if t.autoPotion == nil then t.autoPotion = true end
 t.poolSize = t.poolSize or 500
 --[2026-10-08 v0.2 性能优化: throttleInterval默认改为0，每帧更新保证提示零延迟]
-t.throttleInterval = t.throttleInterval ~= nil and t.throttleInterval or 0
-t.showIcon = t.showIcon ~= nil and t.showIcon or true
+if t.throttleInterval == nil then t.throttleInterval = 0 end
+if t.showIcon == nil then t.showIcon = true end
 t.x = t.x or -200
 t.y = t.y or 100
 t.burstFlags = t.burstFlags or {}
@@ -119,6 +124,10 @@ t.decisionFlags = t.decisionFlags or {}
 t.loopMode = nil
 t.sequences = nil
 t.indexMode = nil
+--[2026-12-29 M6 UI取舍: 旧存档 HUD 模块开关表(db.hud.modules)里可能留着已删除模块
+-- (资源条/血条/蓝条/跑马灯等早期注册过的 id); 现产品没有任何模块注册, 整表清理, 幂等.
+-- HudModules 侧按需惰性重建, 因此清表不影响其它功能]
+t.hud = nil
 --[2026-11-12 清理: 手套附魔开关统一由 decisionFlags.useGlovesAuto 承载;
 -- 旧存档的顶层 useGlovesAuto 迁移一次后删除, Engine/Executor 只读一个入口]
 if t.useDirectDispatch ~= nil then
@@ -184,6 +193,9 @@ if t.traceDump ~= nil then t.traceDump = nil end
 if t.traceMeta ~= nil then t.traceMeta = nil end
 return t
 end
+--[2026-12-29 M6 回归入口: 默认值补齐/存档清理是"每次加载与重载都会跑"的纯函数,
+-- 导出只读引用供 tools/ui_smoke.lua 直测"显式 false 不被重置"与"废弃键被清理"]
+UI.applyDefaults = applyDefaults
 --[2026-10-18 db重绑: 把文件级db upvalue指向真实存档表(全文件闭包共享此upvalue, 一次赋值全生效);
 -- 幂等, 同表时无操作. 若全局尚无表(极端时序)则兜底建表写回全局, 保证登出序列化的就是这张表]
 local function rebindDB()
@@ -604,13 +616,11 @@ right:SetWidth(c)
 end
 layoutHudFrame(panel:GetWidth())
 
---[2026-11-04 HUD资源显示: 去掉跑马灯与外圈刻痕环, 改为图标四边四向资源条——
--- 上: 符文(死亡骑士)/连击星(盗贼/德鲁伊); 左: 自身血量; 右: 蓝/能量/怒气; 下: 施法进度条]
+--[2026-12-29 M6 UI取舍(用户决定): 删除跑马灯、蓝条(法力/能量/怒气)、血条三处显示.
+-- 契约 c1.0 §4.4 里「跑马灯」= 四边资源条轨道+高亮; 本次连同左(血条)/右(蓝条)两条竖条整段删除,
+-- 只保留「下: 施法条」(用户点名不动)与「上: 符文/连击带」(属 HUD 其余信息).
+-- 左右两条删除后不再有环绕图标的闭环, 原「资源条轨道」透明度设置项随之删除(见显示页/applyDefaults)]
 local BAR_TEX = "Interface\\Buttons\\WHITE8X8"
-local POWER_COLORS = { [0]={0.20,0.45,1.0}, [1]={1.0,0.30,0.25}, [3]={1.0,0.85,0.30}, [6]={0.32,0.75,0.90} }
-local function powerColor(pt)
-  return POWER_COLORS[pt] or { C.accent[1], C.accent[2], C.accent[3] }
-end
 -- 资源条直接建在 panel 上, OVERLAY 最高子层, 确保在最顶层可见
 -- 前向声明 icon: layoutResBars 定义在 local icon 赋值之前, 不加前向声明会让函数内的 icon 解析成全局 nil
 local icon
@@ -633,8 +643,6 @@ local function makeBar()
   hl:SetVertexColor(1, 1, 1, 0.40)
   return border, track, fill, hl
 end
-local hpBorder, hpTrack, hpFill, hpHigh = makeBar()
-local pwBorder, pwTrack, pwFill, pwHigh = makeBar()
 local castBorder, castTrack, castFill, castHigh = makeBar()
 -- 上边框(符文/连击轨道)也加描边
 local topBorder = panel:CreateTexture(nil, "OVERLAY")
@@ -667,6 +675,16 @@ local castText = panel:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
 castText:SetTextColor(cv(C.textHi))
 castText:SetShadowColor(0,0,0,0.9); castText:SetShadowOffset(1,-1)
 castFill:Hide(); castText:Hide()
+--[2026-12-29 M6 UI取舍: 原「资源条轨道」透明度滑条已删除, 剩余轨道/描边固定为旧默认档观感
+--(旧公式 0.25+0.65*alpha, alpha 默认 0.6 → 0.64); 填充/高光保持不透明以保证可读性]
+local HUD_TRACK_ALPHA = 0.64
+for _, t in ipairs({castTrack, castBorder, topTrack, topBorder}) do t:SetAlpha(HUD_TRACK_ALPHA) end
+-- 换肤时轨道描边按 frameTint 重绘(原由 applyPanelAlpha 统一重绘, 该函数已随设置项删除)
+UI.skinAdd(function()
+  local br, bg, bb = C.frameTint[1], C.frameTint[2], C.frameTint[3]
+  castBorder:SetVertexColor(br, bg, bb, 0.85)
+  topBorder:SetVertexColor(br, bg, bb, 0.85)
+end)
 
 local _, playerClass = UnitClass("player")
 local isDK = (playerClass == "DEATHKNIGHT")
@@ -679,22 +697,11 @@ local function layoutResBars()
   -- 吸管粗细: 边框空白带(p)的 40%, 细而不弱
   local thick = math.max(3, math.floor(p * 0.4 + 0.5))
   local c = math.max(9, math.floor((iconPad(w) - 3) * 32 / 12 + 0.5))
-  -- 条的长度 = 图标边长 + 施法条厚度, 竖条向下延伸与施法条底部齐平, 形成L形闭环
   local iw = math.max(10, w - 2 * p)
-  local barLen = iw + thick
   local fThick = math.max(2, thick - 2)        -- 填充比轨道窄2px, 两侧露暗边
   local hlW = math.max(1, math.floor(fThick * 0.4 + 0.5))  -- 高光宽度
-  -- 左: 血量(竖, 自下而上) — 底端与施法条底部齐平, 右侧贴图标左边
-  hpBorder:ClearAllPoints(); hpBorder:SetPoint("TOPLEFT", hpTrack, "TOPLEFT", -1, 1); hpBorder:SetPoint("BOTTOMRIGHT", hpTrack, "BOTTOMRIGHT", 1, -1); hpBorder:Show()
-  hpTrack:ClearAllPoints(); hpTrack:SetPoint("BOTTOM", castTrack, "BOTTOM", 0, 0); hpTrack:SetPoint("RIGHT", icon, "LEFT", -1, 0); hpTrack:SetSize(thick, barLen); hpTrack:Show()
-  hpFill:ClearAllPoints(); hpFill:SetPoint("CENTER", hpTrack, "CENTER", 0, 0); hpFill:SetSize(fThick, barLen); hpFill:Show()
-  hpHigh:ClearAllPoints(); hpHigh:SetPoint("BOTTOMLEFT", hpFill, "BOTTOMLEFT", 1, 0); hpHigh:SetSize(hlW, barLen); hpHigh:Show()
-  -- 右: 能量(竖, 自下而上) — 底端与施法条底部齐平, 左侧贴图标右边
-  pwBorder:ClearAllPoints(); pwBorder:SetPoint("TOPLEFT", pwTrack, "TOPLEFT", -1, 1); pwBorder:SetPoint("BOTTOMRIGHT", pwTrack, "BOTTOMRIGHT", 1, -1); pwBorder:Show()
-  pwTrack:ClearAllPoints(); pwTrack:SetPoint("BOTTOM", castTrack, "BOTTOM", 0, 0); pwTrack:SetPoint("LEFT", icon, "RIGHT", 1, 0); pwTrack:SetSize(thick, barLen); pwTrack:Show()
-  pwFill:ClearAllPoints(); pwFill:SetPoint("CENTER", pwTrack, "CENTER", 0, 0); pwFill:SetSize(fThick, barLen); pwFill:Show()
-  pwHigh:ClearAllPoints(); pwHigh:SetPoint("BOTTOMLEFT", pwFill, "BOTTOMLEFT", 1, 0); pwHigh:SetSize(hlW, barLen); pwHigh:Show()
-  -- 下: 施法条(横, 自左而右) — 顶部贴图标底部(p), 左右端对齐竖条内侧, 矩形包围图标
+  --[2026-12-29 M6 UI取舍: 左(血条)/右(蓝条)两条竖条已删除, 施法条锚点不依赖它们, 位置与尺寸不变]
+  -- 下: 施法条(横, 自左而右) — 顶部贴图标底部(p), 横跨图标宽度
   local castW = iw + 2
   local castBottom = p - thick
   castBorder:ClearAllPoints(); castBorder:SetPoint("TOPLEFT", castTrack, "TOPLEFT", -1, 1); castBorder:SetPoint("BOTTOMRIGHT", castTrack, "BOTTOMRIGHT", 1, -1); castBorder:Show()
@@ -741,24 +748,7 @@ end
 
 local function updateResBars()
   if not panel:IsShown() then return end
-  local h, hm = UnitHealth("player"), UnitHealthMax("player")
-  local hp = (hm and hm > 0) and (h / hm) or 0
-  local hpTrkH = hpTrack:GetHeight() or 0
-  local hpFillH = hpTrkH * hp
-  hpFill:SetHeight(hpFillH)
-  hpFill:SetVertexColor(hp > 0.3 and 0.25 or 0.9, hp > 0.3 and 0.85 or 0.25, 0.30, 1)
-  hpHigh:SetHeight(hpFillH)
-  hpHigh:SetShown(hpFillH > 0)
-  local pt = UnitPowerType("player")
-  local pp, pm = UnitPower("player", pt), UnitPowerMax("player", pt)
-  local pct = (pm and pm > 0) and (pp / pm) or 0
-  local pwCol = powerColor(pt)
-  pwFill:SetVertexColor(pwCol[1], pwCol[2], pwCol[3], 1)
-  local trackH = (pwTrack:GetHeight() or 0)
-  local pwFillH = trackH * pct
-  pwFill:SetHeight(pwFillH)
-  pwHigh:SetHeight(pwFillH)
-  pwHigh:SetShown(pwFillH > 0)
+  --[2026-12-29 M6 UI取舍: 血条/蓝条读取(UnitHealth/UnitPower)随两条竖条一并删除, 无残留刷新]
   -- 符文(三色灯: 血/冰/邪)
   if isDK then
     for i = 1, 6 do
@@ -811,10 +801,6 @@ resTicker:Show()
 --[2026-11-13 性能: 面板隐藏时停掉资源条ticker, 不再空转OnUpdate; 显示时恢复]
 panel:HookScript("OnShow", function() resTicker:Show() end)
 panel:HookScript("OnHide", function() resTicker:Hide() end)
--- 初始着色, 避免第一拍(≤0.08s)内填充条全白
-hpFill:SetVertexColor(0.25, 0.85, 0.30, 1)
-pwFill:SetVertexColor(C.accent[1], C.accent[2], C.accent[3], 1)
-
 
 --[2026-11-01 高清图标包支持: 客户端自带图标只有64×64, 放大必然模糊; 若本地装了第三方高清图标包
 --(把 Interface\Icons\xxx 同名的 128/256px 贴图放在插件目录), 这里把路径自动映射到高清版本。
@@ -887,18 +873,19 @@ iconBd:SetPoint("TOPLEFT", icon, "TOPLEFT", -1.5, 1.5)
 iconBd:SetPoint("BOTTOMRIGHT", icon, "BOTTOMRIGHT", 1.5, -1.5)
 UI.skinAdd(function() iconBd:SetVertexColor(cv(C.border, 0.85)) end)
 
---[2026-11-02 猫头鹰浮雕整体移除(用户要求简洁): 技能图标恢复纯图标显示, 无浮雕/无品牌字,
--- 跑马灯后来也整体移除, 改为图标四边资源条(见 layoutResBars)]
+--[2026-11-02 猫头鹰浮雕整体移除(用户要求简洁): 技能图标恢复纯图标显示, 无浮雕/无品牌字;
+-- 2026-11-04 起曾改为图标四边资源条, 2026-12-29(M6) 又按用户取舍删掉跑马灯/血条/蓝条,
+-- 现只剩施法条与符文/连击带(见 layoutResBars)]
 
 --[2026-11-01 移除就绪呼吸灯: 原实现是一整块金色矩形贴在图标下方(BORDER层), 图标盖住中间,
 -- 只在四周露出一圈7px宽的金边来回呼吸——观感像"贴在图标上的贴纸在明暗变化", 图标本身没有任何
 -- 反馈, 且该贴图四边外扩2px 伸到面板外, 溢出后更不美观. 整体删除并一并移除"就绪发光"开关]
 
---[2026-11-04 跑马灯整体移除: 原灯泡环绕图标四边并由霓虹效果驱动; 现改为图标四边四向资源条
---(上: 符文/连击星, 左: 血量, 右: 能量, 下: 施法条), 见上方 layoutResBars / updateResBars]
+--[2026-11-04 跑马灯整体移除: 原灯泡环绕图标四边并由霓虹效果驱动, 改为四向资源条;
+-- 2026-12-29(M6) 再删血条/蓝条两条竖条, 现仅余(上: 符文/连击星, 下: 施法条)]
 local layoutModeBtn
 local function relinkFrameTex()
--- 缩放后重排图标、蚀刻边框、四边资源条与模式切换钮
+-- 缩放后重排图标、蚀刻边框、施法条/符文带与模式切换钮
 layoutIcon()
 layoutHudFrame(panel:GetWidth())
 layoutResBars()
@@ -1095,13 +1082,13 @@ UI.layoutTexts = layoutTexts
 layoutTexts()
 
 local function applyBrandScale(v)
---[2026-11-04 缩放后重排图标/蚀刻边框/四边资源条/技能名]
--- 显式设尺寸, 防止 GetWidth 在面板首次显示前返回 0 导致资源条尺寸为负
+--[2026-11-04 缩放后重排图标/蚀刻边框/施法条与符文带/技能名]
+-- 显式设尺寸, 防止 GetWidth 在面板首次显示前返回 0 导致条尺寸为负
 panel:SetSize(58 * (v or db.scale or 1), 58 * (v or db.scale or 1))
 if relinkFrameTex then relinkFrameTex() end
 end
 applyBrandScale(db.scale)
--- 立即刷新一次资源条高度/颜色, 不等 resTicker 第一拍
+-- 立即刷新一次施法条/符文状态, 不等 resTicker 第一拍
 updateResBars()
 
 --[2026-11-01 去掉边框: 四边框贴图与layoutEdges整体移除. 保留空表edges, 旧存档/导入/重载路径
@@ -1164,29 +1151,6 @@ HuaGuDuo.UI.openConfig()
 end
 end
 end)
-
-local function applyPanelAlpha(v)
-db.alpha = v
---[2026-11-04 跑马灯移除后: v 改为控制四边资源条轨道(底色)的不透明度,
--- 填充条(血量/能量/施法进度)保持不透明以保证可读性]
-local trkA = 0.25 + 0.65 * (v or 0.6)
-local br, bg, bb = C.frameTint[1], C.frameTint[2], C.frameTint[3]
-for _, t in ipairs({hpTrack, pwTrack, castTrack, topTrack}) do
-t:SetAlpha(trkA)
-end
-for _, t in ipairs({hpBorder, pwBorder, castBorder, topBorder}) do
-t:SetVertexColor(br, bg, bb, 0.85)
-t:SetAlpha(trkA)
-end
-for _, e in ipairs(edges) do
-e:SetVertexColor(C.insetBd[1], C.insetBd[2], C.insetBd[3], C.insetBd[4])
-end
-icon:SetAlpha(1)
-end
-applyPanelAlpha(db.alpha or 0.6)
---[2026-10-30 换肤: 四边框随皮肤重绘(原实现边框完全不跟随皮肤, 切肤后仍是默认蓝灰)]
---[2026-11-01 底板贴图已移除, 皮肤不再绘制主面板底色]
-UI.skinAdd(function() applyPanelAlpha(db.alpha or 0.6) end)
 
 local noopBreath = false
 
@@ -2806,15 +2770,7 @@ setSmall(scaleLbl)
 scaleLbl:SetPoint("TOPLEFT", pageShow, "TOPLEFT", COL1 + 2, y)
 scaleLbl:SetText("主面板大小")
 scaleLbl:SetTextColor(cv(C.textMid))
-local alphaLbl = pageShow:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-setSmall(alphaLbl)
-alphaLbl:SetPoint("TOPLEFT", pageShow, "TOPLEFT", COL2 + 2, y)
-alphaLbl:SetText("资源条轨道")
-alphaLbl:SetTextColor(cv(C.textMid))
-UI.skinAdd(function()
-scaleLbl:SetTextColor(cv(C.textMid))
-alphaLbl:SetTextColor(cv(C.textMid))
-end)
+UI.skinAdd(function() scaleLbl:SetTextColor(cv(C.textMid)) end)
 y = -36
 scaleSlider = makeSlider(pageShow, COL1, y, 0.5, 3.0, 0.1, function() return db.scale end, function(v)
 db.scale = v
@@ -2822,10 +2778,7 @@ panel:SetSize(58 * v, 58 * v)
 resizeCastBtn()
 applyBrandScale(v)
 end, "主面板大小(0.5~3倍, 含图标, 即时生效)", function(v) return math.floor(v * 100) .. "%" end)
-alphaSlider = makeSlider(pageShow, COL2, y, 0.1, 1.0, 0.05, function() return db.alpha end, function(v)
-db.alpha = v
-applyPanelAlpha(v)
-end, "资源条轨道不透明度(0.1~1, 即时生效; 控制图标四边血量/能量/施法条底色的明暗)", function(v) return math.floor(v * 100) .. "%" end)
+--[2026-12-29 M6 UI取舍: 原「资源条轨道」透明度滑条随血条/蓝条/跑马灯一并删除(设置项+存档键)]
 y = y - 36
 showCb = makeCheck(pageShow, COL1, y, "冷却转圈", function() return db.showCD end, function(v) db.showCD = v end, "技能冷却时图标显示转圈动画(不显示数字)")
 --[2026-10-30 技能名开关即时生效: 原回调只改db, 而名字刷新被"推荐变化"检测挡在stateChanged分支里
@@ -2907,15 +2860,15 @@ local resetBtn = makeFlatButton(pageShow, "恢复默认设置", 180, 24)
 resetBtn:SetPoint("LEFT", pageShow, "TOPLEFT", COL1, y)
 makeTip(resetBtn, "将主面板大小/冷却转圈/技能名/边框/暗化/图标显示/锁定/隐藏普攻兜底/键位 恢复默认并即时生效")
 resetBtn:SetScript("OnClick", function()
-db.scale = 1.0; db.alpha = 0.6
+db.scale = 1.0
 db.showCD = true; db.showName = true; db.showBorder = true
 db.dimCooldown = true; db.showIcon = true
 --[2026-11-04 隐藏普攻兜底也属于显示设置: 清空按专精覆盖, 回到随兜底行性质的默认值]
 db.hideAutoAttack = {}
 db.lockPos = false; db.keybind = "F8"; db.keybind2 = nil; db.keybindCycle = nil
-panel:SetSize(58, 58); resizeCastBtn(); applyPanelAlpha(0.6); applyBrandScale(1)
+panel:SetSize(58, 58); resizeCastBtn(); applyBrandScale(1)
 relinkFrameTex(); if UI.layoutTexts then UI.layoutTexts() end
-scaleSlider:SetValue(1.0); alphaSlider:SetValue(0.6)
+scaleSlider:SetValue(1.0)
 showCb:SetChecked(true); nameCb:SetChecked(true)
 dimCb:SetChecked(true); showIconCb:SetChecked(true); lockCb:SetChecked(false)
 if hideAutoCb then hideAutoCb:SetChecked(hideAutoAttackOn()) end
@@ -4682,7 +4635,7 @@ end
 elseif msg == "export" then
 
 local parts = {}
-local scalars = { "enabled","keybind","keybind2","keybindCycle","scale","alpha","showCD","showName","showBorder","dimCooldown","showIcon","lockPos","autoRacial","autoTrinket","autoPotion","disableAOE" }
+local scalars = { "enabled","keybind","keybind2","keybindCycle","scale","showCD","showName","showBorder","dimCooldown","showIcon","lockPos","autoRacial","autoTrinket","autoPotion","disableAOE" }
 for _, k in ipairs(scalars) do
 local v = db[k]
 if v ~= nil then parts[#parts+1] = k .. "=" .. tostring(v) end
@@ -4695,7 +4648,7 @@ local arg = rawMsg:match("^%S+%s+(.+)$")
 if not arg or arg == "" then print("花咕朵[导入] 用法: /hgd import <导出的设置串>"); return end
 --[2026-10-20 L1修复: 导入串key原样写入db, 任意key注入(如meta=x)会让migrateConfig把meta当表索引而崩溃.
 -- 仅接受与导出一致的标量白名单key, 其余静默跳过]
-local importAllow = { enabled=true,keybind=true,keybind2=true,keybindCycle=true,scale=true,alpha=true,showCD=true,showName=true,showBorder=true,dimCooldown=true,showIcon=true,lockPos=true,autoRacial=true,autoTrinket=true,autoPotion=true,disableAOE=true }
+local importAllow = { enabled=true,keybind=true,keybind2=true,keybindCycle=true,scale=true,showCD=true,showName=true,showBorder=true,dimCooldown=true,showIcon=true,lockPos=true,autoRacial=true,autoTrinket=true,autoPotion=true,disableAOE=true }
 for k, v in string.gmatch(arg, "([%w_]+)=([^%s]+)") do
 if not importAllow[k] then
 -- 非白名单key跳过
@@ -4704,7 +4657,7 @@ elseif v == "false" then db[k] = false
 elseif tonumber(v) then db[k] = tonumber(v)
 else db[k] = v end
 end
-panel:SetSize(58 * (db.scale or 1), 58 * (db.scale or 1)); resizeCastBtn(); applyPanelAlpha(db.alpha or 0.6); applyBrandScale(db.scale or 1)
+panel:SetSize(58 * (db.scale or 1), 58 * (db.scale or 1)); resizeCastBtn(); applyBrandScale(db.scale or 1)
 if db.showIcon == false then panel:Hide() else panel:Show() end
 if Executor and Executor.setKeybind then Executor.setKeybind(db.keybind or "F8") end
 if Executor and Executor.setKeybind2 then Executor.setKeybind2(db.keybind2) end
@@ -4715,7 +4668,7 @@ ensureConfig()
 bindBtn.text:SetText("按键绑定1: " .. tostring(db.keybind or "F8"))
 bindBtn2.text:SetText("按键绑定2: " .. tostring(db.keybind2 or "未设置"))
 bindBtn3.text:SetText("切换APL: " .. tostring(db.keybindCycle or "未设置"))
-scaleSlider:SetValue(db.scale or 1); alphaSlider:SetValue(db.alpha or 0.6)
+scaleSlider:SetValue(db.scale or 1)
 showCb:SetChecked(db.showCD ~= false); nameCb:SetChecked(db.showName ~= false)
 if borderCb then borderCb:SetChecked(db.showBorder ~= false) end
 dimCb:SetChecked(db.dimCooldown ~= false); showIconCb:SetChecked(db.showIcon ~= false); lockCb:SetChecked(db.lockPos == true)
@@ -4791,7 +4744,7 @@ end
 print(" UnitBuff命中=" .. foundU)
 --@compat-end
 elseif msg == "db" then
-print("花咕朵: [内存db] 键位=" .. tostring(db.keybind) .. " 缩放=" .. tostring(db.scale) .. " 透明度=" .. tostring(db.alpha))
+print("花咕朵: [内存db] 键位=" .. tostring(db.keybind) .. " 缩放=" .. tostring(db.scale))
 elseif msg == "ui" then
 
 local frames = { "HuaGuDuoPanel", "HuaGuDuoConfig", "HuaGuDuoCooldown", "HuaGuDuoBridge" }
@@ -5158,7 +5111,7 @@ if db.keybind == "ALT-1" then db.keybind = "F8" end
 local sc = db.scale or 1
 panel:SetSize(58 * sc, 58 * sc)
 resizeCastBtn()
-applyPanelAlpha(db.alpha or 0.6)
+--[2026-12-29 M6 UI取舍: 原此处按 db.alpha 重设资源条轨道透明度, 设置项删除后轨道固定为默认档]
 --[2026-11-01 跑马灯"只有一个角"的根因: 登录/重载后此处只改了面板尺寸, 从未调用relinkFrameTex,
 -- 灯环仍是加载期58px时的坐标, 于是整圈灯全挤在左上角一小块里. 现按存档缩放重建灯环+图标边距]
 applyBrandScale(sc)
@@ -5176,7 +5129,6 @@ if HuaGuDuo.Executor and HuaGuDuo.Executor.setKeybindCycle then
 HuaGuDuo.Executor.setKeybindCycle(db.keybindCycle)
 end
 if scaleSlider then scaleSlider:SetValue(db.scale or 1) end
-if alphaSlider then alphaSlider:SetValue(db.alpha or 0.6) end
 if bindBtn and bindBtn.text then bindBtn.text:SetText("按键绑定1: " .. (db.keybind or "F8")) end
 if bindBtn2 and bindBtn2.text then bindBtn2.text:SetText("按键绑定2: " .. (db.keybind2 or "未设置")) end
 if bindBtn3 and bindBtn3.text then bindBtn3.text:SetText("切换APL: " .. (db.keybindCycle or "未设置")) end

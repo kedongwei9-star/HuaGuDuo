@@ -271,11 +271,17 @@ COMPAT_PROFILE=titan   HGD_TOC=HuaGuDuo_Wrath.toc   lua tools/ui_smoke.lua
 COMPAT_PROFILE=mop     HGD_TOC=HuaGuDuo_Mists.toc   lua tools/ui_smoke.lua
 COMPAT_PROFILE=tbc     HGD_TOC=HuaGuDuo_TBC.toc     lua tools/ui_smoke.lua
 COMPAT_PROFILE=vanilla HGD_TOC=HuaGuDuo_Vanilla.toc lua tools/ui_smoke.lua
+
+# [2026-12-29 M6] 开关零复位回归：加载前预置一份"用户已把开关关掉"的存档（等价一次 /reload），
+# 断言显式 false 不被默认值重置、废弃键（alpha / db.hud）被清理、设置页不再出现已删元素文案
+HGD_SEED_SV=1 COMPAT_PROFILE=titan lua tools/ui_smoke.lua
 ```
 
 - 控件是宽容 mock（任何方法可调、取尺寸返回数值），所以它**只挡 nil 调用 / 字段错位 /
   兼容层签名不匹配**这类会真机报错的问题，挡不住"显示错位"这类纯视觉问题——那仍然只能靠 §7 实机。
 - `GetTexture` 恒返回 nil，等价于"没装高清图标包"，`HuaGuDuo.hdIcon` 的高清映射自动关闭。
+- `HGD_SEED_SV=1` 时脚本在加载前把 `HuaGuDuoDB` 预置成"开关全关 + 旧版残留键"的存档，
+  与无预置的一轮合起来覆盖"缺省补默认值"和"显式 false 跨重载保持"两条路径。
 - 缺全局时脚本会直接报 `attempt to call a nil value (global 'Xxx')`：要么是真 bug，要么是桩缺 API，
   两种情况都要在 PR 里写清楚是哪一种。
 
