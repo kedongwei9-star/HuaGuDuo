@@ -395,6 +395,15 @@ local function buildSandbox(vfMode)
 		return fake
 	end
 	env.CreateFrame = fakeCreateFrame
+	--[2026-12-30 APL导入修复: 111/111 内置 APL 第 2 行都是 setfenv(1, HuaGuDuo.APLEnv.X),
+	-- 而 SANDBOX_DENY 把 setfenv/getfenv 屏蔽成 nil → 把内置 APL 原文当自定义导入必报
+	-- "attempt to call a nil value (global 'setfenv')". 这里给 no-op 版本: 保持沙箱环境
+	-- (切到真 _G/APLEnv 会丢隔离), 返回口径与真 API 一致]
+	env.setfenv = function(target, newenv)
+		if type(target) == "function" then return target end
+		return nil
+	end
+	env.getfenv = function() return env end
 	--[2026-10-14 外部APL导入: 导入APL沙箱内Engine.getRange替换为VF兼容口径, 其余方法透传真实Engine.
 	-- 2026-10-16: getSpellCD/getItemCD同样覆盖为VF口径垫片——部分世代/解码器导出的APL直接调用
 	-- Engine.getSpellCD/Engine.getItemCD(语料tools/out分支f054-f100即此形态, 如f054暗牧爆发块、
@@ -778,6 +787,10 @@ function Importer.registerImported(key, entry)
 	-- 若该导入项正是当前选中, 重建后需重指指针保持生效
 	if Importer.getSelectedId(key) == entry.id then
 		applySelection(key)
+		--[2026-12-30 APL导入修复: 只重指 APLs 指针不够 —— 运行期 HuaGuDuo.APL 仍是旧对象,
+		-- APLLoader.Check 因 key 相同早返, 同 id 重新导入后实机继续跑旧代码(改内容不生效).
+		-- 补 activateIfCurrent: 当前专精立即走 Executor.setAPL(战斗中由 setAPL 内部排队)]
+		activateIfCurrent(key)
 	end
 	return true, prof
 end
