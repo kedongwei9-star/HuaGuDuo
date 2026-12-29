@@ -244,11 +244,24 @@ local function spellInfoFlat(q)
 end
 
 function T.setup()
-	WOW_PROJECT_ID = 11                     -- WOTLK_CLASSIC(泰坦)
+	--[2026-12-29 M5 多 TOC] flavor 必须与 HGD_TOC 配对(方案 §6.1), 否则客户端挑的是 A 端 TOC、
+	--兼容层却按 B 端识别, APL 池对不上 → 未挂载。默认 titan 保持 M4 口径不变。
+	local FLAVOR_STUB = {
+		titan   = { 11, "3.80.2", "38002", 38002 },
+		mop     = { 19, "5.5.4", "50504", 50504 },
+		tbc     = { 5, "2.5.6", "20506", 20506 },
+		vanilla = { 2, "1.15.9", "11509", 11509 },
+	}
+	local fs = FLAVOR_STUB[profile]
+	if not fs then
+		print("未知 COMPAT_PROFILE=" .. tostring(profile) .. "（可选 titan|mop|tbc|vanilla）")
+		os.exit(2)
+	end
+	WOW_PROJECT_ID = fs[1]                  -- 本档 flavor 的 WOW_PROJECT_ID(方案 §6.1)
 	_G.C_UnitAuras, _G.C_Spell, _G.C_SpecializationInfo = nil, nil, nil
 	_G.C_SpellBook, _G.C_Container, _G.C_Item, _G.C_Secrets, _G.AuraUtil = nil, nil, nil, nil, nil
 
-	GetBuildInfo = function() return "3.80.2", "38002", "Nov 1 2025", 38002 end
+	GetBuildInfo = function() return fs[2], fs[3], "Nov 1 2025", fs[4] end
 	GetLocale = function() return "zhCN" end
 	GetTime = function() return 1000.0 end
 	time = function() return 1767000000 end
@@ -397,8 +410,10 @@ T.setup()
 -- ============================================================
 -- §3 按 TOC 顺序加载整套插件
 -- ============================================================
+--[2026-12-29 M5 多 TOC] HGD_TOC 可指定 flavor TOC(默认兜底 HuaGuDuo.toc), 用于逐端加载冒烟
+local tocName = os.getenv("HGD_TOC") or "HuaGuDuo.toc"
 local function readToc()
-	local f = io.open(here .. "/HuaGuDuo.toc", "r")
+	local f = io.open(here .. "/" .. tocName, "r")
 	if not f then return nil end
 	local list = {}
 	for line in f:lines() do
@@ -413,7 +428,7 @@ end
 
 local toc = readToc()
 if not toc or #toc == 0 then
-	print("读取 HuaGuDuo.toc 失败: " .. here)
+	print("读取 " .. tocName .. " 失败: " .. here)
 	os.exit(2)
 end
 

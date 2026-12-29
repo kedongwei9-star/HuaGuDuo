@@ -1,13 +1,22 @@
-## Interface: 38002
+## Interface: 11509,20506,38002,50504
 ## Title: 花咕朵输出助手
-## Notes: 全职业全专精技能循环提示助手
-## Notes-zhCN: 全职业全专精技能循环提示助手
+## Notes: 全职业全专精技能循环提示助手（兜底 TOC：未匹配到 flavor 时加载，含四端循环数据）
+## Notes-zhCN: 全职业全专精技能循环提示助手（兜底 TOC）
 ## Author: 大咕咕
-## Version: 4.9.0
+## Version: 5.0.0
 # [2026-11-24] 版本 4.8.0 -> 4.9.0: Titanium Aurora UI/HUD 视觉升级(表现层), 老配置只补不改.
+# [2026-12-29 M5 版本 4.9.0 -> 5.0.0]: 单包多端(一套源码 + 一包四 TOC)属分发层重大变更, 按语义化版本升主版本;
+# 方案原文未规定版本号, 四个 flavor TOC 与安装包名统一 5.0.0(依据见 docs/design/m5-multitoc-packaging.md §2).
 ## SavedVariables: HuaGuDuoDB
 ## IconTexture: Interface\AddOns\HuaGuDuo\Media\HuaGuDuo.tga
 ## OptionalDeps: LibCustomGlow-1.0
+## X-HGD-Flavor: all
+## X-HGD-APLPool: titan,mop,tbc,vanilla
+
+# [2026-12-29 M5 多 TOC(方案 §6)]: 本文件是**兜底** TOC —— 客户端只有在四个 flavor TOC
+# (HuaGuDuo_Vanilla/_TBC/_Wrath/_Mists.toc) 都不匹配时才加载它; 正文刻意保留四端 APL 池**全量**
+# (与 M4 的装载清单逐条一致, 零回归), 由 APL\APL_Loader.lua 在装载末尾按 flavor 只挂本端那一池.
+# 逗号 Interface 保证任何漏网环境也不提示"插件过期"(方案 §6.2.3).
 
 # [2026-12-29 M4 目录归位(方案 §5)]: 核心进 Core\, 纯数据进 Data\, 表现层进 UI\, 贴图进 Media\.
 # 以下相对顺序与 M3 完全一致(只改路径, 不改装载次序), 避免影响任何加载期依赖.

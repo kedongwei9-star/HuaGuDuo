@@ -1,0 +1,69 @@
+## Interface: 38002
+## Title: 花咕朵输出助手
+## Notes: 全职业全专精技能循环提示助手（巫妖王 / 泰坦 3.80.2）
+## Notes-zhCN: 全职业全专精技能循环提示助手（巫妖王 / 泰坦 3.80.2）
+## Author: 大咕咕
+## Version: 5.0.0
+## SavedVariables: HuaGuDuoDB
+## IconTexture: Interface\AddOns\HuaGuDuo\Media\HuaGuDuo.tga
+## OptionalDeps: LibCustomGlow-1.0
+## X-HGD-Flavor: Wrath
+## X-HGD-APLPool: titan
+## X-HGD-BaseToc: HuaGuDuo.toc
+
+# [2026-12-29 M5 多 TOC(方案 §6)]: 本文件是该 flavor 的装载清单, 与 HuaGuDuo.toc(兜底超集)
+# 共享段逐行一致, 只在 APL 池段落按端裁剪 —— 客户端只挑一个 TOC 加载, 不会重复装载.
+# 改动规则: 新增/移动运行文件必须同时改 5 个 TOC, 否则 tools/check_toc.py 判失败.
+
+Core\Compat.lua
+Core\APLEnv.lua
+Libs\LibStub\LibStub.lua
+Libs\LibCustomGlow-1.0\LibCustomGlow-1.0.lua
+Core\Engine.lua
+Core\AuraQuery.lua
+Data\BossLibrary.lua
+Data\Mechanism.lua
+Data\BurstPolicy.lua
+APL\HGD_APLUtil.lua
+APL\HGD_HealerCore.lua
+
+# 巫妖王 / 泰坦 3.80.2 — 30 专精, 池名 titan (仅本端加载; 其它端由各自 TOC 装自己的池)
+
+APL\titan\APL_RetPaladin.lua
+APL\titan\APL_ProtPaladin.lua
+APL\titan\APL_HolyPaladin.lua
+APL\titan\APL_ArmsWarrior.lua
+APL\titan\APL_FuryWarrior.lua
+APL\titan\APL_SurvivalHunter.lua
+APL\titan\APL_MarksmanHunter.lua
+APL\titan\APL_BMHunter.lua
+APL\titan\APL_BloodDK.lua
+APL\titan\APL_FrostDK.lua
+APL\titan\APL_UnholyDK.lua
+APL\titan\APL_ElementalShaman.lua
+APL\titan\APL_EnhancementShaman.lua
+APL\titan\APL_RestoShaman.lua
+APL\titan\APL_ShadowPriest.lua
+APL\titan\APL_DiscPriest.lua
+APL\titan\APL_MutilateRogue.lua
+APL\titan\APL_CombatRogue.lua
+APL\titan\APL_SubRogue.lua
+APL\titan\APL_BalanceDruid.lua
+APL\titan\APL_FeralDruid.lua
+APL\titan\APL_RestoDruid.lua
+APL\titan\APL_DemoWarlock.lua
+APL\titan\APL_DestroWarlock.lua
+APL\titan\APL_FrostMage.lua
+APL\titan\APL_FireMage.lua
+APL\titan\APL_ArcaneMage.lua
+APL\titan\APL_AfflictionWarlock.lua
+APL\titan\APL_ProtWarrior.lua
+APL\titan\APL_HolyPriest.lua
+
+APL\APL_Loader.lua
+APL\APL_ImportDecode.lua
+APL\APL_Importer.lua
+Core\Executor.lua
+UI\HudModules.lua
+UI\Glow.lua
+UI\UI.lua

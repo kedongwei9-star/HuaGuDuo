@@ -648,9 +648,10 @@ end
 local Engine = HuaGuDuo.Engine
 
 -- APL 目录里的文件(按 TOC 顺序, 与游戏实际装载一致; 目录不在仓库内时退回 ls)
+--[2026-12-29 M5 多 TOC] HGD_TOC 可指定 flavor TOC, 用于验证"按端 TOC 装载 == 单池装载"
 local function tocEntries()
 	local list = {}
-	local f = io.open(here .. "/HuaGuDuo.toc", "r")
+	local f = io.open(here .. "/" .. (os.getenv("HGD_TOC") or "HuaGuDuo.toc"), "r")
 	if not f then return nil end
 	for line in f:lines() do
 		line = line:gsub("^%s+", ""):gsub("%s+$", "")

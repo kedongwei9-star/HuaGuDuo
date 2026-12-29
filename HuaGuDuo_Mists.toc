@@ -1,0 +1,73 @@
+## Interface: 50504
+## Title: 花咕朵输出助手
+## Notes: 全职业全专精技能循环提示助手（熊猫人 5.5.4）
+## Notes-zhCN: 全职业全专精技能循环提示助手（熊猫人 5.5.4）
+## Author: 大咕咕
+## Version: 5.0.0
+## SavedVariables: HuaGuDuoDB
+## IconTexture: Interface\AddOns\HuaGuDuo\Media\HuaGuDuo.tga
+## OptionalDeps: LibCustomGlow-1.0
+## X-HGD-Flavor: Mists
+## X-HGD-APLPool: mop
+## X-HGD-BaseToc: HuaGuDuo.toc
+
+# [2026-12-29 M5 多 TOC(方案 §6)]: 本文件是该 flavor 的装载清单, 与 HuaGuDuo.toc(兜底超集)
+# 共享段逐行一致, 只在 APL 池段落按端裁剪 —— 客户端只挑一个 TOC 加载, 不会重复装载.
+# 改动规则: 新增/移动运行文件必须同时改 5 个 TOC, 否则 tools/check_toc.py 判失败.
+
+Core\Compat.lua
+Core\APLEnv.lua
+Libs\LibStub\LibStub.lua
+Libs\LibCustomGlow-1.0\LibCustomGlow-1.0.lua
+Core\Engine.lua
+Core\AuraQuery.lua
+Data\BossLibrary.lua
+Data\Mechanism.lua
+Data\BurstPolicy.lua
+APL\HGD_APLUtil.lua
+APL\HGD_HealerCore.lua
+
+# 熊猫人 5.5.4 — 34 专精, 池名 mop (仅本端加载; 其它端由各自 TOC 装自己的池)
+
+APL\mop\APL_AfflictionWarlock.lua
+APL\mop\APL_ArcaneMage.lua
+APL\mop\APL_ArmsWarrior.lua
+APL\mop\APL_BMHunter.lua
+APL\mop\APL_BalanceDruid.lua
+APL\mop\APL_BloodDK.lua
+APL\mop\APL_BrewmasterMonk.lua
+APL\mop\APL_CombatRogue.lua
+APL\mop\APL_DemoWarlock.lua
+APL\mop\APL_DestroWarlock.lua
+APL\mop\APL_DiscPriest.lua
+APL\mop\APL_ElementalShaman.lua
+APL\mop\APL_EnhancementShaman.lua
+APL\mop\APL_FeralDruid.lua
+APL\mop\APL_FireMage.lua
+APL\mop\APL_FrostDK.lua
+APL\mop\APL_FrostMage.lua
+APL\mop\APL_FuryWarrior.lua
+APL\mop\APL_GuardianDruid.lua
+APL\mop\APL_HolyPaladin.lua
+APL\mop\APL_HolyPriest.lua
+APL\mop\APL_MarksmanHunter.lua
+APL\mop\APL_MistweaverMonk.lua
+APL\mop\APL_MutilateRogue.lua
+APL\mop\APL_ProtPaladin.lua
+APL\mop\APL_ProtWarrior.lua
+APL\mop\APL_RestoDruid.lua
+APL\mop\APL_RestoShaman.lua
+APL\mop\APL_RetPaladin.lua
+APL\mop\APL_ShadowPriest.lua
+APL\mop\APL_SubRogue.lua
+APL\mop\APL_SurvivalHunter.lua
+APL\mop\APL_UnholyDK.lua
+APL\mop\APL_WindwalkerMonk.lua
+
+APL\APL_Loader.lua
+APL\APL_ImportDecode.lua
+APL\APL_Importer.lua
+Core\Executor.lua
+UI\HudModules.lua
+UI\Glow.lua
+UI\UI.lua

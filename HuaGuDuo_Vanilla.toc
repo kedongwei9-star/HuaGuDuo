@@ -1,0 +1,59 @@
+## Interface: 11509
+## Title: 花咕朵输出助手
+## Notes: 全职业全专精技能循环提示助手（经典旧世 1.15.9）
+## Notes-zhCN: 全职业全专精技能循环提示助手（经典旧世 1.15.9）
+## Author: 大咕咕
+## Version: 5.0.0
+## SavedVariables: HuaGuDuoDB
+## IconTexture: Interface\AddOns\HuaGuDuo\Media\HuaGuDuo.tga
+## OptionalDeps: LibCustomGlow-1.0
+## X-HGD-Flavor: Vanilla
+## X-HGD-APLPool: vanilla
+## X-HGD-BaseToc: HuaGuDuo.toc
+
+# [2026-12-29 M5 多 TOC(方案 §6)]: 本文件是该 flavor 的装载清单, 与 HuaGuDuo.toc(兜底超集)
+# 共享段逐行一致, 只在 APL 池段落按端裁剪 —— 客户端只挑一个 TOC 加载, 不会重复装载.
+# 改动规则: 新增/移动运行文件必须同时改 5 个 TOC, 否则 tools/check_toc.py 判失败.
+
+Core\Compat.lua
+Core\APLEnv.lua
+Libs\LibStub\LibStub.lua
+Libs\LibCustomGlow-1.0\LibCustomGlow-1.0.lua
+Core\Engine.lua
+Core\AuraQuery.lua
+Data\BossLibrary.lua
+Data\Mechanism.lua
+Data\BurstPolicy.lua
+APL\HGD_APLUtil.lua
+APL\HGD_HealerCore.lua
+
+# 经典旧世 1.15.9 — 20 专精, 池名 vanilla (仅本端加载; 其它端由各自 TOC 装自己的池)
+
+APL\vanilla\APL_AfflictionWarlock.lua
+APL\vanilla\APL_ArcaneMage.lua
+APL\vanilla\APL_ArmsWarrior.lua
+APL\vanilla\APL_BMHunter.lua
+APL\vanilla\APL_BalanceDruid.lua
+APL\vanilla\APL_CombatRogue.lua
+APL\vanilla\APL_DemoWarlock.lua
+APL\vanilla\APL_DestroWarlock.lua
+APL\vanilla\APL_ElementalShaman.lua
+APL\vanilla\APL_EnhancementShaman.lua
+APL\vanilla\APL_FeralDruid.lua
+APL\vanilla\APL_FireMage.lua
+APL\vanilla\APL_FrostMage.lua
+APL\vanilla\APL_FuryWarrior.lua
+APL\vanilla\APL_MarksmanHunter.lua
+APL\vanilla\APL_MutilateRogue.lua
+APL\vanilla\APL_RetPaladin.lua
+APL\vanilla\APL_ShadowPriest.lua
+APL\vanilla\APL_SubRogue.lua
+APL\vanilla\APL_SurvivalHunter.lua
+
+APL\APL_Loader.lua
+APL\APL_ImportDecode.lua
+APL\APL_Importer.lua
+Core\Executor.lua
+UI\HudModules.lua
+UI\Glow.lua
+UI\UI.lua
