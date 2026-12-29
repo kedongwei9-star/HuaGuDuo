@@ -7,7 +7,11 @@
 | 评审日期 | 2026-12-30 |
 | 评审角色 | 发布运维（只评审，**未**打 tag、**未**发版、**未**改业务代码） |
 | 权威源 | bundle `huaguduo-m5.bundle` → `ca6e745f8267f20dc52777cfa2fecdf6e4ace91c`（tree `7d1512e105b4cf1ae3d833639cc075a42120434e`） |
-| 评审结论 | **暂缓发布（No-Go）**：技术交付物本身全部可复现通过，但流程红线（质检未签字）与 3 项 P1 待办未关闭 |
+| 评审结论 | **暂缓发布（No-Go）**：P1/P2 已按 §九 完成整改，仅剩 **P0 质检签字** 未取得；未打 tag、未发布 |
+
+> **第二轮（2026-12-30 整改后复查）**：P1 三项、P2 三项已处理或转交，详见 §九。
+> 当前发布包已更新为 **5005 文件 / 11 568 920 字节 / `a976ab37…7cc8476b`**（含 `LICENSE` 与第三方声明），
+> 原 5003 文件包 `f780d779…888e24` 作废。
 
 ---
 
@@ -271,6 +275,9 @@ git revert --no-commit a6547ed 8231de8 61567c5 8ed2d60 7ee0b15 3063893
 
 ## 六、当前阻塞项
 
+> 下表是**第一轮**评审时的状态。第二轮整改已完成 P1/P2 大部分项，**逐项状态以 §九 为准**，
+> 本节保留原始记录以便追溯。
+
 | 级别 | 阻塞项 | 现状与依据 | 责任方 | 关闭条件 |
 | --- | --- | --- | --- | --- |
 | **P0** | **质检未签字，四端实机零验证** | `docs/release/compatibility-matrix.md` §3 四端六列全部为「未验证（M6）」；按发布规则「仅在质检签字后执行发布」，当前不具备发布授权 | 质检 | 四端实机验收单签字（加载无错、TOC 选取、切专精、木桩推荐、旧档迁移、HUD） |
@@ -310,6 +317,10 @@ python3 tools/check_voice.py /tmp/zx/HuaGuDuo
 bash runner/gates.sh /tmp/gate-out /tmp/hgd-rel   # 末行应为 总体 rc=0
 ```
 
+> 第二轮整改后，仓库根应切到 `release/5.0.0-readiness`（`ec0675a`），重打包读数为
+> 5005 文件 / 11 568 920 字节 / zip 8 702 888 字节 / `a976ab37…7cc8476b`；
+> 若打出 5003 或别的哈希，说明树不对（多半在 4.9.0 工作区或漏了整改提交）。
+
 ---
 
 ## 八、评审意见
@@ -317,3 +328,56 @@ bash runner/gates.sh /tmp/gate-out /tmp/hgd-rel   # 末行应为 总体 rc=0
 技术交付物这一层我没有找到任何必须打回的问题：文件数、五套 TOC、版本号、音频索引、SHA256 五项全部对得上，而且包能从 `ca6e745` 逐字节重现，回滚点与回滚包也都还站得住。
 
 **建议按 No-Go 处理，等 P0（质检签字）关闭、P1 三项（矩阵更新、许可证补齐、回滚文档哈希）处理完再动发布**。其中 P1 里真正影响用户的是 GPL 合规与三端无回滚包这两条——前者是法律面，后者是用户真出问题时会被误导向一个跑不起来的包。P2 的 BOM 问题不需要在发布前阻塞，但要写进四端实机验收单的第一项，让质检在 `/reload` 时专门盯一眼 Lua 报错。
+
+> 第二轮整改后：P1 三项已全部关闭，P2 已按指示记录并转交，**唯一剩下的发布阻塞仍是 P0**。整改明细见下节。
+
+---
+
+## 九、第二轮整改复查（2026-12-30）
+
+整改落在一个独立分支 `release/5.0.0-readiness`（基于 `ca6e745`），只有一个提交
+`ec0675a chore(release): 发布评审整改 —— 许可文件随包 + 兼容矩阵/回滚文档校正 + 发布说明`，
+改动 4 个文件 **全部是分发层与文档**：`tools/package.py`、`docs/release/compatibility-matrix.md`、
+`docs/release/m5-rollback-drill.md`、`docs/release/release-notes-5.0.0.md`（新增）。
+`Core/ APL/ UI/ Data/ Media/ Libs/` **零改动**——包内这 5003 个文件与 `ca6e745` 逐字节相同。
+整改补丁：[0001-release-5.0.0-readiness.patch](computer:///workspace/HuaGuDuo-43n3epau/release-5.0.0/0001-release-5.0.0-readiness.patch)。
+
+### 9.1 逐项状态
+
+| # | 要求 | 状态 | 证据 |
+| --- | --- | --- | --- |
+| 1 | 兼容矩阵更新为实测 43/50/53/57/134、UI 362/363，四端六列补实际状态 | **已修** | §1 最后一列改为 43/50/53/57/134 并注明构成与旧值来源；§2 表现层冒烟 15/0 → 362/363，另补「预置存档回归 365/366」「随包音频 4851/7.31 MB」两行；§3 四端六列改为 `未验证／离线✔` 分列标注，并声明"只能由质检签字"；§4 新增「Vanilla/TBC/Mists 无对应回滚包」一行 |
+| 2 | 白名单纳入 `LICENSE`、`THIRD_PARTY_NOTICES.md` 及必要许可文件，重打包给新数字 | **已修** | `package.py` 新增 `EXTRA_FILES`，`collect`/`verify`/MANIFEST 头三处同步，缺文件即判打包失败。新包：**5005 文件 / 11 568 920 字节原始 / 8 702 888 字节 zip / sha256 `a976ab37a0b40cc1ceb6773527fead4e03c19c8fbd9b0f0d637d452b7cc8476b`**；包内已含 `LICENSE`（GPL-3.0 全文）、`THIRD_PARTY_NOTICES.md`、`Libs/LibCustomGlow-1.0/LICENSE`（MIT，原本就在）；`package.py --verify`、`check_toc`、`check_voice` 全通过；`gates.sh` 12 组 `总体 rc=0` 且重打同哈希 |
+| 3 | 回滚文档哈希更新到实际包；补三端回滚方案与风险 | **已修** | §2.5 新增「包哈希沿革」：`64ed5cf5…`→`5d670ee4…`→`f780d779…888e24`（评审对象，因合规缺口作废）→`a976ab37…7cc8476b`（当前）；§3.3 新增三端回滚表（L1 删四个 flavor TOC 回落兜底 / L2 关开关 / L4 卸载 / "回滚到 4.9.0"不可行）并给出对外口径原文；§4 结论补一行 |
+| 4 | 发布说明写清必须从 `ca6e745` 打包、tag 只在 bundle 内、门禁 #8 是跳过 | **已修** | 新增 [release-notes-5.0.0.md](computer:///workspace/HuaGuDuo-43n3epau/release-5.0.0/docs/release/release-notes-5.0.0.md)：§2 构建纪律（含"禁止从 4.9.0 工作区打包"与哈希自检命令）、§3 tag/远端现状表、§4 门禁口径（明写 #8 未执行、四端实机零验证）、§6 分端回滚、§8 发布前清单 |
+| 5 | `Executor.lua` BOM 与 `tools/__pycache__` 只记录、交开发/主线 | **已记录（按指示未改）** | 写入 `release-notes-5.0.0.md` §7 已知问题表 + 矩阵 §3 Vanilla/TBC 两格备注；本轮提交**未触碰** `Core/Executor.lua`，也**未删改** `tools/__pycache__/*.pyc`（提交时已把误入的 `.pyc` 从改动中剔除，`git diff --name-only ca6e745..HEAD` 仅 4 个文件） |
+
+### 9.2 仍阻塞 / 未关闭
+
+| 级别 | 项 | 状态 | 说明 |
+| --- | --- | --- | --- |
+| **P0** | 质检未签字、四端实机零验证 | **仍阻塞** | 与第一轮相同。没有任何实机证据可以替代，发布运维不能代签 |
+| P2 | 门禁 #8（Node 静态 API）跳过 | **仍跳过** | 事实库 `docs/qa/api_factbase/api_facts.json` 不入库，本轮不伪造；已在发布说明里定性为"未执行" |
+| P2 | 远端未推送、tag 仅在 bundle 内 | **仍未做** | 属发布动作且本机无远端凭据，需在质检签字后的发布流程里执行 |
+| P2 | `Executor.lua` BOM / `__pycache__` 入库 | **已转交** | 按本轮指示不动业务文件，交由开发/主线清理 |
+| 观察 | 包体积从 8.29 MB 升到 8.30 MB | 正常 | 红线 12 MB；音频仍 7.31/8 MB，余量 0.69 MB |
+
+### 9.3 需要拍板的一个决定
+
+改白名单必然改包哈希：**`f780d779…888e24`（5003 文件）已作废，现行包是 `a976ab37…7cc8476b`（5005 文件）**。
+
+- 若接受"许可文件随包"→ 直接以新包为准，`v5.0.0` tag 应在质检签字后指向整改提交（或另打 `v5.0.0` 说明含分发层整改）。
+- 若坚持发 5003 文件的原包 → 需要回退 `tools/package.py` 那部分改动，许可证只能放在分发页；届时合规风险仍在，需要有人明确承担。
+
+### 9.4 交付物
+
+| 文件 | 说明 |
+| --- | --- |
+| [HuaGuDuo-5.0.0.zip](computer:///workspace/HuaGuDuo-43n3epau/release-5.0.0/HuaGuDuo-5.0.0.zip) | 整改后安装包，5005 文件 / 8 702 888 字节 / `a976ab37…` |
+| [HuaGuDuo-5.0.0.zip.sha256](computer:///workspace/HuaGuDuo-43n3epau/release-5.0.0/HuaGuDuo-5.0.0.zip.sha256) | 包自身哈希 |
+| [SHA256SUMS](computer:///workspace/HuaGuDuo-43n3epau/release-5.0.0/HuaGuDuo-5.0.0-SHA256SUMS.txt) / [MD5SUMS](computer:///workspace/HuaGuDuo-43n3epau/release-5.0.0/HuaGuDuo-5.0.0-MD5SUMS.txt) / [MANIFEST](computer:///workspace/HuaGuDuo-43n3epau/release-5.0.0/HuaGuDuo-5.0.0-MANIFEST.txt) | 5005 行逐文件清单，`sha256sum -c` 可直接校验 |
+| [整改补丁](computer:///workspace/HuaGuDuo-43n3epau/release-5.0.0/0001-release-5.0.0-readiness.patch) | `git am` 可应用到 `ca6e745` |
+| [矩阵](computer:///workspace/HuaGuDuo-43n3epau/release-5.0.0/docs/release/compatibility-matrix.md) / [回滚演练](computer:///workspace/HuaGuDuo-43n3epau/release-5.0.0/docs/release/m5-rollback-drill.md) / [发布说明](computer:///workspace/HuaGuDuo-43n3epau/release-5.0.0/docs/release/release-notes-5.0.0.md) | 整改后文档的独立副本（便于直接阅读） |
+
+> `release-5.0.0/` 内的 `.zip` 被仓库 `.gitignore` 的 `*.zip` 规则排除，不会进版本库；
+> 三份 `.txt` 清单与补丁是构建产物，未提交（补丁本身已在 `release/5.0.0-readiness` 分支的提交 `ec0675a` 内）。
