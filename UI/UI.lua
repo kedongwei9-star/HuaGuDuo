@@ -853,10 +853,22 @@ cooldown:EnableMouse(false)
 --   悬停 = 提示当前模式/操作/锁定状态
 --   拖动 = 与主面板同一套规则(db.lockPos 锁定时不可拖, 战斗中不可拖, 脱战后补做收尾),
 --          松手吸附到最近的屏幕角落并记忆(db.hudCorner)
--- 角标自身只有一块深色底+当前模式字符, 无边框/雕花/第二个按钮]
-local BADGE_SIZE = 20
+-- 角标自身只有一块深色底+当前模式字符+指向屏幕内侧的箭头, 无边框/雕花/第二个按钮]
+local BADGE_SIZE = 28
 local badgeNames = { single = "单体", aoe = "AOE", smart = "智能" }
 local badgeChars = { single = "单", aoe = "群", smart = "智" }
+--[2026-12-29 角标朝向修正(用户明确要求"角标朝屏幕内侧"): 原实现只让模式字符朝内偏1px, 指向不够明确.
+-- 改为在内侧画一条明确的斜向实心箭头, apex 指向屏幕中心, 四角镜像; 仍只有一个按钮, 不新增素材/设置项.
+-- 客户端没有纹理旋转(3.3.5 无 Texture:SetRotation), 箭头用4条逐级收窄、对角错位的色块拼出三角]
+local BADGE_ARROW_DIR = {
+TOPLEFT = "BOTTOMRIGHT", TOPRIGHT = "BOTTOMLEFT",
+BOTTOMLEFT = "TOPRIGHT", BOTTOMRIGHT = "TOPLEFT",
+}
+--[t=色块中心距角标中心的轴向距离(px), w=该行宽度(px): 越靠内侧越窄, 形成指向内侧的三角]
+local BADGE_ARROW_ROWS = {
+{ t = 9, w = 7 }, { t = 7, w = 5 }, { t = 5, w = 3 }, { t = 3, w = 1 },
+}
+local BADGE_ARROW_APEX = 10
 --[模式配色沿用原主面板口径: 单体=冷蓝银, AOE=暖琥珀, 智能=薄荷青]
 local function modeColor()
 local m = db.targetMode or "smart"
@@ -888,25 +900,54 @@ local badgeBg = badge:CreateTexture(nil, "BACKGROUND")
 badgeBg:SetAllPoints(badge)
 badgeBg:SetTexture(WHITE)
 badgeBg:SetVertexColor(0.08, 0.09, 0.12, 0.85)
+local badgeArrowTex = {}
+for i = 1, #BADGE_ARROW_ROWS do
+local tex = badge:CreateTexture(nil, "ARTWORK")
+tex:SetTexture(WHITE)
+badgeArrowTex[i] = tex
+end
 local badgeLabel = badge:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
 badgeLabel:SetShadowColor(0, 0, 0, 0.85)
 badgeLabel:SetShadowOffset(1, -1)
+--[模式配色沿用原主面板口径: 单体=冷蓝银, AOE=暖琥珀, 智能=薄荷青; 字符与箭头同一色, 不加装饰色]
+local function refreshBadgeColor()
+local r, g, b = cv(modeColor())
+badgeLabel:SetTextColor(r, g, b)
+for i = 1, #badgeArrowTex do badgeArrowTex[i]:SetVertexColor(r, g, b) end
+end
 local function updateModeBadge()
 badgeLabel:SetText(badgeChars[db.targetMode or "smart"] or "?")
-badgeLabel:SetTextColor(cv(modeColor()))
+refreshBadgeColor()
 end
 UI.updateModeBadge = updateModeBadge
-UI.skinWidgets[#UI.skinWidgets + 1] = { apply = function() badgeLabel:SetTextColor(cv(modeColor())) end }
---角标锚点: 贴屏幕四角之一; 整块压在屏幕边缘内侧, 可读字符再朝屏幕内侧偏1px(视觉朝内)
+UI.skinWidgets[#UI.skinWidgets + 1] = { apply = refreshBadgeColor }
+--[角标锚点: 贴屏幕四角之一, 整块压在屏幕边缘内侧; (sx,sy) 是"朝屏幕内侧"的单位方向.
+-- 模式字符朝外侧让位, 箭头(连同 apex)指向内侧——默认右下角时箭头指左上, 其余三角按 sx/sy 镜像]
 local function applyBadgeCorner()
 local corner = HUD_CORNERS[db.hudCorner] and db.hudCorner or "BOTTOMRIGHT"
 db.hudCorner = corner
 local onRight = corner:find("RIGHT") ~= nil
 local onTop = corner:find("TOP") ~= nil
+local sx = onRight and -1 or 1
+local sy = onTop and -1 or 1
 badge:ClearAllPoints()
 badge:SetPoint(corner, UIParent, corner, onRight and -2 or 2, onTop and -2 or 2)
 badgeLabel:ClearAllPoints()
-badgeLabel:SetPoint("CENTER", badge, "CENTER", onRight and -1 or 1, onTop and -1 or 1)
+badgeLabel:SetPoint("CENTER", badge, "CENTER", -sx * 5, -sy * 5)
+for i, row in ipairs(BADGE_ARROW_ROWS) do
+local tex = badgeArrowTex[i]
+tex:ClearAllPoints()
+tex:SetSize(row.w, 2)
+tex:SetPoint("CENTER", badge, "CENTER", sx * row.t, sy * row.t)
+end
+--[朝向审计口: 冒烟按四个角落逐一断言 dir/apex 确实指向屏幕内侧(不依赖像素)]
+UI.badgeArrow = {
+corner = corner,
+dir = BADGE_ARROW_DIR[corner],
+sx = sx, sy = sy,
+apex = { x = sx * BADGE_ARROW_APEX, y = sy * BADGE_ARROW_APEX },
+rows = BADGE_ARROW_ROWS,
+}
 end
 UI.applyBadgeCorner = applyBadgeCorner
 local function snapBadgeCorner()

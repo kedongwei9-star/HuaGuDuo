@@ -762,6 +762,41 @@ if badge then
 	ok(okc, "角标锚点按记忆角落重算无报错" .. (okc and "" or (": " .. tostring(e))))
 end
 
+-- 7.1.1 角标朝向: 箭头必须指向屏幕内侧, 四个角落逐一镜像
+local BADGE_DIR = {
+	TOPLEFT = "BOTTOMRIGHT", TOPRIGHT = "BOTTOMLEFT",
+	BOTTOMLEFT = "TOPRIGHT", BOTTOMRIGHT = "TOPLEFT",
+}
+local BADGE_INWARD = {
+	TOPLEFT = { 1, -1 }, TOPRIGHT = { -1, -1 }, BOTTOMLEFT = { 1, 1 }, BOTTOMRIGHT = { -1, 1 },
+}
+if ui.applyBadgeCorner then
+	for _, c in ipairs({ "TOPLEFT", "TOPRIGHT", "BOTTOMLEFT", "BOTTOMRIGHT" }) do
+		gdb.hudCorner = c
+		local okc, e = pcall(ui.applyBadgeCorner)
+		local a = ui.badgeArrow
+		ok(okc and a ~= nil, "角标朝向: " .. c .. " 锚点重算并导出朝向" .. (okc and "" or (": " .. tostring(e))))
+		if a then
+			local ix, iy = BADGE_INWARD[c][1], BADGE_INWARD[c][2]
+			ok(a.corner == c and a.dir == BADGE_DIR[c],
+				string.format("角标朝向: %s 箭头指向 %s(屏幕内侧)", c, BADGE_DIR[c]))
+			ok(a.sx == ix and a.sy == iy,
+				string.format("角标朝向: %s 内侧方向符号 (%d,%d)", c, ix, iy))
+			ok(a.apex.x * ix > 0 and a.apex.y * iy > 0,
+				string.format("角标朝向: %s 箭头 apex(%d,%d) 落在屏幕内侧象限", c, a.apex.x, a.apex.y))
+			local shrinking, inward = true, true
+			for i = 2, #a.rows do
+				if a.rows[i].w >= a.rows[i - 1].w then shrinking = false end
+				if a.rows[i].t >= a.rows[i - 1].t then inward = false end
+			end
+			ok(shrinking and inward, "角标朝向: " .. c .. " 箭头逐级收窄并沿对角线指向内侧")
+		end
+	end
+	gdb.hudCorner = "BOTTOMRIGHT"
+	ui.applyBadgeCorner()
+	ok(ui.badgeArrow and ui.badgeArrow.dir == "TOPLEFT", "角标默认右下角时箭头指左上(默认朝向)")
+end
+
 -- 7.2 装饰元素不存在: 无蚀刻边框/镶嵌底座贴图, 无 BACKGROUND 层底纹/描边
 local function walkRegions(w, fn)
 	for _, c in ipairs(w._children or {}) do
