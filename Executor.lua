@@ -749,28 +749,9 @@ end
 local maskIds, maskNames = {}, {}
 local maskHas = false
 local maskEpoch = -1
-local maskPrevGSC
---[2026-11-06 切换提速: 包装函数读"当前生效"的屏蔽指针, 以便为单次求值追加临时屏蔽(见withCastOffMask的extra)]
-local maskIdsCur, maskNamesCur = maskIds, maskNames
-local maskNameById = {}
-local function maskedGetSpellCooldown(spell)
-local id = tonumber(spell)
-if id then
-if maskIdsCur[id] then return GetTime(), 999, 1 end
---[2026-11-16 重编号/不同rank: 屏蔽表(技能开关/施放后0.9s防重荐)按"APL原ID+技能名"建立,
--- APL用原ID查询时本可命中; 但施放事件上报的是已学ID, 只按数字对会在该窗口内再次推荐同一技能
--- (点击被GCD吞掉=按了没反应). 数字未命中时按技能名再核一次(名称稳定, memo 后零额外开销)]
-local nm = maskNameById[id]
-if nm == nil then
-nm = GetSpellInfo(id) or false
-maskNameById[id] = nm
-end
-if nm and maskNamesCur[nm] then return GetTime(), 999, 1 end
-elseif type(spell) == "string" and maskNamesCur[spell] then
-return GetTime(), 999, 1
-end
-return maskPrevGSC(spell)
-end
+--[M2: 原"自己接管 _G.GetSpellCooldown"的包装(maskPrevGSC/maskIdsCur/maskNameById/maskedGetSpellCooldown)
+-- 已整体收敛到 Core/Compat.WithCooldownMask: 版本差异(有/无旧全局)只留在兼容层,
+-- 且无旧全局的现代端不再被凭空创建同名全局(taint 风险)]
 
 local function buildCastOffMask()
 local a, d = APL, _G.HuaGuDuoDB
@@ -795,10 +776,10 @@ if id then
 local rid = (id > 0 and id < 8000000 and Engine.resolveID) and Engine.resolveID(id) or nil
 maskIds[id] = true
 if rid then maskIds[rid] = true end
-local nm = GetSpellInfo(id)
+local nm = Compat.SpellName(id)
 if type(nm) == "string" and nm ~= "" then maskNames[nm] = true end
 if rid then
-local nm2 = GetSpellInfo(rid)
+local nm2 = Compat.SpellName(rid)
 if type(nm2) == "string" and nm2 ~= "" then maskNames[nm2] = true end
 end
 n = n + 1
@@ -827,7 +808,7 @@ if names then for k in pairs(names) do n2[k] = true end end
 if extra then
 for k in pairs(extra) do
 m[k] = true
-local nm = GetSpellInfo(k)
+local nm = Compat.SpellName(k)
 if type(nm) == "string" and nm ~= "" then n2[nm] = true end
 end
 end
@@ -837,12 +818,10 @@ end
 if not ids then return pcall(fn) end
 local prevMask = HGD_castOffMask
 HGD_castOffMask = ids
-maskIdsCur, maskNamesCur = ids, names or maskNames
-maskPrevGSC = GetSpellCooldown
-GetSpellCooldown = maskedGetSpellCooldown
-local ok, res = pcall(fn)
-GetSpellCooldown = maskPrevGSC
-maskIdsCur, maskNamesCur = maskIds, maskNames
+--[M2: 求值期屏蔽交给 Compat.WithCooldownMask——旧内核端由兼容层临时接管全局 GetSpellCooldown
+-- 并在退出时无条件恢复; 现代命名空间端只保证 Compat.SpellCooldown 命中(不再向 _G 写同名函数)。
+-- 返回语义不变: (ok, res), 内部异常照旧向上抛给本层 pcall]
+local ok, res = pcall(Compat.WithCooldownMask, ids, names, fn)
 HGD_castOffMask = prevMask
 return ok, res
 end
@@ -1702,7 +1681,7 @@ end
 -- 改为与GCD探针61304比对"起止是否同一次GCD": 是则视为该技能自身无CD, 否则按真实CD判定]
 local function isGcdPair(s, d)
 if not s or not d or s <= 0 or d <= 0 then return false end
-local gs, gd = GetSpellCooldown(61304)
+local gs, gd = Compat.SpellCooldown(61304)
 if gs and gs > 0 and gd and gd > 0 then
 local grem = gs + gd - GetTime()
 local rem = s + d - GetTime()
@@ -1759,7 +1738,7 @@ local cd = 0
 -- 表现就是"HUD亮着月火术, 不管读不读条按下去都没反应", 且只有原ID≠已学ID的技能复现.
 -- 现在与其它技能完全同口径: 直接用已学ID查冷却, GCD探针对比(isGcdPair)照常过滤;
 -- 兜底路径再按"剩余量≈GCD剩余"补一次过滤, 避免同名/解析路径把这个客户端缺陷带回来]
-local rawS, rawD = GetSpellCooldown(resID)
+local rawS, rawD = Compat.SpellCooldown(resID)
 if rawS and rawS > 0 and rawD and rawD > 0 then
 --[GCD期客户端返回的是GCD本身: 与探针同一次GCD时视为技能自身无CD(瞬发proc不再被误拒)]
 if not isGcdPair(rawS, rawD) then cd = rawS + rawD - GetTime() end
@@ -1774,7 +1753,7 @@ local g = (Engine.getGCD and Engine.getGCD()) or 0
 if g > 0.05 and math.abs(cd - g) <= 0.25 then
 cd = 0
 else
-local gs, gd = GetSpellCooldown(61304)
+local gs, gd = Compat.SpellCooldown(61304)
 if gs and gd and gs > 0 and gd > 0 then
 local gcdRemain = gs + gd - GetTime()
 if gcdRemain > 0 and gcdRemain <= 2 and math.abs(cd - gcdRemain) < 0.15 then cd = 0 end
@@ -1809,7 +1788,7 @@ end
 --[2026-11-12 零失败: 按名再查一次CD. 部分技能(如元素萨60043/猫德48566)APL行ID与
 -- 客户端实际施放ID/重编号ID不一致, 只查行ID会漏报冷却; 名称查询与点击路径同源]
 if nm then
-local ns, nd = GetSpellCooldown(nm)
+local ns, nd = Compat.SpellCooldown(nm)
 if ns and ns > 0 and nd and nd > 0 and not isGcdPair(ns, nd) and (ns + nd - GetTime()) > 0.2 then
 local charges = Compat and Compat.SpellCharges(nm)
 if not (charges and charges > 0) then Executor._rcWhy = "cdname:" .. string.format("%.2f", ns + nd - GetTime()) return false end
@@ -2025,9 +2004,9 @@ if not castID and Engine.resolveIDByName then castID = Engine.resolveIDByName(fi
 -- 按"GCD结束后还剩多少CD"比较 HGD_cdOf 同一口径, <=0.45s 视为可在排队窗口内放出.]
 do
 local rem = 0
-local cS, cD = GetSpellCooldown(castID or firstNm)
+local cS, cD = Compat.SpellCooldown(castID or firstNm)
 if cS and cD and cD > 0 and not isGcdPair(cS, cD) then rem = cS + cD - GetTime() end
-local nS, nD = GetSpellCooldown(firstNm)
+local nS, nD = Compat.SpellCooldown(firstNm)
 if nS and nD and nD > 0 and not isGcdPair(nS, nD) then
 local nrem = nS + nD - GetTime()
 if nrem > rem then rem = nrem end
@@ -2232,10 +2211,10 @@ return nil
 end
 if id <= 0 or id >= 8000000 or id == 6603 then return nil end
 if Engine.isOffGCD and Engine.isOffGCD(id) then return nil end
-local _, _, _, ct = GetSpellInfo(id)
-if ct and ct > 0 then return nil end
+local ct = Compat.SpellCastTime(id)
+if ct > 0 then return nil end
 --[客户端已经上报该技能自身CD时不必掺和: APL 的 cd() 自然会让它落选]
-local st = GetSpellCooldown(id)
+local st = Compat.SpellCooldown(id)
 if st and st > 0 then
 Executor._justCastID = nil
 return nil
