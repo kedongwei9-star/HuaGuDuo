@@ -43,6 +43,10 @@
 
 发布时以该分支 HEAD（而非 `ca6e745`）打包，并在 tag 说明里写明包含这次分发层整改。
 
+> **已拍板（2026-12-30）**：保留 5005 文件的新包，**许可证必须在包内，不把合规风险外置**；
+> 旧的 5003 文件包 `f780d779…888e24` **作废**，不得再分发、不得作为回滚源。
+> 登记见 §9，主线合并说明见 `docs/release/mainline-merge-note-5.0.0.md`。
+
 ## 3. Tag 与远端
 
 | 项 | 现状 | 发布前必须做 |
@@ -108,3 +112,50 @@
 - [ ] 推送分支与 tag，核对远端指向
 - [ ] 发布文案如实标注：门禁 #8 未执行、三端无回滚包
 - [ ] 回滚值班就绪（§6 四级动作）
+
+## 9. 发布登记（Release Register）
+
+**状态：挂起（HOLD）** —— 等 M6 质检签字。签字前不发布、不打 tag、不推远端。
+
+### 9.1 现行发布物（唯一有效）
+
+| 项 | 登记值 |
+| --- | --- |
+| 版本 / 包名 | 5.0.0 / `HuaGuDuo-5.0.0.zip` |
+| 文件数 | **5005** |
+| 解压原始字节 | **11 568 920** |
+| zip 字节 | **8 702 888**（8.30 MB，红线 12 MB） |
+| SHA256 | **`a976ab37a0b40cc1ceb6773527fead4e03c19c8fbd9b0f0d637d452b7cc8476b`** |
+| 随包音频 | 4851 mp3 / 7 670 088 字节（7.31 MB，红线 8 MB） |
+| 包内许可文件 | `LICENSE`（GPL-3.0 全文）、`THIRD_PARTY_NOTICES.md`、`Libs/LibCustomGlow-1.0/LICENSE`（MIT） |
+| 构建来源 | 分支 `release/5.0.0-readiness`（基线 `ca6e745f8267f20dc52777cfa2fecdf6e4ace91c`） |
+| 登记时间 | 2026-12-30 |
+
+### 9.2 作废登记
+
+| 包 | 文件数 | SHA256 | 作废原因 | 处置 |
+| --- | --- | --- | --- | --- |
+| `HuaGuDuo-5.0.0.zip`（评审前） | 5003 | `f780d779b26a66c735adebc3ecb39c755ab5d7c757fd53ab1bbe581e0d888e24` | 白名单未收 `LICENSE` 与第三方声明，GPL-3.0 分发要求不满足 | **作废**：不得分发、不得作为回滚源、不得再引用其哈希 |
+| `HuaGuDuo-5.0.0.zip`（`41ce196` 重建） | 5003 | `5d670ee4…8117f4` | 同上前身版本，已被后续提交超越 | 作废 |
+| M5 演练包 | — | `64ed5cf5…33ee30a` | 历史演练读数 | 作废 |
+
+### 9.3 整改补丁登记
+
+| 项 | 登记值 |
+| --- | --- |
+| 补丁文件 | `release-5.0.0/0001-release-5.0.0-readiness.patch`（交接包内，`git format-patch` 单提交） |
+| **适用基线** | **`ca6e745f8267f20dc52777cfa2fecdf6e4ace91c`**（`v5.0.0` 指向，tree `7d1512e1…20434e`） |
+| 产出分支 | `release/5.0.0-readiness`（唯一提交，未推送） |
+| 改动面 | `tools/package.py`、`docs/release/compatibility-matrix.md`、`docs/release/m5-rollback-drill.md`、`docs/release/release-notes-5.0.0.md`、`docs/release/mainline-merge-note-5.0.0.md` |
+| 业务代码 | **零改动**（`Core/ APL/ UI/ Data/ Media/ Libs/` 与 `ca6e745` 逐字节相同） |
+| 验证 | 打补丁后重打包 = `a976ab37…7cc8476b`；`package.py --verify`、`check_toc`、`check_voice` 通过；`runner/gates.sh` 12 组 `rc=0` |
+| 主线合并 | 见 `docs/release/mainline-merge-note-5.0.0.md`（路径、基线、应用命令、预期读数） |
+
+### 9.4 挂起原因与放行条件
+
+| 项 | 内容 |
+| --- | --- |
+| 挂起原因 | **P0：M6 质检未签字**，四端实机验收（`compatibility-matrix.md` §3）六列全为"未验证" |
+| 放行条件 | 质检对四端签字 → 执行 §8 清单 → 推送分支与 tag → 按 §9.1 公示哈希 |
+| 挂起期间允许的动作 | 合并补丁到主线、继续修业务代码、跑离线门禁 |
+| 挂起期间禁止的动作 | 对外分发任一包、打/移动 `v5.0.0` tag、引用作废包哈希 |
