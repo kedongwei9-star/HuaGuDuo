@@ -872,6 +872,8 @@ local BADGE_ARROW_ROWS = {
 { t = 9, w = 7 }, { t = 7, w = 5 }, { t = 5, w = 3 }, { t = 3, w = 1 },
 }
 local BADGE_ARROW_APEX = 10
+--[前向声明: 角标拖动脚本在渐隐状态机之前定义, 需要提前拿到 hover 控制入口]
+local setHudHover, refreshHudHover
 --[模式配色沿用原主面板口径: 单体=冷蓝银, AOE=暖琥珀, 智能=薄荷青]
 local function modeColor()
 local m = db.targetMode or "smart"
@@ -963,10 +965,12 @@ applyBadgeCorner()
 end
 badge:SetScript("OnDragStart", function(self)
 if InCombatLockdown() or db.lockPos then return end
+setHudHover(true)
 self:StartMoving()
 end)
 badge:SetScript("OnDragStop", function(self)
 runOutOfCombat(snapBadgeCorner)
+refreshHudHover()
 end)
 badge:SetScript("OnClick", function(_, btn)
 if btn == "LeftButton" then
@@ -1014,7 +1018,7 @@ if db.hudFade == false then return 1 end
 if InCombatLockdown() then return 1 end
 return hudHover and 1 or 0
 end
-local function setHudHover(v)
+setHudHover = function(v)
 hudHover = v and true or false
 end
 local function stepHudFade(dt)
@@ -1037,8 +1041,15 @@ enabled = db.hudFade ~= false,
 combat = InCombatLockdown() and true or false,
 }
 end
+--[拖动期间强制视为 hover(面板/角标被鼠标抓住时不能淡出); 松手后按鼠标实际位置复位]
+refreshHudHover = function()
+local over = false
+if panel.IsMouseOver and panel:IsMouseOver() then over = true end
+if badge.IsMouseOver and badge:IsMouseOver() then over = true end
+setHudHover(over)
+end
 --[对外审计口: 冒烟直接驱动 hover/插值/战斗态, 不依赖真实鼠标或战斗]
-UI.hudFade = { state = hudFadeState, tick = stepHudFade, setHover = setHudHover }
+UI.hudFade = { state = hudFadeState, tick = stepHudFade, setHover = setHudHover, refreshHover = refreshHudHover }
 panel:HookScript("OnEnter", function() setHudHover(true) end)
 panel:HookScript("OnLeave", function() setHudHover(false) end)
 badge:HookScript("OnEnter", function() setHudHover(true) end)
@@ -1137,10 +1148,12 @@ runOutOfCombat(applyDragStop)
 end
 panel:SetScript("OnDragStart", function(self)
 if InCombatLockdown() or db.lockPos then return end
+setHudHover(true)
 self:StartMoving()
 end)
 panel:SetScript("OnDragStop", function(self)
 deferDragStop()
+refreshHudHover()
 end)
 panel:SetScript("OnMouseUp", function(self, b)
 if b == "RightButton" then
