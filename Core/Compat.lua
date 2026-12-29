@@ -827,7 +827,10 @@ local Media = {
 		HGD_Header = true,
 		HGD_HudFrame = true,
 		HGD_Owl = true,
-		HGD_Panel = true,
+		--[M4 2026-12-29 冗余素材清理: HGD_Panel(512KB, 占贴图总量 24%) 自 2026-11 弃用后
+		--全仓无 SetTexture 引用(UI 注释: "原 HGD_Panel 整张拉伸会导致边框粗细随窗口高度变形,
+		--且烘死的暖棕底色与冷银皮肤冲突"), 已删除文件并从此清单注销; 浮雕风格由九宫格
+		--HGD_WinFrame/HGD_HudFrame 承担, 不受影响]
 		HGD_Seal = true,
 		HGD_Socket = true,
 		HGD_Stone = true,
