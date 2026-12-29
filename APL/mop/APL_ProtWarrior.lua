@@ -53,6 +53,9 @@ local A = {
   LastStand      = 12975,
   Demoralizing   = 1160,
   Commanding     = 469,
+  --[2026-12-30 APL审计: 雷霆一击在 MoP 施加的是"弱化打击"(Weakened Blows 115798, 物理伤害-10%),
+  -- 不是挫志怒吼(1160). 原实现用 A.Demoralizing 判雷霆, 单体目标永远"没这个debuff" → 每拍重推雷霆.
+  ThunderClap    = 115798,
 }
 
 local actionList = {
@@ -145,7 +148,7 @@ local function APLCallback_ProtWarrior()
   if U.ready(S.Revenge) and U.usable(S.Revenge) then return S.Revenge end
 
   -- 9) 雷霆一击: 维持减攻速debuff; 3+目标群体仇恨
-  local tcDebuff = U.debuff(A.Demoralizing)
+  local tcDebuff = U.debuff(A.ThunderClap)
   if (tcDebuff <= 0 or aoe >= AOE_CLEAVE) and U.ready(S.ThunderClap) then return S.ThunderClap end
 
   -- 10) 多目标 3+: 冲击波(天赋) -> 顺劈斩
