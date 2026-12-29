@@ -102,7 +102,7 @@ local function newWidget(kind, name)
 		_kind = kind or "Frame",
 		_name = name,
 		_w = 58, _h = 58, _alpha = 1, _scale = 1, _shown = true,
-		_text = "", _scripts = {}, _events = {},
+		_text = "", _scripts = {}, _events = {}, _children = {}, _tex = nil, _layer = nil,
 	}
 	ALL[#ALL + 1] = w
 	local methods = {}
@@ -161,9 +161,10 @@ local function newWidget(kind, name)
 			local setter = setters[k]
 			if setter ~= nil then
 				local fn = function(self, v, h)
-					if setter == "SetSize" then self._w, self._h = v or 58, h or 58
-					elseif setter == "Show" then self._shown = true
-					elseif setter == "Hide" then self._shown = false
+					--[Show/Hide 按方法名判定: setters 表里两者都映射到 _shown, 不能靠值区分]
+					if k == "SetSize" then self._w, self._h = v or 58, h or 58
+					elseif k == "Show" then self._shown = true
+					elseif k == "Hide" then self._shown = false
 					elseif v ~= nil then self[setter] = v end
 					return self
 				end
@@ -190,11 +191,17 @@ local function newWidget(kind, name)
 			if k == "GetScript" then
 				return function(self, ev) return self._scripts[ev] end
 			end
+			if k == "SetTexture" then
+				--[记录贴图路径: 供"装饰元素不存在"断言遍历 HUD 子控件]
+				return function(self, tex) self._tex = tex return self end
+			end
 			if k == "CreateTexture" or k == "CreateFontString" or k == "CreateAnimationGroup"
 				or k == "CreateMaskTexture" or k == "CreateLine" then
 				return function(self, name, layer, template)
 					local child = newWidget(k == "CreateFontString" and "FontString" or "Texture", name)
 					child._parent = self
+					child._layer = layer
+					self._children[#self._children + 1] = child
 					return child
 				end
 			end
@@ -202,6 +209,7 @@ local function newWidget(kind, name)
 				return function(self, ftype, fname, template)
 					local child = newWidget(ftype, fname)
 					child._parent = self
+					self._children[#self._children + 1] = child
 					if fname then _G[fname] = child end
 					return child
 				end
@@ -372,6 +380,11 @@ function T.setup()
 	UIParent._w, UIParent._h = 1920, 1080
 	WorldFrame = newWidget("Frame", "WorldFrame")
 	GameTooltip = newWidget("Frame", "GameTooltip")
+	--[提示框记录: 供"悬停提示"断言读取实际 AddLine 内容(SetOwner 时清空, 与客户端同构)]
+	GameTooltip._lines = {}
+	GameTooltip.SetOwner = function(self, owner, anchor) self._owner, self._anchor = owner, anchor self._lines = {} return self end
+	GameTooltip.ClearLines = function(self) self._lines = {} return self end
+	GameTooltip.AddLine = function(self, text) self._lines[#self._lines + 1] = tostring(text) return self end
 	GameFontNormal = newWidget("Font", "GameFontNormal")
 	GameFontNormalSmall = newWidget("Font", "GameFontNormalSmall")
 	GameFontHighlight = newWidget("Font", "GameFontHighlight")
@@ -412,7 +425,7 @@ T.setup()
 -- 本模式下的断言会直接失败; 同时预置旧版残留键(alpha/showHealth/showPower/showMarquee),
 -- 校验迁移清理只清废弃键、不波及其它设置。]
 local SEED_FALSE = {
-	"enabled", "showCD", "showName", "showBorder", "dimCooldown",
+	"enabled", "showCD", "dimCooldown",
 	"autoRacial", "autoTrinket", "autoPotion", "showIcon",
 	"useDirectDispatch",
 }
@@ -425,6 +438,10 @@ if seeded then
 		keybind = "F8", scale = 1.0, lockPos = false, throttleInterval = 0,
 		alpha = 0.35,                 -- 旧「资源条轨道」键(本次随血条/蓝条/跑马灯删除)
 		hud = { modules = { ["hud.health"] = false, ["hud.power"] = false, ["hud.marquee"] = false } },
+		--[HUD 最小化删除的装饰性开关(旧存档可能仍在)+ 非法角名: 都应在加载/重载时被清理/校正]
+		showName = false,
+		showBorder = false,
+		hudCorner = "NOT_A_CORNER",
 	}
 	for _, k in ipairs(SEED_FALSE) do sv[k] = false end
 	_G.HuaGuDuoDB = sv
@@ -522,9 +539,11 @@ end
 -- 斜杠命令: 注册名不固定, 遍历 SlashCmdList 找本插件的执行体(全局名/HuaGuDuo 前缀无法判定时全跑一遍)
 local cmds = 0
 local seen = {}
+local slashFn
 for name, fn in pairs(SlashCmdList or {}) do
 	if type(fn) == "function" and not seen[fn] then
 		seen[fn] = true
+		slashFn = slashFn or fn
 		for _, sub in ipairs({ "", "diag", "status", "test", "cd" }) do
 			local okc, e = pcall(fn, sub)
 			if not okc then err("斜杠命令 " .. tostring(name) .. " [" .. sub .. "] 报错: " .. tostring(e)) end
@@ -557,7 +576,7 @@ end
 -- ============================================================
 local gdb = _G.HuaGuDuoDB or {}
 local DEFAULTS_TRUE = {
-	"enabled", "showCD", "showName", "showBorder", "dimCooldown",
+	"enabled", "showCD", "dimCooldown",
 	"autoBurst", "autoRacial", "autoTrinket", "autoPotion", "showIcon",
 }
 
@@ -579,6 +598,15 @@ if _G.HuaGuDuo.UI and type(_G.HuaGuDuo.UI.applyDefaults) == "function" then
 	for _, k in ipairs(DEFAULTS_TRUE) do ok(u[k] == true, "applyDefaults 缺省补 true: " .. k) end
 	ok(u.throttleInterval == 0 and u.scale == 1.0 and u.keybind == "F8", "applyDefaults 缺省补数值/键位不变")
 	ok(u.alpha == nil, "applyDefaults 不再写入 alpha(资源条轨道)键")
+	--[HUD 最小化: 装饰性开关 showName/showBorder 从默认值表移除, 旧存档里若还有该键会被清成 nil;
+	-- 功能开关与角标位置键不受影响]
+	local legacy = { showName = false, showBorder = true, scale = 1.5, lockPos = true }
+	apply(legacy)
+	ok(legacy.showName == nil, "applyDefaults 清理旧装饰开关 showName")
+	ok(legacy.showBorder == nil, "applyDefaults 清理旧装饰开关 showBorder")
+	ok(legacy.scale == 1.5 and legacy.lockPos == true, "清理残留不影响其它设置(scale/lockPos)")
+	ok(u.showName == nil and u.showBorder == nil, "applyDefaults 不再写入 showName/showBorder")
+	ok(u.hudCorner == "BOTTOMRIGHT", "applyDefaults 补角标默认角落=右下")
 else
 	ok(false, "UI.applyDefaults 未导出, 无法直测开关零复位")
 end
@@ -591,6 +619,8 @@ if not seeded then
 	ok(gdb.alpha == nil, "加载后不写入 alpha(资源条轨道)键")
 	ok(gdb.lockPos == false, "加载后默认值 lockPos = false")
 	ok(type(gdb.sounds) == "table" and gdb.sounds.enabled == false, "加载后默认值 sounds.enabled = false")
+	ok(gdb.showName == nil and gdb.showBorder == nil, "加载后不写入 showName/showBorder(装饰性开关)")
+	ok(gdb.hudCorner == "BOTTOMRIGHT", "加载后角标默认角落=右下")
 end
 
 -- 6.2 重载路径: 存档里已写入的 false 在 defaults/迁移/回绑后必须仍是 false
@@ -604,11 +634,13 @@ if seeded then
 	ok(gdb.throttleInterval == 0, "重载后 throttleInterval 仍为 0")
 	ok(gdb.alpha == nil, "旧存档 alpha(资源条轨道)残留键已清理")
 	ok(gdb.hud == nil, "旧存档 hud 模块开关表(含已删模块 id)已清理")
+	ok(gdb.showName == nil and gdb.showBorder == nil, "旧存档装饰性开关 showName/showBorder 已清理")
+	ok(gdb.hudCorner == "BOTTOMRIGHT", "旧存档非法角名回落默认右下角")
 	ok(gdb.keybind == "F8" and gdb.scale == 1.0, "其它设置(keybind/scale)未被残留清理波及")
 end
 
--- 6.3 设置项不再出现: 控件文案里不应再有跑马灯/血条/蓝条/资源条轨道
-local bannedText = { "资源条轨道", "血条", "蓝条", "跑马灯" }
+-- 6.3 设置项不再出现: 控件文案里不应再有跑马灯/血条/蓝条/资源条轨道/技能名称
+local bannedText = { "资源条轨道", "血条", "蓝条", "跑马灯", "技能名称" }
 local hitText = {}
 for _, w in ipairs(ALL) do
 	local txt = w._text
@@ -633,6 +665,128 @@ if _G.HuaGuDuo.UI then
 	end
 	local okc, e = pcall(ui.refreshNow or function() end)
 	ok(okc, "HUD 刷新入口无报错" .. (okc and "" or (": " .. tostring(e))))
+end
+
+-- ============================================================
+-- §7 HUD 最小化: 横向信息带(槽位/顺序/渐变) + 唯一角标 + 装饰元素不存在
+-- ============================================================
+local ui = _G.HuaGuDuo.UI
+local band = ui and ui.hudBand
+ok(band ~= nil, "信息带已导出 UI.hudBand")
+if band then
+	ok(band.total == 5 and band.mid == 3, "信息带固定 5 槽, 中心=第3槽")
+	ok(#band.slots == 5, "5 个槽位 frame 已创建(按推荐队列扩到 5 槽)")
+	ok(band.alphaAt(band.mid) == 1, "中心槽 alpha = 1.00")
+	ok(band.alphaAt(2) < band.alphaAt(3) and band.alphaAt(1) < band.alphaAt(2), "左侧 alpha 逐格递减")
+	ok(band.alphaAt(4) < band.alphaAt(3) and band.alphaAt(5) < band.alphaAt(4), "右侧 alpha 逐格递减")
+	local outer = math.min(band.alphaAt(1), band.alphaAt(5))
+	ok(outer >= 0.05 and outer <= 0.15, string.format("最外侧接近全透明(alpha=%.2f, 区间 0.05–0.15)", outer))
+
+	-- 推进: 连续写入两个推荐, 断言顺序/贴图更新/槽位稳定/无空帧
+	local ex = _G.HuaGuDuo.Executor
+	local slot1 = band.slots[1]
+	gdb.enabled = true
+	gdb.showIcon = true
+	ex.lastSpellID, ex.lastMacro, ex._displayPos = 116, nil, nil
+	ui.refreshNow()
+	local b1 = band.current()
+	ok(b1[band.mid] and b1[band.mid].id == 116, "中心槽=当前推荐(116)")
+	ex.lastSpellID, ex.lastMacro = 133, nil
+	ui.refreshNow()
+	local b2 = band.current()
+	ok(b2[band.mid] and b2[band.mid].id == 133, "推进后中心槽=新推荐(133)")
+	ok(b2[band.mid - 1] and b2[band.mid - 1].id == 116, "左1=已释放技能(116), 顺序为 已释放→当前")
+	ok(band.slots[1] == slot1, "槽位 frame 未重建(稳定对象, 只换贴图)")
+	ok(band.slots[band.mid]._id == 133 and band.slots[band.mid].tex:IsShown(), "中心槽贴图已更新且可见")
+	local gapSeen, hole = false, false
+	for i = band.mid, band.total do
+		if b2[i] then
+			if gapSeen then hole = true end
+		else
+			gapSeen = true
+		end
+	end
+	ok(not hole, "右侧有内容的槽位连续, 无空帧/断档")
+	-- 无推荐: 整条带一起清空, 不残留旧槽位
+	ex.lastSpellID, ex.lastMacro = 0, nil
+	ui.refreshNow()
+	local b3 = band.current()
+	local anyLeft = false
+	for i = 1, band.total do if b3[i] then anyLeft = true end end
+	ok(not anyLeft, "无推荐时信息带整条清空(无残留)")
+end
+
+-- 7.1 唯一角标: 左右键/悬停提示/拖动锁定/角落吸附
+local badge = _G.HuaGuDuoCornerBadge
+ok(badge ~= nil, "唯一角标 HuaGuDuoCornerBadge 已创建")
+ok(_G.HuaGuDuoModeBtn == nil, "HUD 上的旧模式钮已删除(交互并入角标)")
+if badge then
+	local onClick = badge:GetScript("OnClick")
+	ok(type(onClick) == "function", "角标注册了点击脚本")
+	if type(onClick) == "function" then
+		gdb.targetMode = "smart"
+		onClick(badge, "LeftButton")
+		ok(gdb.targetMode == "single", "角标左键=切换目标模式 smart→single")
+		onClick(badge, "LeftButton")
+		ok(gdb.targetMode == "aoe", "角标左键继续切换 single→aoe")
+		local opened = 0
+		local realOpen = ui.openConfig
+		ui.openConfig = function() opened = opened + 1 return realOpen() end
+		onClick(badge, "RightButton")
+		ui.openConfig = realOpen
+		ok(opened == 1, "角标右键=打开主界面(一次点击直达)")
+	end
+	local onEnter, onLeave = badge:GetScript("OnEnter"), badge:GetScript("OnLeave")
+	ok(type(onEnter) == "function" and type(onLeave) == "function", "角标注册了悬停脚本")
+	if type(onEnter) == "function" then
+		onEnter(badge)
+		local tip = table.concat(GameTooltip._lines or {}, "|")
+		ok(tip:find("角标", 1, true) ~= nil, "悬停提示含角标名称")
+		ok(tip:find("左键", 1, true) ~= nil and tip:find("右键", 1, true) ~= nil, "悬停提示写明左键/右键操作")
+		ok(tip:find("当前目标模式", 1, true) ~= nil, "悬停提示显示当前目标模式")
+		onLeave()
+		ok(GameTooltip._shown == false, "离开角标后悬停提示关闭")
+	end
+	local moved = 0
+	badge.StartMoving = function() moved = moved + 1 return badge end
+	gdb.lockPos = true
+	badge:GetScript("OnDragStart")(badge)
+	ok(moved == 0, "锁定位置时角标不可拖动")
+	gdb.lockPos = false
+	badge:GetScript("OnDragStart")(badge)
+	ok(moved == 1, "解锁后角标可拖动")
+	badge.GetCenter = function() return -900, -500 end
+	badge:GetScript("OnDragStop")(badge)
+	ok(gdb.hudCorner == "BOTTOMLEFT", "松手吸附到最近角落(左下)并记忆")
+	local okc, e = pcall(ui.applyBadgeCorner)
+	ok(okc, "角标锚点按记忆角落重算无报错" .. (okc and "" or (": " .. tostring(e))))
+end
+
+-- 7.2 装饰元素不存在: 无蚀刻边框/镶嵌底座贴图, 无 BACKGROUND 层底纹/描边
+local function walkRegions(w, fn)
+	for _, c in ipairs(w._children or {}) do
+		fn(c)
+		walkRegions(c, fn)
+	end
+end
+local decoTex, bgTextures = {}, 0
+if _G.HuaGuDuoPanel then
+	walkRegions(_G.HuaGuDuoPanel, function(w)
+		if type(w._tex) == "string" and (w._tex:find("HudFrame", 1, true) or w._tex:find("Socket", 1, true)) then
+			decoTex[#decoTex + 1] = w._tex
+		end
+		if w._kind == "Texture" and w._layer == "BACKGROUND" then bgTextures = bgTextures + 1 end
+	end)
+end
+ok(#decoTex == 0, "HUD 不含蚀刻边框/镶嵌底座贴图"
+	.. (#decoTex > 0 and (": " .. table.concat(decoTex, ",")) or ""))
+ok(bgTextures == 0, "HUD 不含装饰性 BACKGROUND 底纹/描边(" .. bgTextures .. " 个)")
+
+-- 7.3 设置迁移: 导入白名单不再接受装饰性开关, 不会把已删键写回存档
+if slashFn then
+	slashFn("import showName=true showBorder=true")
+	ok(gdb.showName == nil and gdb.showBorder == nil, "导入设置串不再写回 showName/showBorder")
+	ok(slashFn ~= nil, "斜杠命令可执行导入")
 end
 
 print(string.format("结果: %d 通过, %d 失败", pass, fail))

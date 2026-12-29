@@ -22,7 +22,7 @@ local cfg
 local activePage = 1
 local syncBurst, rebuildBurst, syncHeal, rebuildHeal
 local enableCb, bindBtn, bindBtn2, bindBtn3, aoeCb
-local scaleSlider, showCb, nameCb, borderCb, dimCb, showIconCb, lockCb, hideAutoCb
+local scaleSlider, showCb, dimCb, showIconCb, lockCb, hideAutoCb
 local autoRacialCb, autoTrinketCb, autoPotionCb
 --[2026-11-29 精简: 档案/工具/说明页已移除, 相关前向声明与过时注释一并清理;
 -- updateModeShow仍需早于使用点可见(同步配置时刷新目标模式显示), 保留为文件级前向声明]
@@ -89,10 +89,14 @@ end)
 -- 时会被存档表整体替换, 文件级db若不重绑即成孤儿表, UI面板所有写入落进孤儿表, 登出即丢
 -- (存档实证: burstFlags/decisionFlags/healFlags全空, 而Executor直写全局的keybind幸存).
 -- 默认值应用抽成幂等函数; db在VARIABLES_LOADED/ADDON_LOADED/PLAYER_LOGIN三处重绑到真实存档表]
+--[2026-12-29 HUD最小化: 角标只贴屏幕四角之一(拖动后吸附最近角并存档), 非法值回默认右下角.
+-- 放在 applyDefaults 之前, 供默认值校验与角标布局共用同一份合法角名]
+local HUD_CORNERS = { TOPLEFT = true, TOPRIGHT = true, BOTTOMLEFT = true, BOTTOMRIGHT = true }
+
 local function applyDefaults(t)
 --[2026-12-29 M6 P2缺陷修复(开关复位): 原写法 `t.x = t.x ~= nil and t.x or true` 在 t.x==false 时
 -- 因 Lua 的 and/or 取值规则落到 `or true`, 用户关掉开关后 /reload 又被重置为开(enabled/showCD/
--- showName/showBorder/dimCooldown/autoBurst/autoRacial/autoTrinket/autoPotion/showIcon 全中).
+-- dimCooldown/autoBurst/autoRacial/autoTrinket/autoPotion/showIcon 全中).
 -- 统一改为"仅在缺省(nil)时补默认值", 显式 false 原样保留; 各键默认值与修复前完全一致]
 if t.enabled == nil then t.enabled = true end
 t.keybind = t.keybind or "F8"
@@ -104,8 +108,10 @@ t.alpha = nil
 if t.showCD == nil then t.showCD = true end
 --[2026-11-13 安全按钮直投: 默认开启; 关闭后回退旧GAP派发, 供真机A/B回归]
 t.useDirectDispatch = t.useDirectDispatch ~= false
-if t.showName == nil then t.showName = true end
-if t.showBorder == nil then t.showBorder = true end
+--[2026-12-29 HUD最小化(用户取舍): 装饰性开关 showName(技能名称)/showBorder(边框)随装饰元素删除,
+-- 旧存档残留键在此一次清理(幂等); 功能性开关(showCD/dimCooldown/showIcon/enabled 等)保持不变]
+t.showName = nil
+t.showBorder = nil
 if t.dimCooldown == nil then t.dimCooldown = true end
 if t.autoBurst == nil then t.autoBurst = true end
 if t.autoRacial == nil then t.autoRacial = true end
@@ -117,6 +123,8 @@ if t.throttleInterval == nil then t.throttleInterval = 0 end
 if t.showIcon == nil then t.showIcon = true end
 t.x = t.x or -200
 t.y = t.y or 100
+--[2026-12-29 HUD最小化: 角标默认贴右下角; 拖动松手吸附最近角落并写回本键, 旧存档无此键时补默认]
+if not HUD_CORNERS[t.hudCorner] then t.hudCorner = "BOTTOMRIGHT" end
 t.burstFlags = t.burstFlags or {}
 t.healFlags = t.healFlags or {}
 t.decisionFlags = t.decisionFlags or {}
@@ -408,15 +416,13 @@ local TEX_WINFRAME = Compat.Media.Texture("HGD_WinFrame")
 local TEX_STONE = Compat.Media.Texture("HGD_Stone")
 local TEX_BTN = Compat.Media.Texture("HGD_Btn")
 local TEX_TAB = Compat.Media.Texture("HGD_Tab")
-local TEX_SOCKET = Compat.Media.Texture("HGD_Socket")
 local TEX_SEAL = Compat.Media.Texture("HGD_Seal")
 local TEX_CHECK = Compat.Media.Texture("HGD_Check")
 local TEX_THUMB = Compat.Media.Texture("HGD_Thumb")
 local TEX_HEADER = Compat.Media.Texture("HGD_Header")
 local TEX_OWL = Compat.Media.Texture("HGD_Owl")
---[2026-11-03 主HUD专用蚀刻边框: 128×128 九宫格, 32px角区内收成10px薄倒角带+小折角铆钉;
---不能直接用 HGD_WinFrame(24px角饰会压住44px图标并与银底座环打架)]
-local TEX_HUDFRAME = Compat.Media.Texture("HGD_HudFrame")
+--[2026-12-29 HUD最小化: HUD 不再使用蚀刻边框(HGD_HudFrame)与银质镶嵌底座(HGD_Socket)素材,
+-- 两处 TEX_* 引用随之删除; 设置面板仍用 HGD_WinFrame 九宫格, 主面板浮雕视觉不受影响]
 
 local function cv(t, a) return t[1], t[2], t[3], a or t[4] end
 
@@ -554,82 +560,47 @@ fs:SetFont(font, pt or UI_TEXT_PT, flags)
 return fs
 end
 
+--[2026-12-29 HUD最小化(用户取舍): HUD 主体改为一条横向"技能信息带"——
+-- 稳定 5 个槽位(不每帧重建 frame): 中心=当前推荐, 左1/左2=刚释放过的推荐, 右1/右2=后继推荐.
+-- 中心槽 100% 不透明, 左右按距中心距离连续渐变, 最外侧约 0.08(接近全透明).
+-- 版式: 上=符文/连击带(纯轨道+点), 中=信息带, 下=施法条(纯轨道+填充); 无边框/底纹/雕花/名字/模式钮]
+local HUD_SLOTS = 5
+local HUD_MID = 3                                   -- 中心槽下标((5+1)/2)
+local HUD_SLOT = 40
+local HUD_GAP = 2
+local HUD_PAD = 5
+local HUD_W = HUD_SLOTS * HUD_SLOT + (HUD_SLOTS - 1) * HUD_GAP + 2 * HUD_PAD
+local HUD_H = HUD_SLOT + 2 * HUD_PAD
+
+local slotFrames = {}
+local layoutHud
+
 local panel = CreateFrame("Frame", "HuaGuDuoPanel", UIParent)
-panel:SetSize(58 * db.scale, 58 * db.scale)
+panel:SetSize(HUD_W * (db.scale or 1), HUD_H * (db.scale or 1))
 panel:SetPoint("CENTER", UIParent, "CENTER", db.x, db.y)
 panel:EnableMouse(true)
 panel:SetMovable(true)
 
+--[技能点击按钮(Executor 的安全按钮)只覆盖中心槽: 与"当前推荐"的位置/尺寸一致]
 local function resizeCastBtn()
 local cb = _G.HuaGuDuoCastButton
 if cb then
+local mid = slotFrames[HUD_MID]
+local sz = (mid and mid:GetWidth()) or (HUD_SLOT * (db.scale or 1))
 cb:SetPoint("CENTER", panel, "CENTER", 0, 0)
-cb:SetSize(panel:GetWidth() * 0.6, panel:GetHeight() * 0.6)
+cb:SetSize(sz, sz)
 end
 end
-
---[2026-11-01 移除图标底色贴图: 主面板不再绘制任何底色(皮肤surface), 只保留图标本体与外围跑马灯]
-
---[2026-11-01 图标外露边距改为按面板尺寸等比(12%, 最小6px): 原固定7px, 面板放大后跑马灯只剩
---一条发丝宽的细环, 远看只有光点经过的那一角亮, 其它边角几乎看不见. 边距与灯线同步放大]
---[2026-11-03 前移到边框之前: 蚀刻边框的边宽要跟着图标边距走(恰好吃满图标外的空当)]
-local function iconPad(w)
-return math.max(6, math.floor((w or 58) * 0.12 + 0.5))
-end
-
---[2026-11-03 主面板同套蚀刻边框: 与设置窗同族的一圈机加工倒角带, 边宽直接对齐图标边距——
---内缘正好压在银底座外圈上, 图标与边框之间不再留一条空荡荡的暗带; 贴图角区32px内实际带宽9px,
---故角区尺寸按 (图标边距-3)*32/9 反算; 画在BACKGROUND层且先于图标底座建立, 保证银环/图标/跑马灯
---全部压在边框之上; 面板缩放时按宽度等比重排(见layoutHudFrame), 避免放大后边框细成一根发丝]
-local hudFrame = makeNineSlice(panel, TEX_HUDFRAME, 10, "BACKGROUND")
-UI.skinAdd(function()
-local r, g, b, a = cv(C.frameTint)
-for _, t in ipairs(hudFrame) do t:SetVertexColor(r, g, b, a) end
-end)
-local function layoutHudFrame(w)
--- 32/12: 贴图128px角区(32px)内倒角带+内凹槽实际占12px, 反算成显示尺寸
-local c = math.max(9, math.floor((iconPad(w) - 3) * 32 / 12 + 0.5))
-for i = 1, 4 do
-hudFrame[i]:SetWidth(c)
-hudFrame[i]:SetHeight(c)
-end
--- 上/下边: 两端各让出 c, 厚度固定 c
-local top, bot = hudFrame[5], hudFrame[6]
-top:ClearAllPoints()
-top:SetPoint("TOPLEFT", panel, "TOPLEFT", c, 0)
-top:SetPoint("TOPRIGHT", panel, "TOPRIGHT", -c, 0)
-top:SetHeight(c)
-bot:ClearAllPoints()
-bot:SetPoint("BOTTOMLEFT", panel, "BOTTOMLEFT", c, 0)
-bot:SetPoint("BOTTOMRIGHT", panel, "BOTTOMRIGHT", -c, 0)
-bot:SetHeight(c)
--- 左/右边: 两端各让出 c, 宽度固定 c
-local left, right = hudFrame[7], hudFrame[8]
-left:ClearAllPoints()
-left:SetPoint("TOPLEFT", panel, "TOPLEFT", 0, -c)
-left:SetPoint("BOTTOMLEFT", panel, "BOTTOMLEFT", 0, c)
-left:SetWidth(c)
-right:ClearAllPoints()
-right:SetPoint("TOPRIGHT", panel, "TOPRIGHT", 0, -c)
-right:SetPoint("BOTTOMRIGHT", panel, "BOTTOMRIGHT", 0, c)
-right:SetWidth(c)
-end
-layoutHudFrame(panel:GetWidth())
 
 --[2026-12-29 M6 UI取舍(用户决定): 删除跑马灯、蓝条(法力/能量/怒气)、血条三处显示.
 -- 契约 c1.0 §4.4 里「跑马灯」= 四边资源条轨道+高亮; 本次连同左(血条)/右(蓝条)两条竖条整段删除,
 -- 只保留「下: 施法条」(用户点名不动)与「上: 符文/连击带」(属 HUD 其余信息).
 -- 左右两条删除后不再有环绕图标的闭环, 原「资源条轨道」透明度设置项随之删除(见显示页/applyDefaults)]
 local BAR_TEX = "Interface\\Buttons\\WHITE8X8"
--- 资源条直接建在 panel 上, OVERLAY 最高子层, 确保在最顶层可见
--- 前向声明 icon: layoutResBars 定义在 local icon 赋值之前, 不加前向声明会让函数内的 icon 解析成全局 nil
-local icon
--- makeBar 返回 边框(极细金属描边) / 轨道(深色凹槽底) / 填充(主色) / 高光(1px亮色, 营造圆柱吸管立体感)
+-- 上下功能带直接建在 panel 上, OVERLAY 最高子层, 确保在最顶层可见
+--[2026-12-29 HUD最小化: 每条只剩"深色轨道 + 进度填充"两件功能性材质;
+-- 金属描边(castBorder/topBorder)与圆柱高光(castHigh)属装饰, 已删除]
 local function makeBar()
-  local border = panel:CreateTexture(nil, "OVERLAY")
-  border:SetDrawLayer("OVERLAY", 7)
-  border:SetTexture(BAR_TEX)
-  border:SetVertexColor(C.frameTint[1], C.frameTint[2], C.frameTint[3], 0.85)
   local track = panel:CreateTexture(nil, "OVERLAY")
   track:SetDrawLayer("OVERLAY", 7)
   track:SetTexture(BAR_TEX)
@@ -637,19 +608,9 @@ local function makeBar()
   local fill = panel:CreateTexture(nil, "OVERLAY")
   fill:SetDrawLayer("OVERLAY", 7)
   fill:SetTexture(BAR_TEX)
-  local hl = panel:CreateTexture(nil, "OVERLAY")
-  hl:SetDrawLayer("OVERLAY", 7)
-  hl:SetTexture(BAR_TEX)
-  hl:SetVertexColor(1, 1, 1, 0.40)
-  return border, track, fill, hl
+  return track, fill
 end
-local castBorder, castTrack, castFill, castHigh = makeBar()
--- 上边框(符文/连击轨道)也加描边
-local topBorder = panel:CreateTexture(nil, "OVERLAY")
-topBorder:SetDrawLayer("OVERLAY", 7)
-topBorder:SetTexture(BAR_TEX)
-topBorder:SetVertexColor(C.frameTint[1], C.frameTint[2], C.frameTint[3], 0.85)
-topBorder:Hide()
+local castTrack, castFill = makeBar()
 local topTrack = panel:CreateTexture(nil, "OVERLAY")
 topTrack:SetDrawLayer("OVERLAY", 7)
 topTrack:SetTexture(BAR_TEX)
@@ -675,56 +636,49 @@ local castText = panel:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
 castText:SetTextColor(cv(C.textHi))
 castText:SetShadowColor(0,0,0,0.9); castText:SetShadowOffset(1,-1)
 castFill:Hide(); castText:Hide()
---[2026-12-29 M6 UI取舍: 原「资源条轨道」透明度滑条已删除, 剩余轨道/描边固定为旧默认档观感
---(旧公式 0.25+0.65*alpha, alpha 默认 0.6 → 0.64); 填充/高光保持不透明以保证可读性]
+--[2026-12-29 M6 UI取舍: 原「资源条轨道」透明度滑条已删除, 剩余轨道固定为旧默认档观感
+--(旧公式 0.25+0.65*alpha, alpha 默认 0.6 → 0.64); 填充保持不透明以保证可读性]
 local HUD_TRACK_ALPHA = 0.64
-for _, t in ipairs({castTrack, castBorder, topTrack, topBorder}) do t:SetAlpha(HUD_TRACK_ALPHA) end
--- 换肤时轨道描边按 frameTint 重绘(原由 applyPanelAlpha 统一重绘, 该函数已随设置项删除)
-UI.skinAdd(function()
-  local br, bg, bb = C.frameTint[1], C.frameTint[2], C.frameTint[3]
-  castBorder:SetVertexColor(br, bg, bb, 0.85)
-  topBorder:SetVertexColor(br, bg, bb, 0.85)
-end)
+for _, t in ipairs({ castTrack, topTrack }) do t:SetAlpha(HUD_TRACK_ALPHA) end
 
 local _, playerClass = UnitClass("player")
 local isDK = (playerClass == "DEATHKNIGHT")
 local isComboClass = (playerClass == "ROGUE" or playerClass == "DRUID")
 
+--[2026-12-29 HUD最小化 横向信息带版式: 5 个稳定槽位等距排开, 上下各一条功能带;
+-- 槽位随 panel 尺寸缩放重排, 不重建 frame. 尺寸全部按存档缩放 v 等比计算]
 local function layoutResBars()
-  local w = panel:GetWidth() or 58
-  if w <= 0 then w = 58 end
-  local p = iconPad(w)
-  -- 吸管粗细: 边框空白带(p)的 40%, 细而不弱
-  local thick = math.max(3, math.floor(p * 0.4 + 0.5))
-  local c = math.max(9, math.floor((iconPad(w) - 3) * 32 / 12 + 0.5))
-  local iw = math.max(10, w - 2 * p)
-  local fThick = math.max(2, thick - 2)        -- 填充比轨道窄2px, 两侧露暗边
-  local hlW = math.max(1, math.floor(fThick * 0.4 + 0.5))  -- 高光宽度
-  --[2026-12-29 M6 UI取舍: 左(血条)/右(蓝条)两条竖条已删除, 施法条锚点不依赖它们, 位置与尺寸不变]
-  -- 下: 施法条(横, 自左而右) — 顶部贴图标底部(p), 横跨图标宽度
-  local castW = iw + 2
-  local castBottom = p - thick
-  castBorder:ClearAllPoints(); castBorder:SetPoint("TOPLEFT", castTrack, "TOPLEFT", -1, 1); castBorder:SetPoint("BOTTOMRIGHT", castTrack, "BOTTOMRIGHT", 1, -1); castBorder:Show()
-  castTrack:ClearAllPoints(); castTrack:SetPoint("BOTTOMLEFT", panel, "BOTTOMLEFT", p - 1, castBottom); castTrack:SetSize(castW, thick)
-  castFill:ClearAllPoints(); castFill:SetPoint("CENTER", castTrack, "CENTER", 0, 0); castFill:SetSize(castW, fThick)
-  castHigh:ClearAllPoints(); castHigh:SetPoint("TOPLEFT", castFill, "TOPLEFT", 0, -1); castHigh:SetSize(castW, hlW)
+  local v = db.scale or 1
+  local pad = HUD_PAD * v
+  local gap = HUD_GAP * v
+  local slot = HUD_SLOT * v
+  local bandW = HUD_SLOTS * slot + (HUD_SLOTS - 1) * gap
+  local thick = math.max(2, math.floor(4 * v + 0.5))
+  local fThick = math.max(1, thick - 1)
+  for i = 1, HUD_SLOTS do
+    local f = slotFrames[i]
+    f:SetSize(slot, slot)
+    f:ClearAllPoints()
+    f:SetPoint("BOTTOMLEFT", panel, "BOTTOMLEFT", pad + (i - 1) * (slot + gap), pad)
+  end
+  -- 下: 施法条(横) — 与信息带同宽, 贴在面板底边留白内
+  castTrack:ClearAllPoints(); castTrack:SetPoint("BOTTOMLEFT", panel, "BOTTOMLEFT", pad, 0); castTrack:SetSize(bandW, thick)
+  castFill:ClearAllPoints(); castFill:SetPoint("CENTER", castTrack, "CENTER", 0, 0); castFill:SetSize(bandW, fThick)
   castText:ClearAllPoints(); castText:SetPoint("CENTER", castTrack, "CENTER", 0, 0)
-  -- 上: 符文/连击轨道(横) — 左起icon左边, 右至模式钮左侧, 填满上边框带
-  local modeSz = math.max(10, math.floor(c * 0.42))
-  local topW = math.max(thick * 2, w - p - modeSz - 4)
-  topBorder:ClearAllPoints(); topBorder:SetPoint("TOPLEFT", topTrack, "TOPLEFT", -1, 1); topBorder:SetPoint("BOTTOMRIGHT", topTrack, "BOTTOMRIGHT", 1, -1)
-  topTrack:ClearAllPoints(); topTrack:SetPoint("BOTTOMLEFT", icon, "TOPLEFT", 0, 1); topTrack:SetSize(topW, thick)
+  -- 上: 符文/连击带(横) — 与信息带同宽, 对称贴在面板顶边留白内
+  local topY = pad + slot + math.max(0, (pad - thick) / 2)
+  topTrack:ClearAllPoints(); topTrack:SetPoint("BOTTOMLEFT", panel, "BOTTOMLEFT", pad, topY); topTrack:SetSize(bandW, thick)
   -- pip(星/灯) 尺寸与排布
   local function layoutPips(arr, count, colorFn)
-    local avail = topW - 2
-    local gap = avail / count
-    local fs = math.max(6, math.floor(gap * 0.7 + 0.5))
+    local avail = bandW - 2
+    local step = avail / count
+    local fs = math.max(6, math.floor(step * 0.7 + 0.5))
     for i = 1, count do
       local t = arr[i]
       local font, _, flags = t:GetFont()
       t:SetFont(font, fs, flags)
       t:ClearAllPoints()
-      t:SetPoint("CENTER", topTrack, "LEFT", gap * (i - 0.5), 0)
+      t:SetPoint("CENTER", topTrack, "LEFT", step * (i - 0.5), 0)
       local col = colorFn(i)
       t:SetTextColor(col[1], col[2], col[3], 0.3)
     end
@@ -733,16 +687,16 @@ local function layoutResBars()
     layoutPips(runePips, 6, function(i) return RUNE_COLORS[i] end)
     for i = 1, 5 do comboPips[i]:Hide() end
     for i = 1, 6 do runePips[i]:Show() end
-    topTrack:Show(); topBorder:Show()
+    topTrack:Show()
   elseif isComboClass then
     layoutPips(comboPips, 5, function() return {0.95, 0.72, 0.30} end)
     for i = 1, 6 do runePips[i]:Hide() end
     for i = 1, 5 do comboPips[i]:Show() end
-    topTrack:Show(); topBorder:Show()
+    topTrack:Show()
   else
     for i = 1, 6 do runePips[i]:Hide() end
     for i = 1, 5 do comboPips[i]:Hide() end
-    topTrack:Hide(); topBorder:Hide()
+    topTrack:Hide()
   end
 end
 
@@ -781,12 +735,10 @@ local function updateResBars()
     local castW = (castTrack:GetWidth() or 0) * prog
     castFill:Show()
     castFill:SetWidth(castW)
-    castHigh:Show()
-    castHigh:SetWidth(castW)
     castText:Show()
     castText:SetText(string.format("%.1f", (endTime - now) / 1000))
   else
-    castFill:Hide(); castHigh:Hide(); castText:Hide()
+    castFill:Hide(); castText:Hide()
   end
 end
 local resTicker = CreateFrame("Frame")
@@ -847,31 +799,20 @@ if probeFile(cand) then hdCache[tex] = cand return cand end
 end
 return tex
 end
-icon = panel:CreateTexture(nil, "ARTWORK")
-local function layoutIcon()
-local p = iconPad(panel:GetWidth() or 58)
-icon:ClearAllPoints()
-icon:SetPoint("TOPLEFT", panel, "TOPLEFT", p, -p)
-icon:SetPoint("BOTTOMRIGHT", panel, "BOTTOMRIGHT", -p, p)
+--[2026-12-29 HUD最小化 横向信息带: 5 个稳定槽位在此一次性创建, 之后只换贴图/透明度,
+-- 不随推荐推进增删 frame(避免每帧重建造成的闪断). 槽位本身无边框/无底纹, 只有图标贴图]
+for i = 1, HUD_SLOTS do
+  local f = CreateFrame("Frame", nil, panel)
+  f:SetFrameLevel(panel:GetFrameLevel() + 1)
+  local tex = f:CreateTexture(nil, "ARTWORK")
+  tex:SetAllPoints(f)
+  tex:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+  tex:Hide()
+  f.tex = tex
+  slotFrames[i] = f
 end
-layoutIcon()
-icon:SetTexture("Interface\\Icons\\INV_Misc_QuestionMark")
-
---[2026-11-03 材质重制: 技能图标外圈加一枚银质镶嵌底座(只露环, 不压图标), 让日常图标有"装进卡槽"的立体感;
--- 底座比图标外扩3px, 跑马灯正好压在环上, 互不遮挡]
-local iconSocket = panel:CreateTexture(nil, "BACKGROUND")
-iconSocket:SetTexture(TEX_SOCKET)
-iconSocket:SetPoint("TOPLEFT", icon, "TOPLEFT", -3, 3)
-iconSocket:SetPoint("BOTTOMRIGHT", icon, "BOTTOMRIGHT", 3, -3)
-UI.skinAdd(function() iconSocket:SetVertexColor(cv(C.trimCorner, 0.55)) end)
-
---[2026-11-02 美化: 纯图标加深色金属描边(1.5px), 在炭黑背景上勾出清晰轮廓, 不再糊成一片]
-local iconBd = panel:CreateTexture(nil, "BACKGROUND")
-iconBd:SetTexture(WHITE)
-iconBd:SetVertexColor(cv(C.border, 0.85))
-iconBd:SetPoint("TOPLEFT", icon, "TOPLEFT", -1.5, 1.5)
-iconBd:SetPoint("BOTTOMRIGHT", icon, "BOTTOMRIGHT", 1.5, -1.5)
-UI.skinAdd(function() iconBd:SetVertexColor(cv(C.border, 0.85)) end)
+--[2026-12-29 HUD最小化(用户取舍): 图标银质镶嵌底座(HGD_Socket)与1.5px深色描边一并删除.
+-- 现在只画图标本体本身——没有底座、没有描边、没有底纹, 与"只保留功能必需信息"的要求一致]
 
 --[2026-11-02 猫头鹰浮雕整体移除(用户要求简洁): 技能图标恢复纯图标显示, 无浮雕/无品牌字;
 -- 2026-11-04 起曾改为图标四边资源条, 2026-12-29(M6) 又按用户取舍删掉跑马灯/血条/蓝条,
@@ -882,19 +823,13 @@ UI.skinAdd(function() iconBd:SetVertexColor(cv(C.border, 0.85)) end)
 -- 反馈, 且该贴图四边外扩2px 伸到面板外, 溢出后更不美观. 整体删除并一并移除"就绪发光"开关]
 
 --[2026-11-04 跑马灯整体移除: 原灯泡环绕图标四边并由霓虹效果驱动, 改为四向资源条;
--- 2026-12-29(M6) 再删血条/蓝条两条竖条, 现仅余(上: 符文/连击星, 下: 施法条)]
-local layoutModeBtn
-local function relinkFrameTex()
--- 缩放后重排图标、蚀刻边框、施法条/符文带与模式切换钮
-layoutIcon()
-layoutHudFrame(panel:GetWidth())
-layoutResBars()
-if layoutModeBtn then layoutModeBtn() end
-if UI.layoutTexts then UI.layoutTexts() end
-end
+-- 2026-12-29(M6) 再删血条/蓝条两条竖条; 2026-12-29 HUD最小化后只剩信息带+上下两条功能带,
+-- 缩放重排统一由 layoutHud 负责(原 relinkFrameTex 已无调用者, 一并删除)]
 
 local cooldown = CreateFrame("Cooldown", "HuaGuDuoCooldown", panel, "CooldownFrameTemplate")
-cooldown:SetAllPoints(icon)
+--[GCD 节奏圈只画在中心槽(当前推荐)上; 具体锚点在 layoutHud 里随槽位尺寸重设]
+cooldown:SetPoint("CENTER", panel, "CENTER", 0, 0)
+cooldown:SetSize(HUD_SLOT, HUD_SLOT)
 cooldown:SetFrameLevel(panel:GetFrameLevel() + 5)
 cooldown:SetFrameStrata(panel:GetFrameStrata())
 cooldown:SetHideCountdownNumbers(true)
@@ -908,151 +843,132 @@ UI.skinAdd(function() cooldown:SetEdgeColor(cv(C.accent, 0.55)) end)
 end
 cooldown:EnableMouse(false)
 
-local label = panel:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-setSmall(label)
---[2026-11-04 技能名刻入下边框体: 不再悬浮在面板下方, 而是居中落在下边框蚀刻带内;
--- 文字用蚀刻色(冷银蓝)+暗投影, 与边框金属质感统一]
-label:SetTextColor(cv(C.accent))
-label:SetShadowColor(0, 0, 0, 0.9)
-label:SetShadowOffset(1, -1)
-UI.skinWidgets[#UI.skinWidgets+1] = { apply = function() label:SetTextColor(cv(C.accent)) end }
-label:SetText("")
+--[2026-12-29 HUD最小化(用户取舍): 技能名标签随"技能名称"设置项一起删除;
+-- 图标本身就是推荐结果, 名字属冗余标签, 只保留功能信息(图标/GCD圈/施法条/符文连击)]
 
---[2026-11-04 模式切换刻入上边框体: 按钮做成凹陷蚀刻槽——深色底+银亮内描边, 文字像刻在金属里;
--- 尺寸随蚀刻边框角厚c等比缩放, 垂直居中于上边框带, 贴右端]
-local modeBtn = CreateFrame("Button", "HuaGuDuoModeBtn", panel)
-layoutModeBtn = function()
-  local w = panel:GetWidth() or 58
-  local c = math.max(9, math.floor((iconPad(w) - 3) * 32 / 12 + 0.5))
-  -- 缩小模式钮, 贴右上角, 不挡上边框资源条
-  local sz = math.max(10, math.floor(c * 0.42))
-  modeBtn:SetSize(sz, sz)
-  modeBtn:ClearAllPoints()
-  modeBtn:SetPoint("CENTER", panel, "TOPRIGHT", -sz / 2, -sz / 2)
-  local font, _, flags = modeBtnLabel:GetFont()
-  modeBtnLabel:SetFont(font, math.max(8, math.floor(sz * 0.6)), flags)
-end
-modeBtn:SetFrameLevel(panel:GetFrameLevel() + 3)
--- 凹陷底: 比边框深, 营造"挖进去"的凹槽感
-local modeBtnBg = modeBtn:CreateTexture(nil, "BACKGROUND")
-modeBtnBg:SetAllPoints()
-modeBtnBg:SetTexture(WHITE)
-modeBtnBg:SetVertexColor(0.08, 0.09, 0.12, 0.92)
--- 蚀刻描边: 四条1px银亮细线勾出凹槽口沿, 与边框同色系
-local function mkEdge(point, relPoint, x, y, w, h)
-  local t = modeBtn:CreateTexture(nil, "BORDER")
-  t:SetTexture(WHITE)
-  t:SetVertexColor(C.frameTint[1], C.frameTint[2], C.frameTint[3], 0.7)
-  t:SetPoint(point, modeBtn, relPoint, x, y)
-  if w then t:SetWidth(w) end
-  if h then t:SetHeight(h) end
-  return t
-end
-local edgeT = mkEdge("TOPLEFT", "TOPLEFT", 0, 0, nil, 1)
-edgeT:SetPoint("TOPRIGHT", modeBtn, "TOPRIGHT", 0, 0)
-local edgeB = mkEdge("BOTTOMLEFT", "BOTTOMLEFT", 0, 0, nil, 1)
-edgeB:SetPoint("BOTTOMRIGHT", modeBtn, "BOTTOMRIGHT", 0, 0)
-local edgeL = mkEdge("TOPLEFT", "TOPLEFT", 0, 0, 1, nil)
-edgeL:SetPoint("BOTTOMLEFT", modeBtn, "BOTTOMLEFT", 0, 0)
-local edgeR = mkEdge("TOPRIGHT", "TOPRIGHT", 0, 0, 1, nil)
-edgeR:SetPoint("BOTTOMRIGHT", modeBtn, "BOTTOMRIGHT", 0, 0)
-UI.skinWidgets[#UI.skinWidgets+1] = { apply = function()
-  for _, t in ipairs({edgeT, edgeB, edgeL, edgeR}) do t:SetVertexColor(C.frameTint[1], C.frameTint[2], C.frameTint[3], 0.7) end
-end }
-modeBtnLabel = modeBtn:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-modeBtnLabel:SetPoint("CENTER", 0, 1)
--- 蚀刻文字投影: 左上亮右下暗, 模拟金属刻字的光影
-modeBtnLabel:SetShadowColor(0, 0, 0, 0.85)
-modeBtnLabel:SetShadowOffset(1, -1)
-local modeLabels = { single = "单", aoe = "群", smart = "智" }
---[2026-11-03 配色多样化: 模式钮文字随模式取色——单体=冷蓝银, AOE=暖琥珀, 智能=薄荷青,
--- 三种模式在主面板上直接用颜色区分, 不用点开就懂当前处于哪一档]
+--[2026-12-29 HUD最小化(用户取舍): 原来长在HUD上边框里的模式钮(凹陷蚀刻槽)整体删除,
+-- 模式切换并入屏幕角落的唯一角标. 角标交互沿用 HUD 现有习惯:
+--   左键 = 切目标模式(单/群/智, 与设置页"目标模式"同一份数据, 双向同步)
+--   右键 = 打开主界面(与主面板右键打开配置一致, 一次点击直达)
+--   悬停 = 提示当前模式/操作/锁定状态
+--   拖动 = 与主面板同一套规则(db.lockPos 锁定时不可拖, 战斗中不可拖, 脱战后补做收尾),
+--          松手吸附到最近的屏幕角落并记忆(db.hudCorner)
+-- 角标自身只有一块深色底+当前模式字符, 无边框/雕花/第二个按钮]
+local BADGE_SIZE = 20
+local badgeNames = { single = "单体", aoe = "AOE", smart = "智能" }
+local badgeChars = { single = "单", aoe = "群", smart = "智" }
+--[模式配色沿用原主面板口径: 单体=冷蓝银, AOE=暖琥珀, 智能=薄荷青]
 local function modeColor()
 local m = db.targetMode or "smart"
 if m == "aoe" then return C.warm elseif m == "single" then return C.accent end
 return C.success
 end
-local function updateModeBtn()
-modeBtnLabel:SetText(modeLabels[db.targetMode or "smart"] or "?")
-modeBtnLabel:SetTextColor(cv(modeColor()))
+
+--[2026-12-29 抽出"战斗内延后执行"工具: 主面板拖动收尾与角标吸附共用同一实现,
+--避免在两处各写一份 PLAYER_REGEN_ENABLED 延迟逻辑]
+local function runOutOfCombat(fn)
+if not InCombatLockdown() then fn(); return end
+local hook = CreateFrame("Frame")
+hook:RegisterEvent("PLAYER_REGEN_ENABLED")
+hook:SetScript("OnEvent", function(self)
+self:UnregisterAllEvents()
+self:SetScript("OnEvent", nil)
+fn()
+end)
 end
-UI.skinWidgets[#UI.skinWidgets+1] = { apply = function() modeBtnLabel:SetTextColor(cv(modeColor())) end }
-modeBtn:SetScript("OnClick", function(_, btn)
+
+local badge = CreateFrame("Button", "HuaGuDuoCornerBadge", UIParent)
+badge:SetSize(BADGE_SIZE, BADGE_SIZE)
+badge:SetFrameStrata("LOW")
+badge:SetMovable(true)
+badge:EnableMouse(true)
+badge:RegisterForDrag("LeftButton")
+badge:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+local badgeBg = badge:CreateTexture(nil, "BACKGROUND")
+badgeBg:SetAllPoints(badge)
+badgeBg:SetTexture(WHITE)
+badgeBg:SetVertexColor(0.08, 0.09, 0.12, 0.85)
+local badgeLabel = badge:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+badgeLabel:SetShadowColor(0, 0, 0, 0.85)
+badgeLabel:SetShadowOffset(1, -1)
+local function updateModeBadge()
+badgeLabel:SetText(badgeChars[db.targetMode or "smart"] or "?")
+badgeLabel:SetTextColor(cv(modeColor()))
+end
+UI.updateModeBadge = updateModeBadge
+UI.skinWidgets[#UI.skinWidgets + 1] = { apply = function() badgeLabel:SetTextColor(cv(modeColor())) end }
+--角标锚点: 贴屏幕四角之一; 整块压在屏幕边缘内侧, 可读字符再朝屏幕内侧偏1px(视觉朝内)
+local function applyBadgeCorner()
+local corner = HUD_CORNERS[db.hudCorner] and db.hudCorner or "BOTTOMRIGHT"
+db.hudCorner = corner
+local onRight = corner:find("RIGHT") ~= nil
+local onTop = corner:find("TOP") ~= nil
+badge:ClearAllPoints()
+badge:SetPoint(corner, UIParent, corner, onRight and -2 or 2, onTop and -2 or 2)
+badgeLabel:ClearAllPoints()
+badgeLabel:SetPoint("CENTER", badge, "CENTER", onRight and -1 or 1, onTop and -1 or 1)
+end
+UI.applyBadgeCorner = applyBadgeCorner
+local function snapBadgeCorner()
+badge:StopMovingOrSizing()
+local x, y = badge:GetCenter()
+local ux, uy = UIParent:GetCenter()
+if not (x and y and ux and uy) then applyBadgeCorner(); return end
+db.hudCorner = (y >= uy and "TOP" or "BOTTOM") .. (x >= ux and "RIGHT" or "LEFT")
+applyBadgeCorner()
+end
+badge:SetScript("OnDragStart", function(self)
+if InCombatLockdown() or db.lockPos then return end
+self:StartMoving()
+end)
+badge:SetScript("OnDragStop", function(self)
+runOutOfCombat(snapBadgeCorner)
+end)
+badge:SetScript("OnClick", function(_, btn)
 if btn == "LeftButton" then
 local cur = db.targetMode or "smart"
 if cur == "smart" then db.targetMode = "single"
 elseif cur == "single" then db.targetMode = "aoe"
 else db.targetMode = "smart" end
-updateModeBtn()
+updateModeBadge()
+if updateModeShow then updateModeShow() end
 elseif btn == "RightButton" then
-print("花咕朵: 目标模式已锁定为 " .. (modeLabels[db.targetMode or "smart"] or "智能"))
+if HuaGuDuo.UI and HuaGuDuo.UI.openConfig then HuaGuDuo.UI.openConfig() end
 end
 end)
-modeBtn:SetScript("OnEnter", function(self)
-GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-GameTooltip:AddLine("目标模式")
-GameTooltip:AddLine("左键: 循环切换 单/群/智", 0.7, 0.7, 0.7)
-GameTooltip:AddLine("右键: 锁定当前模式", 0.7, 0.7, 0.7)
+badge:SetScript("OnEnter", function(self)
+badgeBg:SetVertexColor(0.16, 0.18, 0.22, 0.95)
+GameTooltip:SetOwner(self, (db.hudCorner or ""):find("TOP") and "ANCHOR_BOTTOM" or "ANCHOR_TOP")
+GameTooltip:ClearLines()
+GameTooltip:AddLine("花咕朵 角标")
+GameTooltip:AddLine("当前目标模式: " .. (badgeNames[db.targetMode or "smart"] or "智能"), 0.7, 0.7, 0.7)
+GameTooltip:AddLine("左键: 切换 单/群/智", 0.7, 0.7, 0.7)
+GameTooltip:AddLine("右键: 打开主界面", 0.7, 0.7, 0.7)
+GameTooltip:AddLine(db.lockPos and "已锁定位置(设置里解锁后可拖动)" or "拖动: 吸附到最近的屏幕角落", 0.7, 0.7, 0.7)
 GameTooltip:Show()
 end)
-modeBtn:SetScript("OnLeave", function() GameTooltip:Hide() end)
---[2026-11-04 模式钮刻入上边框后: 平时保持0.6透明度(作为边框的一部分始终可见),
--- 鼠标进入面板或按钮淡入到1(0.15s), 离开后留0.35s缓冲再淡回0.6]
-local MODE_REST_ALPHA = 0.6
-local modeFadeTarget = MODE_REST_ALPHA
-local modeFadeDelay = 0
-local function modeHoverIn()
-modeFadeDelay = 0
-modeFadeTarget = 1
-modeBtn:Show()
-end
-local function modeHoverOut()
-modeFadeDelay = 0.35
-end
-modeBtn:SetAlpha(MODE_REST_ALPHA)
-modeBtn:Show()
-modeBtn:SetScript("OnUpdate", function(self, elapsed)
-if modeFadeDelay > 0 then
-modeFadeDelay = modeFadeDelay - elapsed
-if modeFadeDelay > 0 then return end
-modeFadeDelay = 0
-modeFadeTarget = MODE_REST_ALPHA
-end
-local a = self:GetAlpha() or MODE_REST_ALPHA
-if a == modeFadeTarget then return end
-local step = elapsed / 0.15
-if a < modeFadeTarget then
-a = math.min(modeFadeTarget, a + step)
-else
-a = math.max(modeFadeTarget, a - step)
-end
-self:SetAlpha(a)
+badge:SetScript("OnLeave", function()
+badgeBg:SetVertexColor(0.08, 0.09, 0.12, 0.85)
+GameTooltip:Hide()
 end)
-panel:HookScript("OnEnter", modeHoverIn)
-panel:HookScript("OnLeave", modeHoverOut)
-modeBtn:HookScript("OnEnter", modeHoverIn)
-modeBtn:HookScript("OnLeave", modeHoverOut)
---[2026-11-03 面板隐藏时把按钮透明度复位, 避免再次显示时还停在悬停亮度]
-panel:HookScript("OnHide", function()
-modeFadeDelay = 0
-modeFadeTarget = MODE_REST_ALPHA
-modeBtn:SetAlpha(MODE_REST_ALPHA)
-end)
-updateModeBtn()
-layoutModeBtn()
+applyBadgeCorner()
+updateModeBadge()
+--[HUD 总开关关闭时不显示角标(updateDisplay 每拍也会维持这个状态, 这里保证创建后第一拍前就一致)]
+if db.enabled == false then badge:Hide() end
 
 local noopLabel = panel:CreateFontString(nil, "OVERLAY", "GameFontNormal")
 local _nf = noopLabel:GetFont()
 local noopPt = 0
 local function fitNoop()
-local w = panel:GetWidth() or 52
-local pt = math.max(16, math.floor(w * 0.80 / 2))
+local w = (slotFrames[HUD_MID] and slotFrames[HUD_MID]:GetWidth()) or (HUD_SLOT * (db.scale or 1))
+local pt = math.max(10, math.floor(w * 0.42 + 0.5))
 if pt ~= noopPt then
 noopPt = pt
 noopLabel:SetFont(_nf, pt, "OUTLINE")
 end
 end
 noopLabel:SetFont(_nf, 16, "OUTLINE")
+--[待机提示画在中心槽上(信息带唯一保留的文字状态)]
 noopLabel:SetPoint("CENTER", panel, "CENTER", 0, 0)
 noopLabel:SetJustifyH("CENTER")
 noopLabel:SetTextColor(cv(C.brand))
@@ -1065,35 +981,35 @@ local HEALER_SPEC_KEYS = {
 noopLabel:SetText("待机")
 noopLabel:Hide()
 
---[2026-11-04 技能名缩小到不超过边框厚度, 放在底部边框带内]
-local function layoutTexts()
-  local w = panel:GetWidth() or 58
-  local p = iconPad(w)
-  local c = math.max(9, math.floor((iconPad(w) - 3) * 32 / 12 + 0.5))
-  local thick = math.max(3, math.floor(p * 0.4 + 0.5))
-  -- 字号不超过施法条下方边框带的可用高度(p-thick)
-  local labelH = p - thick
-  label:ClearAllPoints()
-  label:SetPoint("CENTER", panel, "BOTTOM", 0, labelH / 2)
-  local font, _, flags = label:GetFont()
-  label:SetFont(font, math.max(7, math.floor(labelH * 0.85)), flags)
+--[2026-12-29 HUD最小化: 技能名标签与 layoutTexts 一并删除(showName 设置项已清理);
+-- 版式只剩信息带+上下功能带, 缩放时统一由 layoutHud 重排]
+layoutHud = function()
+local v = db.scale or 1
+panel:SetSize(HUD_W * v, HUD_H * v)
+layoutResBars()
+-- GCD 节奏圈跟随中心槽
+local mid = slotFrames[HUD_MID]
+cooldown:ClearAllPoints()
+cooldown:SetPoint("TOPLEFT", mid, "TOPLEFT", 0, 0)
+cooldown:SetPoint("BOTTOMRIGHT", mid, "BOTTOMRIGHT", 0, 0)
+noopLabel:ClearAllPoints()
+noopLabel:SetPoint("CENTER", mid, "CENTER", 0, 0)
+fitNoop()
+resizeCastBtn()
 end
-UI.layoutTexts = layoutTexts
-layoutTexts()
+UI.layoutHud = layoutHud
 
 local function applyBrandScale(v)
---[2026-11-04 缩放后重排图标/蚀刻边框/施法条与符文带/技能名]
 -- 显式设尺寸, 防止 GetWidth 在面板首次显示前返回 0 导致条尺寸为负
-panel:SetSize(58 * (v or db.scale or 1), 58 * (v or db.scale or 1))
-if relinkFrameTex then relinkFrameTex() end
+panel:SetSize(HUD_W * (v or db.scale or 1), HUD_H * (v or db.scale or 1))
+layoutHud()
 end
 applyBrandScale(db.scale)
 -- 立即刷新一次施法条/符文状态, 不等 resTicker 第一拍
 updateResBars()
 
---[2026-11-01 去掉边框: 四边框贴图与layoutEdges整体移除. 保留空表edges, 旧存档/导入/重载路径
---里遍历边框的代码仍会跑但不再有任何可见元素]
-local edges = {}
+--[2026-12-29 HUD最小化: 四边框空表 edges 与 db.showBorder/showName 一并删除, 不留死配置]
+
 
 --[2026-11-01 拖动跟手修复v2: 上一版加了 SetClampedToScreen(true), 拖动时会被持续钳制在屏幕内,
 -- 贴近边缘就"拉不动/弹回", 与其它可拖动窗口手感不一致。现改为:
@@ -1128,14 +1044,7 @@ panel:SetPoint("CENTER", UIParent, "CENTER", db.x, db.y)
 end
 end
 local function deferDragStop()
-if not InCombatLockdown() then applyDragStop(); return end
-local hook = CreateFrame("Frame")
-hook:RegisterEvent("PLAYER_REGEN_ENABLED")
-hook:SetScript("OnEvent", function(self)
-self:UnregisterAllEvents()
-self:SetScript("OnEvent", nil)
-applyDragStop()
-end)
+runOutOfCombat(applyDragStop)
 end
 panel:SetScript("OnDragStart", function(self)
 if InCombatLockdown() or db.lockPos then return end
@@ -1157,22 +1066,41 @@ local noopBreath = false
 --[2026-10-11 v2.3 性能优化: updateDisplay变更检测——SetText/SetTexture/SetCooldown/SetVertexColor
 -- 即使参数相同也会触发布局与渲染提交, 20Hz刷新下是最大CPU热点. 状态未变化时全部跳过]
 local lastDisp = {
-id = -1, macro = nil, tex = nil, nameText = nil,
+id = -1, macro = nil, tex = nil,
 cdS = -1, cdE = -1, dimmed = nil, noopOn = nil
 }
---[2026-11-12 显示平滑: 图标切换时做 0.1 秒淡入(0.45→1), 避免硬切; 不做闪烁/发光]
-local ICON_FADE = 0.10
-local iconFadeLeft = 0
 
---[2026-10-30 换肤: 主图标是面板唯一的大面积视觉元素, 原来永远纯白不受皮肤影响(用户感知"跟没换一样").
--- 现按皮肤iconTint相乘着色(默认=纯白保持原图), 冷却变暗时再乘iconDim; 切换皮肤即时重绘]
+--[2026-12-29 HUD最小化 信息带状态:
+-- hist  = 已释放过的推荐(最近在前, 最多2项) → 中心左侧两槽
+-- chain = 后继推荐(不含当前, 最多2项)    → 中心右侧两槽
+-- band  = 当前这一拍要显示的槽内容(索引与 slotFrames 对齐), 只在推荐序列变化时重建]
+local hist = {}
+local chain = {}
+local chainAt = 0
+local CHAIN_MIN_INTERVAL = 0.5   -- 后继链求值代价高, 契约要求调用方节流(≥0.5s)
+local band = {}
+local BAND_FADE = 0.12           -- 槽位 alpha 插值时长(秒), 避免推进时硬切
+
+--[alpha 渐变公式: d = 距中心槽的格数; a = max(0.08, 1 - 0.46*d).
+-- 5 槽时 d=0→1.00 / d=1→0.54 / d=2→0.08, 形成"透明→清晰→透明"的连续过渡,
+-- 最外侧落在用户要求的 0.05–0.15 区间]
+local function bandAlpha(i)
+local d = math.abs(i - HUD_MID)
+return math.max(0.08, 1 - 0.46 * d)
+end
+
+--[2026-10-30 换肤: 图标按皮肤iconTint相乘着色(默认=纯白保持原图), 冷却变暗时再乘iconDim;
+-- 只作用于中心槽(当前推荐), 两侧历史/后继槽保持原色, 切换皮肤即时重绘]
 local function applyIconTint(dim)
 local t = C.iconTint or { 1, 1, 1 }
 local d = C.iconDim or { 1, 1, 1 }
+local mid = slotFrames[HUD_MID]
+local tex = mid and mid.tex
+if not tex then return end
 if dim then
-icon:SetVertexColor(d[1] * t[1], d[2] * t[2], d[3] * t[3], 1)
+tex:SetVertexColor(d[1] * t[1], d[2] * t[2], d[3] * t[3], 1)
 else
-icon:SetVertexColor(t[1], t[2], t[3], 1)
+tex:SetVertexColor(t[1], t[2], t[3], 1)
 end
 end
 UI.skinAdd(function() applyIconTint(lastDisp.dimmed) end)
@@ -1199,12 +1127,57 @@ end
 return apl._fbHide
 end
 
+--[2026-12-29 HUD最小化 信息带刷新: 只在推荐序列变化时重建 band 并逐槽写贴图;
+-- 槽位 frame 恒定, 一次调用内把所有槽位改完(不会出现"中心已换、左右还是空"的中间帧)]
+local function bandApply()
+for i = 1, HUD_SLOTS do
+local f = slotFrames[i]
+local e = band[i]
+if e and e.tex then
+if f._id ~= e.id then
+f.tex:SetTexture(HuaGuDuo.hdIcon(e.tex))
+f._id = e.id
+end
+f._target = bandAlpha(i)
+f._alpha = f._target
+f.tex:SetAlpha(f._target)
+f.tex:Show()
+else
+f._id = nil
+f._target = nil
+f._alpha = nil
+f.tex:Hide()
+end
+end
+end
+--[对外只读导出: 冒烟门禁据此校验槽位顺序/中心alpha=1/两侧递减/最外接近0]
+UI.hudBand = {
+slots = slotFrames, mid = HUD_MID, total = HUD_SLOTS,
+alphaAt = bandAlpha,
+current = function() return band end,
+historyCount = function() return #hist end,
+chainCount = function() return #chain end,
+}
+
 local function updateDisplay()
+if badge then
+if db.enabled and Executor then badge:Show() else badge:Hide() end
+end
 if not db.enabled or not Executor or db.showIcon == false then
 if panel:IsShown() then panel:Hide() end
 return
 end
 if not panel:IsShown() then panel:Show() end
+--[切换专精/APL: 历史(已释放)与后继链作废, 避免把上一专精的技能当成"已释放"继续显示;
+-- lastDisp.id 置 -1 强制下一拍整条信息带重建]
+local aplCur = HuaGuDuo.APL
+local aplKey = aplCur and aplCur.key or nil
+if lastDisp.aplKey ~= aplKey then
+lastDisp.aplKey = aplKey
+hist = {}
+chain = {}
+lastDisp.id = -1
+end
 local spellID, macro = Executor.getLastSpell()
 --[2026-11-04 隐藏普攻兜底: 推荐为6603或猎人NOOP(9999990, /stopmacro)时
 -- 保持上一个技能的图标显示(施放载荷不受影响), 不显示"待机"占位——与4.4行为一致;
@@ -1225,25 +1198,17 @@ else
 spellID = nil
 end
 end
---[2026-10-21 4.2回归修复"斩杀阶段显示错乱/卡死": 原判据 spellID>0 把负ID合成宏当成"无推荐"落入下方else死分支,
--- 该分支只在 lastDisp.id~=0 时刷新一次图标, 之后图标/技能名/发光/冷却全部定格. 负ID并不是"无推荐", 而是APL的
--- 合法推荐行: 战士 -100000-id / -200000-id (英勇打击/顺劈斩+斩杀连招, 斩杀期因怒气溢出大量产出)、影牧 -10000/-20000
--- (切焦点)、盗贼 -113、工程手套 -112、炸弹 -100. 战士斩杀期推荐长期停留在负ID连招 → 图标一直不刷新(卡死),
--- 或停留在上一个正ID技能图标(错乱), 而实际按键施放正常, 与用户反馈完全吻合.
--- 修复: 负ID按"宏推荐"正常刷新——图标取 Executor.lastIcon(由ActionList行[4]), 技能名取宏内首个/cast,
--- 负ID调用GetSpellCooldown无意义故冷却圈直接清空(发光已随呼吸灯一并移除)]
+--[2026-10-21 4.2回归修复"斩杀阶段显示错乱/卡死": 负ID是APL合法推荐行(合成宏), 仍按宏推荐刷新,
+-- 图标取 Executor.lastIcon(由ActionList行[4]); 负ID调用GetSpellCooldown无意义故冷却圈直接清空]
 if spellID and spellID ~= 0 then
 local isNeg = spellID < 0
 local isNoop = (Executor.lastMacro == "待机") and not hideFallback
 local stateChanged = lastDisp.id ~= spellID or lastDisp.macro ~= macro or lastDisp.noopOn ~= isNoop
---[2026-11-16 修复"显示A实际放B"(鸟德月火术等): 原实现非施放驱动的切换做100ms合并,
--- 期间直接return不重绘 → 可见图标最长滞后100ms, 而按钮载荷已按新推荐更新, 玩家在这个窗口里
--- 点击就会"看到月火术、放出去的是别的技能". 载荷与显示必须同拍, 故删除该合并;
--- stateChanged本身已过滤掉无变化的每帧调用, 不会引入额外重绘开销]
+--[2026-11-16 修复"显示A实际放B": 载荷与显示必须同拍, 不做时间合并;
+-- stateChanged 本身已过滤掉无变化的每帧调用, 不引入额外重绘开销]
 if stateChanged then
 lastDisp.updatedAt = GetTime()
---[2026-11-18 真机定位"推荐在快要按键时突然切换": /hgd recwatch 开启后, 每次可见图标变化
--- 打印 旧→新/内部推荐/GCD/读条剩余/资源, 便于判断是APL结果变了还是显示层被改写]
+--[2026-11-18 真机定位"推荐在快要按键时突然切换": /hgd recwatch 开启后打印每次可见变化]
 if Executor and Executor._recWatch then
 local _cEnd = select(4, Compat.CastInfo("player"))
 print(string.format("花咕朵[显示切换] t=%.2f %s→%s 推荐=%s GCD=%.2f 读条剩=%.2f 蓝=%s",
@@ -1252,37 +1217,46 @@ GetTime(), tostring(lastDisp.id), tostring(spellID), tostring(Executor.lastSpell
 (_cEnd and _cEnd / 1000 - GetTime()) or 0,
 tostring(UnitPower and UnitPower("player", 0))))
 end
-local name, tex
---[2026-11-12 CD显示: 物品行(饰品13/14、工程手套10)按槽位取物品名/图标/冷却,
+local tex
+--[2026-11-12 CD显示: 物品行(饰品13/14、工程手套10)按槽位取物品图标/冷却,
 -- 不再对槽位号调用 GetSpellInfo/GetSpellCooldown(槽位不是技能, 永远拿不到冷却)]
 local itemSlot = Executor.lastItemSlot
 if itemSlot and itemSlot > 0 then
-local iid = GetInventoryItemID and GetInventoryItemID("player", itemSlot)
-name = iid and GetItemInfo(iid) or nil
 tex = GetInventoryItemTexture and GetInventoryItemTexture("player", itemSlot) or nil
 elseif not isNeg then
---[2026-11-16 重编号/不同rank: 名称/图标也按名称桥解析后的已学ID查询.
--- 原ID不在本端DBC时 GetSpellInfo 返回nil → 技能名空白(图标仍有行贴图兜底)]
+--[2026-11-16 重编号/不同rank: 图标按名称桥解析后的已学ID查询]
 local dispID = (Engine and Engine.resolveID and Engine.resolveID(spellID)) or spellID
---[M4 兼容层收敛: 名称/图标取 Core/Compat 的缓存接口, 不再直调 GetSpellInfo/GetSpellTexture]
-name = Compat.SpellName(dispID)
-tex = name and Compat.SpellTexture(dispID) or nil
+if Compat.SpellName(dispID) then tex = Compat.SpellTexture(dispID) end
 end
 if not tex then tex = Executor.lastIcon end
 if not tex then tex = "Interface\\Icons\\INV_Misc_Book_01" end
-if not name and isNeg and macro and macro ~= "" then
-local first = tostring(macro):match("/cast%s+([^\n]+)")
-if first then
-first = first:gsub("%b[]%s*", ""):gsub("^!%s*", ""):gsub("%s+$", "")
-if first ~= "" then name = first end
-end
-end
 local prevNoop = lastDisp.noopOn
+--[推进: 上一拍的"当前"进入历史槽(已释放), 最多保留2项; 同一技能不重复入栈]
+if not isNoop and lastDisp.tex and lastDisp.id and lastDisp.id ~= 0 then
+if not (hist[1] and hist[1].id == lastDisp.id) then
+table.insert(hist, 1, { id = lastDisp.id, tex = lastDisp.tex })
+while #hist > HUD_MID - 1 do table.remove(hist) end
+end
+end
+--[后继链: 仅在推荐序列变化时重取, 且遵守 ≥0.5s 的节流(契约 §4.2); 首项=当前, 跳过]
+local now = GetTime()
+if now - chainAt >= CHAIN_MIN_INTERVAL then
+chainAt = now
+chain = {}
+if not isNoop and Executor.getRecommendationChain then
+local ok, list = pcall(Executor.getRecommendationChain, HUD_SLOTS - HUD_MID + 1)
+if ok and type(list) == "table" then
+for k = 2, #list do
+if #chain >= HUD_SLOTS - HUD_MID then break end
+chain[#chain + 1] = { id = list[k].id, tex = list[k].icon }
+end
+end
+end
+end
 lastDisp.id = spellID
 lastDisp.macro = macro
 lastDisp.noopOn = isNoop
 if isNoop then
-icon:SetTexture(nil)
 lastDisp.tex = nil
 fitNoop()
 if prevNoop ~= true then
@@ -1290,23 +1264,20 @@ local aplNow = HuaGuDuo.APL
 noopLabel:SetText((aplNow and HEALER_SPEC_KEYS[aplNow.key]) and "无残血目标" or "待机")
 noopLabel:Show()
 end
-if lastDisp.nameText ~= "" then label:SetText(""); lastDisp.nameText = "" end
 else
 if prevNoop == true then noopLabel:Hide() end
-if lastDisp.tex ~= tex then
-local hadTex = lastDisp.tex ~= nil
-icon:SetTexture(HuaGuDuo.hdIcon(tex)); lastDisp.tex = tex
---[2026-11-12 显示平滑: 已有图标时切换做淡入, 首次显示不做]
-if hadTex then iconFadeLeft = ICON_FADE; icon:SetAlpha(0.45) end
+lastDisp.tex = tex
 end
-if db.showName then
-local t = name or ""
-if lastDisp.nameText ~= t then label:SetText(t); lastDisp.nameText = t end
-elseif lastDisp.nameText ~= "" then
-label:SetText("")
-lastDisp.nameText = ""
+--[重建信息带: 从左到右 = 已释放(历史) → 当前 → 将要释放(后继链)]
+for i = 1, HUD_SLOTS do band[i] = nil end
+if not isNoop then band[HUD_MID] = { id = spellID, tex = tex } end
+band[HUD_MID - 1] = hist[1]
+band[HUD_MID - 2] = hist[2]
+if not isNoop then
+band[HUD_MID + 1] = chain[1]
+band[HUD_MID + 2] = chain[2]
 end
-end
+bandApply()
 end
 local c1, c2 = 0, 0
 local dimmedCD = false
@@ -1320,8 +1291,7 @@ if cdSlot and cdSlot > 0 then
 local s0, d0 = Compat.InventoryCooldown("player", cdSlot)
 if s0 and s0 > 0 and d0 and d0 > 0 and (s0 + d0 - GetTime()) > 0.1 then dimmedCD = true end
 elseif not isNeg then
---[2026-11-16 重编号/不同rank: 读冷却/暗化也要按名称桥解析后的已学ID, 否则原ID查不到CD
--- 会漏掉"冷却暗化"这一视觉提示(与直投校验同一类ID问题)]
+--[2026-11-16 重编号/不同rank: 读冷却/暗化也要按名称桥解析后的已学ID, 否则原ID查不到CD]
 local cdIDResolved = (Engine and Engine.resolveID and Engine.resolveID(spellID)) or spellID
 cdID = cdIDResolved
 --[M4 兼容层收敛: 冷却读取走 Compat(C_Spell/旧全局/按名称三条路只在兼容层级联)]
@@ -1347,7 +1317,6 @@ if dimmed ~= lastDisp.dimmed then
 lastDisp.dimmed = dimmed
 applyIconTint(dimmed)
 end
---[2026-10-30 图标不再随面板透明度淡出(见applyPanelAlpha注释)]
 if c1 and c1 > 0 then
 if db.showCD then
 if lastDisp.cdS ~= c1 or lastDisp.cdE ~= c2 then
@@ -1368,8 +1337,9 @@ if lastDisp.id ~= 0 then
 lastDisp.id = 0
 lastDisp.cdS = -1
 lastDisp.dimmed = nil
-icon:SetTexture(HuaGuDuo.hdIcon(Executor.lastIcon or "Interface\\Icons\\INV_Misc_QuestionMark"))
-if lastDisp.nameText ~= "" then label:SetText(""); lastDisp.nameText = "" end
+--[无推荐: 整条信息带一起清空, 不残留上一拍的槽位(避免"空帧"观感)]
+for i = 1, HUD_SLOTS do band[i] = nil end
+bandApply()
 cooldown:Clear()
 applyIconTint(false)
 end
@@ -1393,16 +1363,6 @@ local _GetTime, _sin = GetTime, math.sin
 updater:SetScript("OnUpdate", function(self, elapsed)
 --[2026-10-11 v2.3 性能优化: 插件禁用且面板已隐藏时跳过全部每帧工作]
 if db.enabled == false and not panel:IsShown() then return end
---[2026-11-12 显示平滑: 图标切换淡入(仅切换后0.1秒内写Alpha, 平时零开销)]
-if iconFadeLeft > 0 then
-iconFadeLeft = iconFadeLeft - elapsed
-if iconFadeLeft <= 0 then
-iconFadeLeft = 0
-icon:SetAlpha(1)
-else
-icon:SetAlpha(1 - 0.55 * (iconFadeLeft / ICON_FADE))
-end
-end
 animTimer = animTimer + elapsed
 dispTimer = dispTimer + elapsed
 specTimer = specTimer + elapsed
@@ -2409,7 +2369,7 @@ if cur == "smart" then db.targetMode = "single"
 elseif cur == "single" then db.targetMode = "aoe"
 else db.targetMode = "smart" end
 updateModeShow()
-if updateModeBtn then updateModeBtn() end
+if UI.updateModeBadge then UI.updateModeBadge() end
 end)
 makeTip(modeBtnShow, "单体=只打单体循环; AOE=只打多目标; 智能=按实际目标数自动判断(默认)")
 updateModeShow()
@@ -2774,26 +2734,20 @@ UI.skinAdd(function() scaleLbl:SetTextColor(cv(C.textMid)) end)
 y = -36
 scaleSlider = makeSlider(pageShow, COL1, y, 0.5, 3.0, 0.1, function() return db.scale end, function(v)
 db.scale = v
-panel:SetSize(58 * v, 58 * v)
-resizeCastBtn()
+--[信息带/上下功能带/点击按钮全部按新缩放重排]
 applyBrandScale(v)
-end, "主面板大小(0.5~3倍, 含图标, 即时生效)", function(v) return math.floor(v * 100) .. "%" end)
+end, "主面板大小(0.5~3倍, 含信息带, 即时生效)", function(v) return math.floor(v * 100) .. "%" end)
 --[2026-12-29 M6 UI取舍: 原「资源条轨道」透明度滑条随血条/蓝条/跑马灯一并删除(设置项+存档键)]
 y = y - 36
-showCb = makeCheck(pageShow, COL1, y, "冷却转圈", function() return db.showCD end, function(v) db.showCD = v end, "技能冷却时图标显示转圈动画(不显示数字)")
---[2026-10-30 技能名开关即时生效: 原回调只改db, 而名字刷新被"推荐变化"检测挡在stateChanged分支里
--- → 推荐长时间不变时, 关闭/开启"技能名称"看不出任何区别. 现强制下一拍全量刷新]
-nameCb = makeCheck(pageShow, COL2, y, "技能名称", function() return db.showName end, function(v)
-db.showName = v
-lastDisp.id = -1
-end, "图标下方显示当前技能名称")
+--[2026-12-29 HUD最小化: 「技能名称」勾选框随技能名标签一并删除(showName 存档键已清理);
+-- 冷却暗化移到第2列, 与冷却转圈同一行, 不留空洞]
+showCb = makeCheck(pageShow, COL1, y, "冷却转圈", function() return db.showCD end, function(v) db.showCD = v end, "GCD期间中心槽显示转圈节奏(不显示数字)")
+dimCb = makeCheck(pageShow, COL2, y, "冷却暗化", function() return db.dimCooldown end, function(v) db.dimCooldown = v end, "技能冷却中中心槽图标自动压暗, 就绪恢复全彩")
 y = y - 32
---[2026-11-01 边框功能已移除, 原"边框"勾选框整行删除]
-dimCb = makeCheck(pageShow, COL1, y, "冷却暗化", function() return db.dimCooldown end, function(v) db.dimCooldown = v end, "技能冷却中图标自动压暗, 就绪恢复全彩")
-showIconCb = makeCheck(pageShow, COL2, y, "显示技能图标", function() return db.showIcon end, function(v)
+showIconCb = makeCheck(pageShow, COL1, y, "显示技能带", function() return db.showIcon end, function(v)
 db.showIcon = v
 if v then panel:Show() else panel:Hide() end
-end, "主面板技能图标显示/隐藏. 隐藏后仍可按键施放, 用 /hgd 打开面板")
+end, "横向技能信息带显示/隐藏. 隐藏后仍可按键施放, 用 /hgd 打开面板")
 --[2026-11-04 隐藏普攻兜底: 按专精保存; 勾选后APL回落普攻(6603)时图标保持上一个技能不切换,
 -- 避免图标频繁闪"自动攻击"显得杂乱. 默认: 6603兜底行不含真实/cast时开启(绝大多数专精),
 -- 含真实/cast的(血DK/邪DK/毁灭)默认关闭]
@@ -2858,18 +2812,17 @@ UI.skinAdd(paintSkinSel)
 y = y - 32
 local resetBtn = makeFlatButton(pageShow, "恢复默认设置", 180, 24)
 resetBtn:SetPoint("LEFT", pageShow, "TOPLEFT", COL1, y)
-makeTip(resetBtn, "将主面板大小/冷却转圈/技能名/边框/暗化/图标显示/锁定/隐藏普攻兜底/键位 恢复默认并即时生效")
+makeTip(resetBtn, "将主面板大小/冷却转圈/冷却暗化/技能带显示/锁定/隐藏普攻兜底/键位 恢复默认并即时生效")
 resetBtn:SetScript("OnClick", function()
 db.scale = 1.0
-db.showCD = true; db.showName = true; db.showBorder = true
+db.showCD = true
 db.dimCooldown = true; db.showIcon = true
 --[2026-11-04 隐藏普攻兜底也属于显示设置: 清空按专精覆盖, 回到随兜底行性质的默认值]
 db.hideAutoAttack = {}
 db.lockPos = false; db.keybind = "F8"; db.keybind2 = nil; db.keybindCycle = nil
-panel:SetSize(58, 58); resizeCastBtn(); applyBrandScale(1)
-relinkFrameTex(); if UI.layoutTexts then UI.layoutTexts() end
+applyBrandScale(1)
 scaleSlider:SetValue(1.0)
-showCb:SetChecked(true); nameCb:SetChecked(true)
+showCb:SetChecked(true)
 dimCb:SetChecked(true); showIconCb:SetChecked(true); lockCb:SetChecked(false)
 if hideAutoCb then hideAutoCb:SetChecked(hideAutoAttackOn()) end
 bindBtn.text:SetText("按键绑定1: F8")
@@ -4635,7 +4588,7 @@ end
 elseif msg == "export" then
 
 local parts = {}
-local scalars = { "enabled","keybind","keybind2","keybindCycle","scale","showCD","showName","showBorder","dimCooldown","showIcon","lockPos","autoRacial","autoTrinket","autoPotion","disableAOE" }
+local scalars = { "enabled","keybind","keybind2","keybindCycle","scale","showCD","dimCooldown","showIcon","lockPos","autoRacial","autoTrinket","autoPotion","disableAOE" }
 for _, k in ipairs(scalars) do
 local v = db[k]
 if v ~= nil then parts[#parts+1] = k .. "=" .. tostring(v) end
@@ -4648,7 +4601,7 @@ local arg = rawMsg:match("^%S+%s+(.+)$")
 if not arg or arg == "" then print("花咕朵[导入] 用法: /hgd import <导出的设置串>"); return end
 --[2026-10-20 L1修复: 导入串key原样写入db, 任意key注入(如meta=x)会让migrateConfig把meta当表索引而崩溃.
 -- 仅接受与导出一致的标量白名单key, 其余静默跳过]
-local importAllow = { enabled=true,keybind=true,keybind2=true,keybindCycle=true,scale=true,showCD=true,showName=true,showBorder=true,dimCooldown=true,showIcon=true,lockPos=true,autoRacial=true,autoTrinket=true,autoPotion=true,disableAOE=true }
+local importAllow = { enabled=true,keybind=true,keybind2=true,keybindCycle=true,scale=true,showCD=true,dimCooldown=true,showIcon=true,lockPos=true,autoRacial=true,autoTrinket=true,autoPotion=true,disableAOE=true }
 for k, v in string.gmatch(arg, "([%w_]+)=([^%s]+)") do
 if not importAllow[k] then
 -- 非白名单key跳过
@@ -4657,7 +4610,7 @@ elseif v == "false" then db[k] = false
 elseif tonumber(v) then db[k] = tonumber(v)
 else db[k] = v end
 end
-panel:SetSize(58 * (db.scale or 1), 58 * (db.scale or 1)); resizeCastBtn(); applyBrandScale(db.scale or 1)
+applyBrandScale(db.scale or 1)
 if db.showIcon == false then panel:Hide() else panel:Show() end
 if Executor and Executor.setKeybind then Executor.setKeybind(db.keybind or "F8") end
 if Executor and Executor.setKeybind2 then Executor.setKeybind2(db.keybind2) end
@@ -4669,8 +4622,7 @@ bindBtn.text:SetText("按键绑定1: " .. tostring(db.keybind or "F8"))
 bindBtn2.text:SetText("按键绑定2: " .. tostring(db.keybind2 or "未设置"))
 bindBtn3.text:SetText("切换APL: " .. tostring(db.keybindCycle or "未设置"))
 scaleSlider:SetValue(db.scale or 1)
-showCb:SetChecked(db.showCD ~= false); nameCb:SetChecked(db.showName ~= false)
-if borderCb then borderCb:SetChecked(db.showBorder ~= false) end
+showCb:SetChecked(db.showCD ~= false)
 dimCb:SetChecked(db.dimCooldown ~= false); showIconCb:SetChecked(db.showIcon ~= false); lockCb:SetChecked(db.lockPos == true)
 enableCb:SetChecked(db.enabled ~= false)
 aoeCb:SetChecked(db.disableAOE == true)
@@ -5109,16 +5061,15 @@ UI.db = db
 if cfg and not keepCfg then cfg:Hide() end --[2026-10-21 D05: 惰性加载下cfg可能尚未创建, 加nil守卫]
 if db.keybind == "ALT-1" then db.keybind = "F8" end
 local sc = db.scale or 1
-panel:SetSize(58 * sc, 58 * sc)
-resizeCastBtn()
+--[2026-12-29 HUD最小化: 尺寸/信息带/上下功能带/点击按钮统一由 applyBrandScale→layoutHud 重排]
 --[2026-12-29 M6 UI取舍: 原此处按 db.alpha 重设资源条轨道透明度, 设置项删除后轨道固定为默认档]
---[2026-11-01 跑马灯"只有一个角"的根因: 登录/重载后此处只改了面板尺寸, 从未调用relinkFrameTex,
--- 灯环仍是加载期58px时的坐标, 于是整圈灯全挤在左上角一小块里. 现按存档缩放重建灯环+图标边距]
 applyBrandScale(sc)
 --[2026-10-19 质检修复U4: 恢复面板拖拽保存的位置, 原仅加载期SetPoint导致登录后重置]
 panel:ClearAllPoints()
 panel:SetPoint("CENTER", UIParent, "CENTER", db.x or 0, db.y or 0)
-if db.showBorder then for _, e in ipairs(edges) do e:Show() end else for _, e in ipairs(edges) do e:Hide() end end
+--[2026-12-29 HUD最小化: 角标按存档角落重新吸附(根角标锚点, 不依赖主面板位置)]
+if UI.applyBadgeCorner then UI.applyBadgeCorner() end
+if UI.updateModeBadge then UI.updateModeBadge() end
 if HuaGuDuo.Executor and HuaGuDuo.Executor.setKeybind then
 HuaGuDuo.Executor.setKeybind(db.keybind or "F8")
 end
@@ -5133,8 +5084,6 @@ if bindBtn and bindBtn.text then bindBtn.text:SetText("按键绑定1: " .. (db.k
 if bindBtn2 and bindBtn2.text then bindBtn2.text:SetText("按键绑定2: " .. (db.keybind2 or "未设置")) end
 if bindBtn3 and bindBtn3.text then bindBtn3.text:SetText("切换APL: " .. (db.keybindCycle or "未设置")) end
 if showCb then showCb:SetChecked(db.showCD ~= false) end
-if nameCb then nameCb:SetChecked(db.showName ~= false) end
-if borderCb then borderCb:SetChecked(db.showBorder ~= false) end
 if dimCb then dimCb:SetChecked(db.dimCooldown ~= false) end
 if autoRacialCb then autoRacialCb:SetChecked(db.autoRacial ~= false) end
 if autoTrinketCb then autoTrinketCb:SetChecked(db.autoTrinket ~= false) end
