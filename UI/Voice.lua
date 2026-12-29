@@ -82,27 +82,55 @@ function V.resolveName(id, aplName)
 	return nil
 end
 
+--[索引校验 + 返回值校验的双门播放.
+-- 2026-12-30 修复(c029de1 泰坦实测): 原来只用 pcall 判"调用没抛错",
+-- 而 3.3.5 的 PlaySoundFile 在文件缺失时是"正常返回 false", pcall 仍是 true →
+-- 缺文件既不计 missing 也不静默, QA 侧看到 noindex 但 missing=0. 现在:
+--   1) 名字必须在索引里且哈希形态合法(索引校验);
+--   2) PlaySoundFile 的 willPlay 显式返回 false 视为缺文件(返回值校验);
+-- 两门任一不过都记 missing 并返回 false(调用方静默, 不刷屏).
+-- 注: 少数客户端 PlaySoundFile 不返回 willPlay(nil) → 只能靠索引校验兜底, 这一点写进报告]
+local function hashOk(name)
+	if not V.available() then return nil end
+	local h = IDX.names[name]
+	if type(h) ~= "string" or h == "" then return nil end
+	if not h:match("^[0-9a-f]+$") then return nil end
+	return h
+end
+
+local function tryPlay(path)
+	local okc, willPlay = pcall(PlaySoundFile, path, "Dialog")
+	if okc and willPlay ~= false then return true end
+	local ok2, will2 = pcall(PlaySoundFile, path, "Master")
+	if ok2 and will2 ~= false then return true end
+	return false
+end
+
 --[拼路径并播放; channel 优先 Dialog(语音通道), 失败回落 Master. 全程 pcall, 缺文件不报错]
 function V.play(name)
-	if not name or not V.available() then return false end
-	local hash = IDX.names[name]
+	if not name then return false end
+	local hash = hashOk(name)
 	if not hash then
 		V.stats.missing = V.stats.missing + 1
 		V.stats.lastMissing = name
+		V.stats.lastMissingAt = GetTime()
 		return false
 	end
 	local d = gdb()
 	local voice = V.voiceLabel[d.ttsVoice] and d.ttsVoice or "female_calm"
 	local vol = V.volumeLabel[d.ttsVolume] and d.ttsVolume or "mid"
 	local path = "Interface\\AddOns\\HuaGuDuo\\Media\\Voice\\" .. voice .. "\\" .. vol .. "\\" .. hash .. ".mp3"
-	local ok = pcall(PlaySoundFile, path, "Dialog")
-	if not ok then ok = pcall(PlaySoundFile, path, "Master") end
-	if ok then
+	if tryPlay(path) then
 		V.stats.played = V.stats.played + 1
 		V.stats.lastPlayed = name
 		V.stats.lastAt = GetTime()
+		return true
 	end
-	return ok
+	--[索引有登记但客户端放不出来(文件缺失/编码不被支持) → 同样计入 missing, 静默]
+	V.stats.missing = V.stats.missing + 1
+	V.stats.lastMissing = name
+	V.stats.lastMissingAt = GetTime()
+	return false
 end
 
 --[队列推进: "两者"模式先读当前、0.9s 后读下一个; 队列空则停 ticker(不空转)]

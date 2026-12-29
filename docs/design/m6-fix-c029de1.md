@@ -1,0 +1,144 @@
+# M6 修复轮（c029de1 泰坦实测 4 项 + 别名）
+
+| 项目 | 内容 |
+| --- | --- |
+| 分支 | `m6/hud-spec`（与一键驱散同一 HEAD 交付） |
+| 起因 | 泰坦 38002 实测反馈：角标被 ElvUI 小地图吃掉鼠标、Esc 双弹、朗读 missing 统计恒 0、`圣光之锤` 无音频 |
+| 影响面 | `UI/UI.lua`（角标层级/默认角落/菜单 Esc）、`UI/Voice.lua`（播放校验）、`tools/gen_voice.py` + `Data/VoiceIndex.lua` + `Media/Voice`（索引与音频）、`tools/check_voice.py`（门禁）、`tools/ui_smoke.lua`（断言） |
+| 默认行为 | 角标默认角落改为左上（仅默认值，不改已有存档的合法角落）；朗读仍默认关闭 |
+
+## 1) 角标被 ElvUI 小地图热区遮挡（A1）
+
+**现象**：`IsMouseOver()` 为真但 `OnEnter`/`OnClick` 不触发；把角标拖到左上角即可交互。
+
+**根因**：角标 frame 用的是 `SetFrameStrata("LOW")`，层级低于小地图（ElvUI 的小地图框体在 `MEDIUM`/`HIGH` 一带）。
+鼠标事件按"最上层可交互 frame"派发，因此鼠标落在重叠区时事件被小地图接走，角标只拿到 `IsMouseOver` 的几何判断。
+
+**改法**：
+
+1. 角标 `SetFrameStrata("TOOLTIP")` + `SetFrameLevel(100)`——角标是必须能悬停/点击的交互入口，层级必须高于常规 UI 与小地图；
+2. 菜单 `TOOLTIP`/level 120、菜单外点击 catcher `TOOLTIP`/level 110——三者同层，用 frameLevel 维持"菜单 > catcher > 角标"的先后；
+3. 默认角落 `hudCorner` 由 `BOTTOMRIGHT` 改为 `TOPLEFT`（`applyDefaults`、`applyBadgeCorner`、`openBadgeMenu` 三处回退口径一致）；
+4. 拖动/四角吸附逻辑完全不变（`OnDragStart`/`OnDragStop` + `snapBadgeCorner` 仍按松手位置吸附最近角）。
+
+**存档迁移**：只在"非法/缺失"时回落到 `TOPLEFT`；已有存档里合法的 `TOPRIGHT` **不强制改写**（用户自己摆过位置就尊重）。
+因此老用户升级后角标仍在右上，需要的话拖到左上即可（松手后自动记忆）；新装用户默认左上，避开小地图热区。
+
+**真机待验（T-A1）**：ElvUI 最小地图布局下，鼠标移到右上角标热区 → 角标淡入、`OnEnter` 生效、左键弹菜单可点；移到左上角同样可交互。
+
+## 2) Esc 关菜单同时弹游戏菜单（A2）
+
+**根因**：原实现是 `EnableKeyboard` + `SetFocus` + `OnKeyDown` 抢键关菜单，同时挂了 `ToggleGameMenu` 后置钩子兜底。
+按键被菜单消费后，ESC 绑定仍继续走 `ToggleGameMenu`；此时已经"没有特殊窗口可关"，于是打开游戏菜单 —— 表现为"关一次菜单 + 弹一次游戏菜单"。
+
+**改法（走标准机制）**：
+
+1. 菜单创建时把自己登记进 `UISpecialFrames`（FrameXML 的标准"Esc 可关窗口"数组）；
+2. 删掉 `EnableKeyboard`、`OnKeyDown`、`SetFocus` 三道抢键逻辑；
+3. 删掉 `ToggleGameMenu` 后置钩子（双弹的根源）；
+4. 菜单 `OnHide` 里补收 catcher：标准关窗路径是 `frame:Hide()`，不会走我们自己的 `closeBadgeMenu()`，
+   若不补这一步会留下全屏透明 catcher（"点哪都先关一次"）。
+
+**ESC 链路**：Esc → `ToggleGameMenu` → 先执行 `CloseSpecialWindows()`（遍历 `UISpecialFrames` 关掉可见窗口并返回 1）→ 返回非空就不再打开游戏菜单。菜单被关掉且游戏菜单不弹。
+
+**taint 评估**：菜单是普通 `Frame`（无 `SecureActionButtonTemplate`、无受保护属性、无安全模板），
+只往普通全局数组 `UISpecialFrames` 插一个字符串名字，不写任何受保护帧、不调用危险 API，不进入受保护执行路径。
+此前"不写 `UISpecialFrames`"的顾虑来自受保护的 APL 导入弹窗（`aplDlg`），那个弹窗仍然保持原来的键盘处理方式，未被本改动触碰。
+
+**若 3.3.5 实测仍双弹（降级预案，已记录）**：说明该客户端 `CloseSpecialWindows()` 未覆盖 `UISpecialFrames`。
+本包已消除"钩子兜底 + 抢键"这对组合，不会再出现"我们主动多弹一次"；届时最安全的进一步动作是把
+菜单的关闭改成"仅由 catcher 点击/菜单项关闭"，不参与 Esc（即 Esc 只弹游戏菜单，菜单留在原地由用户点掉），
+避免任何按键层写操作。这属于需要真机确认后再定的取舍，本包先按标准机制交付。
+
+**真机待验（T-A2）**：开菜单按 Esc → 只关菜单、不弹游戏菜单；连按两次 Esc → 第二次才弹游戏菜单；
+不出现"界面行为失效"黄字。
+
+## 3) Voice.play 缺文件不计 missing（A3）
+
+**根因**：`V.play` 原来只判 `pcall(PlaySoundFile, path)` 是否抛错。3.3.5 的 `PlaySoundFile` 在文件缺失时是
+"正常返回 `willPlay=false`"，`pcall` 依然为 `true` → 既不算 missing 也不报错，QA 侧看到 `noindex` 但 `missing` 恒为 0。
+
+**改法（双门校验）**：
+
+1. **索引校验**：名字必须存在于 `HuaGuDuo.VoiceIndex.names`，哈希必须是合法十六进制串；
+2. **返回值校验**：`PlaySoundFile` 的 `willPlay` 显式返回 `false` 视为缺文件（Dialog 不成就回落 Master 再试一次）；
+3. 两门任一不过：`stats.missing += 1`、记 `lastMissing/lastMissingAt`、返回 `false`，调用方静默（不刷屏、不打断施法）。
+
+**已知限制（如实记录）**：少数客户端 `PlaySoundFile` 不返回 `willPlay`（返回 nil），此时只能靠索引校验兜底；
+索引与磁盘不一致（有索引无文件）在该端仍可能漏计，需靠构建期门禁 `tools/check_voice.py` 保证一一对应。
+
+**回归断言**（`tools/ui_smoke.lua` §7.6）：
+
+| 断言 | 结果 |
+| --- | --- |
+| 未登记名字 → `missing+1`、返回 false | 通过 |
+| 已登记名字 + `PlaySoundFile` 返回 false → `missing+1`、不抛错 | 通过 |
+| `PlaySoundFile` 返回 true → `played+1`、`missing` 不变 | 通过 |
+| `PlaySoundFile` 抛错 → 静默计入 `missing`，不向上抛 | 通过 |
+
+## 4) `圣光之锤` 等技能缺音频 / 索引不完整（A4）
+
+**根因（两条）**：
+
+1. **治疗系 APL 的技能名整体没进索引**：熊猫人/泰坦治疗 APL 的动作行是 `HealerCore` 在运行期按法术 ID 拼出来的
+   （`/cast [@unit] .. names[key]`），APL 文件里没有 `/cast` 字面量，原提取器只扫"行内技能 + 宏内 `/cast`"，
+   于是 `圣光闪现`/`治疗祷言`/`治疗链`/`清洁术`/`野性成长` 等**全部漏掉**；
+2. **`圣光之锤` 在仓库里没有任何字面量**：它只存在于客户端 DBC（泰坦魔改技能），静态扫描永远扫不到。
+
+**改法**：
+
+1. 提取器（`tools/gen_voice.py`）新增第 3 个输入源：治疗系显示名表 `names = { ... }` / `SName = { ... }`
+   （只取表内的字符串值，去等级后缀、去条件括号，术语过滤与原有口径一致）；
+2. 新增第 4 个输入源 `tools/voice_extra.txt`：**只存在于客户端 DBC 的技能名**从这里补（当前内容：`圣光之锤`）。
+   维护规则写在文件头：QA 实测到 noindex 就往里加一行，重跑 `gen_voice.py`；
+3. 重新生成全部缺失音频（`--resume` 只补缺，不动已在包里的文件），并重写 `Data/VoiceIndex.lua`。
+
+**数量与体积（回答"473 名是否需要增加"：需要）**：
+
+| 指标 | 修复前 | 修复后 | 变化 |
+| --- | --- | --- | --- |
+| 索引技能名 | 473 | **539** | +66（治疗显示名表 +65，手工补充 +1） |
+| 音频文件数 | 4257 | **4851** | +594（66 × 3 音色 × 3 音量） |
+| 音频总量 | 6.41 MB | **7.31 MB** | +0.90 MB（红线 8MB，余量 0.69MB） |
+| 单文件 | ≈1.5KB | 同左 | mp3 / 16kHz 单声道 / 8kbps，去首尾静音 |
+
+体积仍在红线内，因此**不需要**减音色/降码率/按端分包；剩余余量约 0.69MB（约 510 个文件 ≈ 56 个技能名），
+下一轮若继续增加技能名逼近 8MB，按以下顺序处理：先降到 6kbps → 再把三档音量合并为运行期增益（需先确认客户端能力）→ 最后才按端分包。
+
+**构建期门禁**（`tools/check_voice.py`，退出码 0/1）：
+
+1. 索引里每个名字 × 3 音色 × 3 音量都必须存在且**非空**（缺一个即失败）；
+2. 磁盘上不允许出现索引之外的 mp3（改名残留检测）；
+3. 用**与生成器同一套提取器**复算"可推荐技能名"，要求与索引集合完全一致（缺 = noindex，多 = 可清理）；
+4. 索引声明的 `files` 必须等于实际 mp3 数；
+5. 音频总量 ≤ 8MB。
+
+## 5) `/hgd perf` 别名（QA 请求，非强制）
+
+`/hgd hudstats` 与 `/hgd perf` 等价（同一份只读读数：密度/场景/刷新次数/活跃模块/Frame/布局重算/错误/采样），
+帮助与自检列表都收录了 `perf`。
+
+## 6) 真机测试项（离线无法覆盖）
+
+| 编号 | 场景 | 期望 |
+| --- | --- | --- |
+| T-A1 | ElvUI 小地图在右上角，鼠标移到角标热区 | 角标淡入、悬停提示出现、左键弹出菜单且菜单项可点 |
+| T-A2 | 开菜单按 Esc | 只关菜单，不弹游戏菜单；无"界面行为失效" |
+| T-A3 | 关朗读后 / 开朗读 | 关闭时零播放；开启时推荐变化读一次，不打断施法 |
+| T-A4 | 泰坦端触发 `圣光之锤` 推荐 | 能听到"圣光之锤"语音；`/hgd hudstats` 无误 |
+| T-A5 | 老存档（`hudCorner=TOPRIGHT`）升级 | 角标仍在右上（不强改），可拖到左上并记忆 |
+| T-A6 | 拖动角标吸附四角 | 吸附正确、箭头朝向仍指屏幕内侧 |
+
+## 7) 变更文件
+
+| 文件 | 变更 |
+| --- | --- |
+| `UI/UI.lua` | 角标/菜单/catcher 层级 → `TOOLTIP`；默认 `hudCorner=TOPLEFT`；Esc 改 `UISpecialFrames` 并删抢键与 `ToggleGameMenu` 钩子；`OnHide` 收 catcher；`/hgd perf` 别名 |
+| `UI/Voice.lua` | `V.play` 双门校验（索引 + `willPlay` 返回值），缺文件计 `missing` 并静默 |
+| `tools/gen_voice.py` | 新增 `names/SName` 显示名表提取、`tools/voice_extra.txt` 补充名单 |
+| `tools/voice_extra.txt` | 新增（客户端专有技能名补充，当前 `圣光之锤`） |
+| `Data/VoiceIndex.lua` | 由生成器重写：473 → 539 名 |
+| `Media/Voice/**` | 新增 594 个 mp3（总计 4851 个 / 7.31MB） |
+| `docs/qa/voice_manifest.txt` | 由生成器重写（文件数/体积/参数） |
+| `tools/check_voice.py` | 新增"可推荐技能名 ↔ 索引"完整性对拍、空文件检测、`files` 声明一致性 |
+| `tools/ui_smoke.lua` | 新增 6 条角标层级/菜单 Esc/存档迁移断言、4 条朗读缺文件统计断言、`perf` 子命令 |

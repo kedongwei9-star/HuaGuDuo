@@ -9,7 +9,13 @@
        提取口径：
          1) ActionList 行 `{ id, "spell", "技能名" }` 的第三列（APL 自己声明的显示名）；
          2) 行内宏 / 所有字符串字面量里 `/cast`、`/use`、`#showtooltip` 后面的技能/物品名
-            （去掉 [@unit]/[nochanneling] 等条件与 (等级 N)/(rank N) 后缀）。
+            （去掉 [@unit]/[nochanneling] 等条件与 (等级 N)/(rank N) 后缀）；
+         3) 治疗系 APL 的 `names = { ... }` / `SName = { ... }` 显示名表 —— 这些 APL 的动作行由
+            HealerCore 在运行期按 ID 拼出来（`names` 是唯一的"最终显示名"来源），
+            只扫 1)/2) 会漏掉全部治疗技能（2026-12-30 修复: 治疗技能名此前整体没进索引）；
+         4) tools/voice_extra.txt 手工补充名单（每行一个名字，# 开头为注释）——
+            只存在于客户端 DBC、仓库里没有任何字面量的技能（如泰坦端魔改技能"圣光之锤"）
+            只能靠这张补充名单进入索引。
        同一技能名在四端之间去重（按名字，不区分 flavor）。
 
 输出：
@@ -62,6 +68,10 @@ STR_RE = re.compile(r'"((?:[^"\\]|\\.)*)"')
 CAST_RE = re.compile(r'(?:/cast|/use|#showtooltip)\s*(?:\[[^\]]*\]\s*)*([^\\"/\n;]+)')
 RANK_RE = re.compile(r'\((?:等级|rank)\s*\d+\)\s*$', re.I)
 CJK_RE = re.compile(r'[\u3400-\u9fff]')
+# 治疗系 APL 的显示名表: names = { big = "神圣之光", ... } / SName = { HealingWave = "治疗波" }
+NAMES_TABLE_RE = re.compile(r'\b(?:names|SName|NAMES|SpellNames|SNAMES)\s*=\s*\{([^{}]*)\}', re.S)
+NAMED_STR_RE = re.compile(r'[A-Za-z_][A-Za-z0-9_]*\s*=\s*"((?:[^"\\]|\\.)*)"')
+EXTRA_FILE = "voice_extra.txt"
 
 
 def clean_name(s):
@@ -84,7 +94,7 @@ def valid_name(s):
 
 
 def extract_names(root):
-    spell, macro = set(), set()
+    spell, macro, named = set(), set(), set()
     for flavor in ("titan", "mop", "tbc", "vanilla"):
         d = os.path.join(root, "APL", flavor)
         if not os.path.isdir(d):
@@ -105,7 +115,27 @@ def extract_names(root):
                     nm = clean_name(c.group(1))
                     if valid_name(nm):
                         macro.add(nm)
-    return sorted(spell | macro), spell, macro
+            # 3) 治疗系显示名表: names/SName 里的值就是最终朗读名
+            for block in NAMES_TABLE_RE.finditer(text):
+                for m in NAMED_STR_RE.finditer(block.group(1)):
+                    nm = clean_name(m.group(1))
+                    if valid_name(nm):
+                        named.add(nm)
+    extra = read_extra(root)
+    return sorted(spell | macro | named | set(extra)), spell | named, macro | set(extra)
+
+
+def read_extra(root):
+    """手工补充名单: 只存在于客户端 DBC 的技能名(仓库里没有字面量)从这里进索引。"""
+    path = os.path.join(root, "tools", EXTRA_FILE)
+    if not os.path.isfile(path):
+        return set()
+    out = set()
+    for line in open(path, encoding="utf-8"):
+        line = line.split("#", 1)[0].strip()
+        if line and valid_name(line):
+            out.add(line)
+    return out
 
 
 def name_hash(name):
@@ -214,7 +244,8 @@ def main(argv):
     names, spell, macro = extract_names(root)
     if a.limit:
         names = names[:a.limit]
-    print("提取技能名: 行内技能 %d + 宏内施法 %d → 去重并集 %d" % (len(spell), len(macro), len(names)))
+    print("提取技能名: 技能/显示名 %d + 宏内施法 %d → 去重并集 %d (手工补充 %d)"
+          % (len(spell), len(macro), len(names), len(read_extra(root))))
     if a.dry_run:
         print(json.dumps(names[:40], ensure_ascii=False))
         return 0
