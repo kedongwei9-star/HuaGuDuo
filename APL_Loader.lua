@@ -4,6 +4,11 @@ HuaGuDuo = HuaGuDuo or {}
 local HuaGuDuo = HuaGuDuo
 if HuaGuDuo.APLLoader then return HuaGuDuo.APLLoader end
 
+--[M1 兼容层: 职业token/专精/天赋页的跨端取数统一走 Core/Compat;
+-- 本文件的"特征技能指纹 + 天赋点数 + 中文专精名映射"仍属业务逻辑, 不下沉]
+local Compat = HuaGuDuo.Compat
+if not Compat then return end
+
 local APLLoader = {}
 
 HuaGuDuo.BurstDefs = {
@@ -159,7 +164,7 @@ return class .. ":" .. DEFAULT_SPEC[class]
 end
 
 function APLLoader.GetClassToken()
-return UnitClassBase("player") or ""
+return Compat.ClassToken() or ""
 end
 
 local SPEC_SPELLS = {
@@ -263,10 +268,9 @@ end
 end
 local map = SPEC_MAP[class]
 
-if GetNumTalentTabs and GetTalentTabInfo then
-local okn, n = pcall(GetNumTalentTabs, false, false, group)
-local numTabs = okn and n or 0
-if numTabs and numTabs > 0 then
+--[M1: 天赋页取数交给 Compat.Talent*; 无天赋页接口的客户端返回 0 页, 由下方专精系统分支接手]
+local numTabs = Compat.TalentNumTabs(group)
+if numTabs > 0 then
 local bestName, bestPts = nil, -1
 for tab = 1, numTabs do
 local ok, specId, name, desc, icon, pts = pcall(GetTalentTabInfo, tab, false, false, group)
@@ -286,21 +290,19 @@ if bestName:find(k, 1, true) or k:find(bestName, 1, true) then return k end
 end
 end
 end
-end
 
-if C_SpecializationInfo and C_SpecializationInfo.GetSpecialization then
-local ok, specIdx = pcall(C_SpecializationInfo.GetSpecialization, false, false, group)
-if ok and specIdx and type(specIdx) == "number" then
+--[M1: 专精系统取数(旧 C_SpecializationInfo / 新全局 / 缺 API 返回 nil)交给 Compat.Spec*]
+local specIdx = Compat.SpecIndex(group)
+if specIdx then
 local order = SPEC_IDX_ORDER[class]
 if order and order[specIdx] then return order[specIdx] end
-local on, name = pcall(C_SpecializationInfo.GetSpecializationInfo, specIdx)
-if on and name and type(name) == "string" then
+local _, name = Compat.SpecInfo(specIdx)
+if name and type(name) == "string" then
 name = name:gsub("%s+", "")
 if name ~= "" then
 if map and map[name] then return name end
 for k in pairs(map or {}) do
 if name:find(k, 1, true) or k:find(name, 1, true) then return k end
-end
 end
 end
 end
@@ -319,31 +321,23 @@ return class .. ":" .. token
 end
 
 function APLLoader.GetActiveGroup()
-if C_SpecializationInfo and C_SpecializationInfo.GetActiveSpecGroup then
-local ok, g = pcall(C_SpecializationInfo.GetActiveSpecGroup)
-if ok and g and g >= 1 then return g end
-end
-if GetActiveTalentGroup then
-local ok, g = pcall(GetActiveTalentGroup)
-if ok and g and g >= 1 then return g end
-end
-return 1
+--[M1: 现行天赋组取数(专精系统 / 旧 GetActiveTalentGroup / 都缺则 1)交给 Compat.SpecGroup]
+return Compat.SpecGroup() or 1
 end
 
 --[2026-11-01 校准: 天赋页点数(指纹二级权重)——按页名与专精名互相包含匹配,
 -- 与GetSpecNameByGroup口径一致; API未就绪/无点数时返回0, 不影响主判定]
 local function specTalentPoints(specName, group)
-if not (GetNumTalentTabs and GetTalentTabInfo) then return 0 end
-local okn, n = pcall(GetNumTalentTabs, false, false, group)
-local numTabs = okn and tonumber(n) or 0
+--[M1: 天赋页取数交给 Compat.Talent*]
+local numTabs = Compat.TalentNumTabs(group)
 if numTabs <= 0 then return 0 end
 for tab = 1, numTabs do
 --[2026-11-01 修复惩戒骑被误判奶骑: 原实现扫描该页所有字符串、取第一个与专精名互相包含的值,
 -- 会命中天赋页【描述文本】(惩戒页描述含"神圣"二字) → 惩戒的56点被记到神圣名下,
 -- 两者同分后按顺序取神圣 → 挂载奶骑循环, 输出专精表现为"一直待机".
 -- 现只认页名这一个返回值(与GetSpecNameByGroup的name口径一致), 点数取其后第3位]
-local ok, _sid, name, _desc, _icon, pts = pcall(GetTalentTabInfo, tab, false, false, group)
-if ok and type(name) == "string" then
+local _sid, name, _desc, _icon, pts = Compat.TalentTabInfo(tab, group)
+if type(name) == "string" then
 local cn = name:gsub("%s+", "")
 if cn ~= "" and (cn:find(specName, 1, true) or specName:find(cn, 1, true)) then
 return tonumber(pts) or 0
@@ -363,7 +357,7 @@ if spells and IsSpellKnown then
 local E = HuaGuDuo and HuaGuDuo.Engine
 local function known(spellID)
 if E and E.isKnownSpell then return E.isKnownSpell(spellID) end
-return IsSpellKnown(spellID)
+return Compat.SpellIsKnown(spellID)
 end
 
 --[2026-11-01 校准: 专精识别改为"天赋点数+特征技能"指纹加权.
@@ -486,6 +480,7 @@ end
 end
 
 function APLLoader.Debug()
+--@compat-allow 诊断只读探测: /lydiag 如实报告客户端"有没有"某命名空间, 不参与业务分支
 print("花咕朵[识别诊断]")
 print(" 职业(UnitClassBase)=" .. tostring(UnitClassBase("player")))
 print(" C_SpecializationInfo.GetSpecialization=" .. tostring(C_SpecializationInfo and C_SpecializationInfo.GetSpecialization and "存在" or "无"))
@@ -524,6 +519,7 @@ end
 print(" GetSpecName=" .. tostring(APLLoader.GetSpecName()))
 print(" GetSpecKey=" .. tostring(APLLoader.GetSpecKey()))
 print(" 循环挂载=" .. (HuaGuDuo.APL and "已挂载" or "未挂载"))
+--@compat-end
 end
 
 --[2026-10-21 登录时序加固: 加载期Select全程pcall——登录早期专精识别API
