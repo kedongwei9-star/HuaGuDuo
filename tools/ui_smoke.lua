@@ -1088,6 +1088,43 @@ if cast then
 	ok(cast.on() == false, "hideHud 开启: 施法条模块被调度层关闭(隐藏态本就不绘制)")
 	gdb.hideHud = false
 	ui.applyHudVisibility()
+	--[2026-12-30 QA 调试入口: preview 用真实时间驱动同一套帧(不伪造 UNIT_SPELLCAST_*),
+	-- 断言 开始→填充>0 / 随进度增长 / 到时归零隐藏 / 中途 stop 清零 / 正常 cast 路径不受影响]
+	_G.HuaGuDuo.Compat.CastInfo = function() return nil end
+	ok(type(cast.preview) == "function", "UI.hudCast.preview 已导出(只读调试入口)")
+	tCast = 5000
+	ok(cast.preview("愈合", 2.0) == true, "preview 启动返回 true")
+	tCast = 5000.5
+	ui.updateResBars()
+	local pv25 = cast.fillWidth()
+	ok(pv25 > 0 and math.abs(pv25 - trackW * 0.25) < 0.01,
+		"preview 0.5s/2s: 填充=轨道宽×25%(实际 " .. tostring(pv25) .. ")")
+	tCast = 5001.5
+	ui.updateResBars()
+	local pv75 = cast.fillWidth()
+	ok(pv75 > pv25 and math.abs(pv75 - trackW * 0.75) < 0.01, "preview 1.5s/2s: 填充随进度增长到 75%")
+	ok(cast.text:IsShown() and (cast.text:GetText() or "") ~= "", "preview 中倒计时文本可见")
+	tCast = 5002.0
+	ui.updateResBars()
+	ok(cast.fill:IsShown() == false and cast.fillWidth() <= 0 and cast.text:IsShown() == false,
+		"preview 到时: 自动归零并隐藏")
+	ok(cast.previewInfo() == nil, "preview 到时后状态已清空")
+	tCast = 5010
+	cast.preview("愈合", 5)
+	tCast = 5011
+	ui.updateResBars()
+	ok(cast.fillWidth() > 0, "preview 重启: 填充>0")
+	cast.preview(nil)
+	ok(cast.fill:IsShown() == false and cast.fillWidth() <= 0, "preview(nil) 中途停止: 立即清零(模拟中断)")
+	ok(cast.previewInfo() == nil, "preview 中途停止后状态已清空")
+	-- 正常 cast 路径不受影响
+	_G.HuaGuDuo.Compat.CastInfo = function() return "愈合", 48443, 3000000, 3001500 end
+	tCast = 3000.75
+	ui.updateResBars()
+	ok(cast.fill:IsShown() and math.abs(cast.fillWidth() - trackW * 0.5) < 0.01,
+		"preview 清理后: 正常读条仍按 CastInfo 填充(50%)")
+	_G.HuaGuDuo.Compat.CastInfo = function() return nil end
+	ui.updateResBars()
 	--[复验项1 口径证据: 非战斗且鼠标不在 HUD 上时,
 	-- 整条 HUD 按 hudFade 渐隐到 alpha 0; 施法条逻辑上仍在绘制(填充>0)
 	-- 但整条不可见—— 这是"自疗读条多帧未见填充"的成因(设计行为),
@@ -1637,6 +1674,51 @@ if HD and HM then
 		"/hgd hudstats 输出密度与活跃模块")
 	ok(txt8:find("刷新=", 1, true) ~= nil and txt8:find("Frame=", 1, true) ~= nil,
 		"/hgd hudstats 输出刷新次数与 Frame 数")
+
+	-- 8.11 /hgd cast 仍可打印 + /hgd debugcast 只读预览命令(聊天输入路径)
+	local cast11 = ui.hudCast
+	local t11 = 6000
+	local prevGetTime11 = GetTime
+	local realPrint11 = print
+	GetTime = function() return t11 end
+	gdb.enabled, gdb.showIcon, gdb.hideHud = true, true, false
+	_G.HuaGuDuoPanel:Show()
+	ui.applyHudVisibility()
+	_G.HuaGuDuo.Compat.CastInfo = function() return nil end
+	local outCast = {}
+	print = function(...) outCast[#outCast + 1] = table.concat({ ... }, " ") end
+	local okCast, eCast = pcall(slashFn or function() end, "cast")
+	print = realPrint11
+	ok(okCast, "/hgd cast 执行无报错" .. (okCast and "" or (": " .. tostring(eCast))))
+	local txtCast = table.concat(outCast, "\n")
+	ok(txtCast:find("施法条", 1, true) ~= nil and txtCast:find("填充", 1, true) ~= nil,
+		"/hgd cast 仍能打印施法条与填充读数")
+	local outDc = {}
+	print = function(...) outDc[#outDc + 1] = table.concat({ ... }, " ") end
+	local okDc, eDc = pcall(slashFn or function() end, "debugcast 愈合 1.5")
+	print = realPrint11
+	ok(okDc, "/hgd debugcast 执行无报错" .. (okDc and "" or (": " .. tostring(eDc))))
+	ok(table.concat(outDc, "\n"):find("调试预览", 1, true) ~= nil, "/hgd debugcast 输出调试预览")
+	ok(cast11 and cast11.previewInfo() ~= nil, "/hgd debugcast 已启动预览状态")
+	t11 = 6000.75
+	ui.updateResBars()
+	ok(cast11 and cast11.fillWidth() > 0, "/hgd debugcast 预览随真实时间产生填充")
+	local outCastPv = {}
+	print = function(...) outCastPv[#outCastPv + 1] = table.concat({ ... }, " ") end
+	pcall(slashFn or function() end, "cast")
+	print = realPrint11
+	ok(table.concat(outCastPv, "\n"):find("调试预览", 1, true) ~= nil,
+		"/hgd cast 在预览进行中打印调试预览状态")
+	local outStop = {}
+	print = function(...) outStop[#outStop + 1] = table.concat({ ... }, " ") end
+	local okStop, eStop = pcall(slashFn or function() end, "debugcast stop")
+	print = realPrint11
+	ok(okStop, "/hgd debugcast stop 执行无报错" .. (okStop and "" or (": " .. tostring(eStop))))
+	ok(table.concat(outStop, "\n"):find("已停止", 1, true) ~= nil, "debugcast stop 输出已停止")
+	ok(cast11 and cast11.previewInfo() == nil and cast11.fillWidth() <= 0,
+		"debugcast stop 清零并结束预览")
+	GetTime = prevGetTime11
+	_G.HuaGuDuo.Compat.CastInfo = function() return nil end
 
 	-- 复位: 全局桩与设置回到测试前的默认档
 	GetTime = realGetTime8
