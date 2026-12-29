@@ -240,6 +240,8 @@ diff /tmp/base-titan.txt /tmp/new-titan.txt   # 必须为空
   `@ERR/@LOADFAIL`（有则退出码 1，等同失败）。
 - `APL_ALL=1` 会把四套数据按 TOC 顺序全部加载，用来验证"单包装在某一端时，
   别的端的 APL 加载不会报错"，装载结果应与只加载本端那一套完全一致。
+- 仓库内的目录按 `HuaGuDuo.toc` 枚举（顺带检查 TOC 是否漏登记）；仓库外的基线目录
+  退回 `ls`，Windows 上对拍基线请用 `APL_FILES=APL_RetPaladin.lua,...` 显式给清单。
 - `APL_ONLY=MAGE:FROST` 可只跑一个专精；`APL_DEBUG=1` 额外打印每个专精的 ActionList 行数。
 - 桩里的 `GetSpellInfo` 取位、光环元组布局与 `core_ticks.lua` 同口径；改桩等于改结论。
 - Lua 5.4 没有 `setfenv`，脚本内置了 `debug.setupvalue` 等价实现，仅为离线对拍服务。

@@ -646,8 +646,44 @@ if not (HuaGuDuo and HuaGuDuo.Engine) then
 end
 local Engine = HuaGuDuo.Engine
 
--- APL 目录里的文件(按名排序, 保证两端顺序一致)
+-- APL 目录里的文件(按 TOC 顺序, 与游戏实际装载一致; 目录不在仓库内时退回 ls)
+local function tocEntries()
+	local list = {}
+	local f = io.open(here .. "/HuaGuDuo.toc", "r")
+	if not f then return nil end
+	for line in f:lines() do
+		line = line:gsub("^%s+", ""):gsub("%s+$", "")
+		if line ~= "" and line:sub(1, 1) ~= "#" and line:lower():match("%.lua$") then
+			list[#list + 1] = (line:gsub("\\", "/"))
+		end
+	end
+	f:close()
+	return list
+end
+
 local function listAplFiles(dir)
+	local out = {}
+	local rel = dir:sub(1, #here) == here and dir:sub(#here + 2) or nil
+	local toc = tocEntries()
+	if rel and toc then
+		-- 用 TOC 列表: 既是游戏真实顺序, 也顺带检查 TOC 是否漏登记
+		local prefix = rel .. "/"
+		for _, entry in ipairs(toc) do
+			if entry:sub(1, #prefix) == prefix then
+				local n = entry:match("[^/]+$")
+				if n and n:match("^APL_") and not n:match("^APL_Loader%.lua$")
+					and not n:match("^APL_Importer%.lua$") and not n:match("^APL_ImportDecode%.lua$") then
+					out[#out + 1] = here .. "/" .. entry
+				end
+			end
+		end
+		table.sort(out, function(a, b)
+			local ah, bh = a:match("HGD_") ~= nil, b:match("HGD_") ~= nil
+			if ah ~= bh then return ah end
+			return a < b
+		end)
+		return out
+	end
 	local names = {}
 	local p = io.popen('ls -1 "' .. dir .. '" 2>/dev/null')
 	if not p then return names end
@@ -661,7 +697,6 @@ local function listAplFiles(dir)
 		if ah ~= bh then return ah end
 		return a < b
 	end)
-	local out = {}
 	for _, n in ipairs(names) do
 		if n:match("%.lua$") and (n:match("^APL_") or n:match("^HGD_APLUtil"))
 			and not n:match("^APL_Loader%.lua$")
@@ -684,6 +719,15 @@ if not dirExists(aplDir) then
 end
 
 local files = listAplFiles(aplDir)
+-- 显式文件清单(Windows / 跨机对拍基线时用): APL_FILES=a.lua,b.lua
+local explicit = os.getenv("APL_FILES")
+if explicit and explicit ~= "" then
+	files = {}
+	for one in explicit:gmatch("[^,]+") do
+		if one:sub(1, 1) ~= "/" then one = here .. "/" .. one end
+		files[#files + 1] = one
+	end
+end
 -- 单包装载现实: 一个 TOC 会把四端 APL 全部读进来, 只有当前 flavor 的池会被挂载。
 -- APL_ALL=1 时按 TOC 顺序加载四套, 用来验证"别的端的 APL 在客户端上加载也不会报错"。
 if os.getenv("APL_ALL") == "1" then
