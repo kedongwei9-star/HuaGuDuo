@@ -22,7 +22,7 @@ local cfg
 local activePage = 1
 local syncBurst, rebuildBurst, syncHeal, rebuildHeal
 local enableCb, bindBtn, bindBtn2, bindBtn3, aoeCb
-local scaleSlider, showCb, dimCb, showIconCb, lockCb, hideAutoCb
+local scaleSlider, showCb, dimCb, showIconCb, lockCb, hideAutoCb, fadeCb
 local autoRacialCb, autoTrinketCb, autoPotionCb
 --[2026-11-29 精简: 档案/工具/说明页已移除, 相关前向声明与过时注释一并清理;
 -- updateModeShow仍需早于使用点可见(同步配置时刷新目标模式显示), 保留为文件级前向声明]
@@ -121,6 +121,9 @@ t.poolSize = t.poolSize or 500
 --[2026-10-08 v0.2 性能优化: throttleInterval默认改为0，每帧更新保证提示零延迟]
 if t.throttleInterval == nil then t.throttleInterval = 0 end
 if t.showIcon == nil then t.showIcon = true end
+--[2026-12-29 HUD渐隐(用户新增): 非战斗且鼠标不在 HUD/角标上时整条 HUD 平滑淡出到 0,
+-- 鼠标移入或进战平滑淡入到 1; 默认开启. 旧存档缺该键按 true 处理(仅缺省补默认, 显式 false 保留)]
+if t.hudFade == nil then t.hudFade = true end
 t.x = t.x or -200
 t.y = t.y or 100
 --[2026-12-29 HUD最小化: 角标默认贴右下角; 拖动松手吸附最近角落并写回本键, 旧存档无此键时补默认]
@@ -997,6 +1000,51 @@ updateModeBadge()
 --[HUD 总开关关闭时不显示角标(updateDisplay 每拍也会维持这个状态, 这里保证创建后第一拍前就一致)]
 if db.enabled == false then badge:Hide() end
 
+--[2026-12-29 HUD渐隐(用户新增): 状态机
+--   目标 alpha: db.hudFade==false → 1(常显); InCombatLockdown() → 1(战斗中锁定可见);
+--              hudHover(鼠标在 HUD 热区内) → 1; 其余(非战斗且鼠标不在 HUD 上) → 0
+--   实际 alpha: OnUpdate 线性插值(0.25s), 只 SetAlpha, 绝不 Hide —— 渐隐后鼠标仍能命中,
+--              鼠标回到原位置即可淡入; EnableMouse(true) 全程保持(非点击穿透)
+--   热区: 主面板整块(信息带+上下功能带, 尺寸恒定) + 角标(悬停角标同样触发淡入)]
+local HUD_FADE_TIME = 0.25
+local hudAlpha = 1
+local hudHover = false
+local function hudFadeTarget()
+if db.hudFade == false then return 1 end
+if InCombatLockdown() then return 1 end
+return hudHover and 1 or 0
+end
+local function setHudHover(v)
+hudHover = v and true or false
+end
+local function stepHudFade(dt)
+local target = hudFadeTarget()
+if hudAlpha == target then return end
+local step = (dt or 0) / HUD_FADE_TIME
+if hudAlpha < target then
+hudAlpha = math.min(target, hudAlpha + step)
+else
+hudAlpha = math.max(target, hudAlpha - step)
+end
+panel:SetAlpha(hudAlpha)
+end
+local function hudFadeState()
+return {
+alpha = hudAlpha,
+target = hudFadeTarget(),
+hover = hudHover,
+enabled = db.hudFade ~= false,
+combat = InCombatLockdown() and true or false,
+}
+end
+--[对外审计口: 冒烟直接驱动 hover/插值/战斗态, 不依赖真实鼠标或战斗]
+UI.hudFade = { state = hudFadeState, tick = stepHudFade, setHover = setHudHover }
+panel:HookScript("OnEnter", function() setHudHover(true) end)
+panel:HookScript("OnLeave", function() setHudHover(false) end)
+badge:HookScript("OnEnter", function() setHudHover(true) end)
+badge:HookScript("OnLeave", function() setHudHover(false) end)
+panel:SetAlpha(hudAlpha)
+
 local noopLabel = panel:CreateFontString(nil, "OVERLAY", "GameFontNormal")
 local _nf = noopLabel:GetFont()
 local noopPt = 0
@@ -1181,12 +1229,17 @@ f._id = e.id
 end
 f._target = bandAlpha(i)
 f._alpha = f._target
-f.tex:SetAlpha(f._target)
+--[2026-12-29 整槽 alpha(用户新增): 渐变落在"槽 frame"上, 图标/文字/边框等子元素整体继承淡出,
+-- 不再只改 texture(子元素各自不透明会把渐变打散)]
+f:SetAlpha(f._target)
+f.tex:SetAlpha(1)
 f.tex:Show()
 else
 f._id = nil
 f._target = nil
 f._alpha = nil
+--[空槽没有内容: 整槽 alpha 归 0(不可见), 不残留上一拍值]
+f:SetAlpha(0)
 f.tex:Hide()
 end
 end
@@ -1195,6 +1248,8 @@ end
 UI.hudBand = {
 slots = slotFrames, mid = HUD_MID, total = HUD_SLOTS,
 alphaAt = bandAlpha,
+--[整槽 alpha 现值(读框架本身), 冒烟据此断言"中心1.0/两侧递减/最外接近0"]
+slotAlpha = function(i) return slotFrames[i] and slotFrames[i]:GetAlpha() or nil end,
 current = function() return band end,
 historyCount = function() return #hist end,
 chainCount = function() return #chain end,
@@ -1404,6 +1459,8 @@ local _GetTime, _sin = GetTime, math.sin
 updater:SetScript("OnUpdate", function(self, elapsed)
 --[2026-10-11 v2.3 性能优化: 插件禁用且面板已隐藏时跳过全部每帧工作]
 if db.enabled == false and not panel:IsShown() then return end
+--[2026-12-29 HUD渐隐: 每帧按真实 elapsed 插值(不随 0.05s 节流跳变), 只改 alpha 不改显隐]
+stepHudFade(elapsed)
 animTimer = animTimer + elapsed
 dispTimer = dispTimer + elapsed
 specTimer = specTimer + elapsed
@@ -2809,7 +2866,13 @@ db.useDirectDispatch = v
 local ex = HuaGuDuo.Executor
 if ex then ex.useDirectDispatch = v end
 end, "开启后点击当拍直接把当前可施放技能写入安全按钮, 绕过旧GAP队列; 关闭可回退旧派发方式做真机A/B对比")
-y = y - 32
+--[2026-12-29 HUD渐隐: 设置面板可见开关, 默认开启; 关闭则整条 HUD 常显]
+fadeCb = makeCheck(pageShow, COL1, y - 64, "非战斗渐隐", function()
+return db.hudFade ~= false
+end, function(v)
+db.hudFade = v
+end, "非战斗且鼠标不在HUD上时整条HUD平滑淡出(仍可悬停唤回), 进战或鼠标移入立即淡入; 关闭则常显")
+y = y - 64
 --[2026-11-04 分区重排: 锁定位置→基本页, 目标模式→基本页]
 
 --[皮肤选择]
@@ -2853,11 +2916,11 @@ UI.skinAdd(paintSkinSel)
 y = y - 32
 local resetBtn = makeFlatButton(pageShow, "恢复默认设置", 180, 24)
 resetBtn:SetPoint("LEFT", pageShow, "TOPLEFT", COL1, y)
-makeTip(resetBtn, "将主面板大小/冷却转圈/冷却暗化/技能带显示/锁定/隐藏普攻兜底/键位 恢复默认并即时生效")
+makeTip(resetBtn, "将主面板大小/冷却转圈/冷却暗化/技能带显示/非战斗渐隐/锁定/隐藏普攻兜底/键位 恢复默认并即时生效")
 resetBtn:SetScript("OnClick", function()
 db.scale = 1.0
 db.showCD = true
-db.dimCooldown = true; db.showIcon = true
+db.dimCooldown = true; db.showIcon = true; db.hudFade = true
 --[2026-11-04 隐藏普攻兜底也属于显示设置: 清空按专精覆盖, 回到随兜底行性质的默认值]
 db.hideAutoAttack = {}
 db.lockPos = false; db.keybind = "F8"; db.keybind2 = nil; db.keybindCycle = nil
@@ -2865,6 +2928,7 @@ applyBrandScale(1)
 scaleSlider:SetValue(1.0)
 showCb:SetChecked(true)
 dimCb:SetChecked(true); showIconCb:SetChecked(true); lockCb:SetChecked(false)
+if fadeCb then fadeCb:SetChecked(true) end
 if hideAutoCb then hideAutoCb:SetChecked(hideAutoAttackOn()) end
 bindBtn.text:SetText("按键绑定1: F8")
 bindBtn2.text:SetText("按键绑定2: 未设置")
@@ -4629,7 +4693,7 @@ end
 elseif msg == "export" then
 
 local parts = {}
-local scalars = { "enabled","keybind","keybind2","keybindCycle","scale","showCD","dimCooldown","showIcon","lockPos","autoRacial","autoTrinket","autoPotion","disableAOE" }
+local scalars = { "enabled","keybind","keybind2","keybindCycle","scale","showCD","dimCooldown","showIcon","hudFade","lockPos","autoRacial","autoTrinket","autoPotion","disableAOE" }
 for _, k in ipairs(scalars) do
 local v = db[k]
 if v ~= nil then parts[#parts+1] = k .. "=" .. tostring(v) end
@@ -4642,7 +4706,7 @@ local arg = rawMsg:match("^%S+%s+(.+)$")
 if not arg or arg == "" then print("花咕朵[导入] 用法: /hgd import <导出的设置串>"); return end
 --[2026-10-20 L1修复: 导入串key原样写入db, 任意key注入(如meta=x)会让migrateConfig把meta当表索引而崩溃.
 -- 仅接受与导出一致的标量白名单key, 其余静默跳过]
-local importAllow = { enabled=true,keybind=true,keybind2=true,keybindCycle=true,scale=true,showCD=true,dimCooldown=true,showIcon=true,lockPos=true,autoRacial=true,autoTrinket=true,autoPotion=true,disableAOE=true }
+local importAllow = { enabled=true,keybind=true,keybind2=true,keybindCycle=true,scale=true,showCD=true,dimCooldown=true,showIcon=true,hudFade=true,lockPos=true,autoRacial=true,autoTrinket=true,autoPotion=true,disableAOE=true }
 for k, v in string.gmatch(arg, "([%w_]+)=([^%s]+)") do
 if not importAllow[k] then
 -- 非白名单key跳过
@@ -5130,6 +5194,7 @@ if autoRacialCb then autoRacialCb:SetChecked(db.autoRacial ~= false) end
 if autoTrinketCb then autoTrinketCb:SetChecked(db.autoTrinket ~= false) end
 if autoPotionCb then autoPotionCb:SetChecked(db.autoPotion ~= false) end
 if showIconCb then showIconCb:SetChecked(db.showIcon == true) end
+if fadeCb then fadeCb:SetChecked(db.hudFade ~= false) end
 if lockCb then lockCb:SetChecked(db.lockPos == true) end
 
 --[2026-10-19 质检修复U2: syncUI补enableCb/aoeCb的SetChecked, 与导入后应用分支(2406-2407)一致]

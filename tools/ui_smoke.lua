@@ -136,7 +136,7 @@ local function newWidget(kind, name)
 	methods.GetTexture = ret(nil)       -- 贴图探测: 一律"取不到", 高清映射自动关闭
 	methods.GetVertexColor = function() return 1, 1, 1, 1 end
 	methods.GetJustifyH = ret("CENTER")
-	methods.IsMouseEnabled = ret(false)
+	methods.IsMouseEnabled = function(self) return self._mouse == true end
 	methods.IsMouseWheelEnabled = ret(false)
 	methods.GetValue = ret(1)
 	methods.GetMinMaxValues = function() return 0, 1 end
@@ -170,11 +170,25 @@ local function newWidget(kind, name)
 				end
 				return fn
 			end
+			if k == "EnableMouse" then
+				return function(self, v) self._mouse = v ~= false return self end
+			end
 			if k == "SetChecked" then
 				return function(self, v) self._checked = v and true or false return self end
 			end
-			if k == "SetScript" or k == "HookScript" then
+			if k == "SetScript" then
 				return function(self, ev, fn) self._scripts[ev] = fn return self end
+			end
+			if k == "HookScript" then
+				--[与客户端一致: HookScript 追加而非覆盖(原有 SetScript 的处理器仍执行)]
+				return function(self, ev, fn)
+					local prev = self._scripts[ev]
+					self._scripts[ev] = function(...)
+						if prev then prev(...) end
+						return fn(...)
+					end
+					return self
+				end
 			end
 			if k == "RegisterEvent" then
 				return function(self, ev) self._events = self._events or {} self._events[ev] = true return self end
@@ -633,6 +647,7 @@ if seeded then
 	ok(gdb.lockPos == false, "重载后 lockPos 仍为 false")
 	ok(gdb.throttleInterval == 0, "重载后 throttleInterval 仍为 0")
 	ok(gdb.alpha == nil, "旧存档 alpha(资源条轨道)残留键已清理")
+	ok(gdb.hudFade == true, "旧档缺 hudFade 按 true 兜底(默认开启渐隐)")
 	ok(gdb.hud == nil, "旧存档 hud 模块开关表(含已删模块 id)已清理")
 	ok(gdb.showName == nil and gdb.showBorder == nil, "旧存档装饰性开关 showName/showBorder 已清理")
 	ok(gdb.hudCorner == "BOTTOMRIGHT", "旧存档非法角名回落默认右下角")
@@ -795,6 +810,108 @@ if ui.applyBadgeCorner then
 	gdb.hudCorner = "BOTTOMRIGHT"
 	ui.applyBadgeCorner()
 	ok(ui.badgeArrow and ui.badgeArrow.dir == "TOPLEFT", "角标默认右下角时箭头指左上(默认朝向)")
+end
+
+-- 7.4 整槽 alpha(整槽 frame 而非 texture) + HUD 渐隐状态机
+local ex2 = _G.HuaGuDuo.Executor
+gdb.enabled = true
+gdb.showIcon = true
+-- 固定后继链, 保证左右槽都有内容(只测 alpha 继承, 不测引擎求值)
+ex2.getRecommendationChain = function()
+	return { { id = 133, icon = "Interface\\Icons\\Spell_Fire_FlameBolt" },
+		{ id = 116, icon = "Interface\\Icons\\Spell_Frost_FrostBolt02" },
+		{ id = 6603, icon = "Interface\\Icons\\Ability_Melee01" } }
+end
+-- 三次推进: 116 → 133 → 6603, 形成 已释放(133,116) → 当前(6603) → 将要(133,116)
+-- 后继链按 ≥0.5s 节流, 离线 GetTime 是常量桩 → 临时推进时钟, 让链缓存真正刷新
+local realGetTime = GetTime
+local fakeNow = 1000
+GetTime = function() fakeNow = fakeNow + 1 return fakeNow end
+for _, id in ipairs({ 116, 133, 6603 }) do
+	ex2.lastSpellID, ex2.lastMacro, ex2._displayPos = id, nil, nil
+	ui.refreshNow()
+end
+GetTime = realGetTime
+if band then
+	ok(band.slotAlpha ~= nil, "整槽 alpha: 已导出 slotAlpha(读槽 frame)")
+	if band.slotAlpha then
+		ok(band.slotAlpha(band.mid) == 1, "整槽 alpha: 中心槽 frame alpha = 1.0")
+		ok(band.slotAlpha(2) < band.slotAlpha(3), "整槽 alpha: 左侧槽逐格递减(frame alpha)")
+		ok(band.slotAlpha(4) < band.slotAlpha(3), "整槽 alpha: 右侧槽逐格递减(frame alpha)")
+		local cur = band.current()
+		local checked, allMatch = 0, true
+		for di = 1, band.total do
+			if cur[di] then
+				checked = checked + 1
+				if math.abs(band.slotAlpha(di) - band.alphaAt(di)) > 0.001 then allMatch = false end
+				local slot = band.slots[di]
+				if not (slot and slot.tex and slot.tex:GetAlpha() == 1) then allMatch = false end
+			end
+		end
+		ok(checked >= 3 and allMatch,
+			"整槽 alpha: 有内容槽的 frame alpha 等于渐变公式, 子元素贴图保持 1(随槽整体继承)")
+		local far
+		for di = 1, band.total do
+			if cur[di] then far = math.min(far or 9, band.slotAlpha(di)) end
+		end
+		ok(far and far >= 0.05 and far <= 0.15,
+			string.format("整槽 alpha: 最外有内容槽接近 0(%.2f)", far or -1))
+	end
+end
+
+local fade = ui.hudFade
+ok(fade ~= nil and type(fade.tick) == "function" and type(fade.state) == "function",
+	"渐隐: 状态机已导出 UI.hudFade")
+if fade then
+	gdb.hudFade = true
+	_G.InCombatLockdown = function() return false end
+	fade.setHover(false)
+	fade.tick(1.0)
+	local st = fade.state()
+	ok(st.enabled == true and st.target == 0, "渐隐: 非战斗且鼠标离开 → 目标 alpha 0")
+	ok(st.alpha <= 0.01, "渐隐: 已平滑淡出到 0")
+	ok(_G.HuaGuDuoPanel:IsShown() and _G.HuaGuDuoPanel:IsMouseEnabled(),
+		"渐隐后 HUD 仍显示且 EnableMouse 保持(不点击穿透, 鼠标可命中)")
+	fade.setHover(true)
+	fade.tick(1.0)
+	ok(fade.state().alpha >= 0.99, "鼠标移入热区 → 淡入到 1")
+	local pEnter, pLeave = _G.HuaGuDuoPanel:GetScript("OnEnter"), _G.HuaGuDuoPanel:GetScript("OnLeave")
+	ok(type(pEnter) == "function" and type(pLeave) == "function", "HUD 面板已注册稳定 hover 热区(OnEnter/OnLeave)")
+	if type(pEnter) == "function" then
+		fade.setHover(false)
+		pEnter(_G.HuaGuDuoPanel)
+		ok(fade.state().hover == true, "面板 OnEnter → hover 命中(鼠标回到原位置即可淡入)")
+		pLeave(_G.HuaGuDuoPanel)
+		ok(fade.state().hover == false, "面板 OnLeave → hover 释放")
+	end
+	ok(type(badge and badge:GetScript("OnEnter")) == "function", "角标 OnEnter 同样接入 hover(可触发淡入)")
+	fade.setHover(true)
+	fade.tick(1.0)
+	fade.setHover(false)
+	fade.tick(0.05)
+	local midA = fade.state().alpha
+	ok(midA < 0.99 and midA > 0.5, string.format("离开后按 elapsed 插值平滑下降(0.05s 后 %.2f, 非跳变)", midA))
+	fade.tick(1.0)
+	ok(fade.state().alpha <= 0.01, "继续插值到 0(OnUpdate 平滑过渡)")
+	_G.InCombatLockdown = function() return true end
+	ok(fade.state().target == 1, "战斗中锁定可见(目标 alpha 1)")
+	fade.tick(1.0)
+	ok(fade.state().alpha >= 0.99, "进战后淡入到 1")
+	_G.InCombatLockdown = function() return false end
+	ok(fade.state().target == 0, "脱战后恢复可渐隐(目标 0)")
+	gdb.hudFade = false
+	ok(fade.state().target == 1, "hudFade 关闭 → 目标恒为 1(常显)")
+	fade.tick(1.0)
+	ok(fade.state().alpha >= 0.99, "hudFade 关闭 → 实际 alpha 回到 1")
+	gdb.hudFade = true
+	if slashFn then
+		slashFn("import hudFade=false")
+		ok(gdb.hudFade == false, "导入白名单接受 hudFade(可关闭渐隐)")
+		slashFn("import hudFade=true")
+		ok(gdb.hudFade == true, "导入白名单可再开启 hudFade")
+	end
+	fade.setHover(true)
+	fade.tick(1.0)
 end
 
 -- 7.2 装饰元素不存在: 无蚀刻边框/镶嵌底座贴图, 无 BACKGROUND 层底纹/描边
