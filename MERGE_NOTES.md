@@ -90,3 +90,90 @@ git ls-tree -r --name-only ea7c7ce -- tools          # -> 5 个 M2 期脚本
 git diff --name-status ea7c7ce..ca6e745 -- tools     # -> 10 A + 2 M
 git diff --shortstat ea7c7ce..ca6e745                # -> +28214 / -1926（反向即审计看到的 -28214）
 ```
+
+---
+
+# 第二部分：一次性合并集成记录（2026-12-30，仍不发布）
+
+| 项目 | 内容 |
+| --- | --- |
+| 集成基线 | `af3de3c`（59 提交，父 `ca6e745`，含本文件第一部分） |
+| 目标分支 | `refactor/unified`（新建于 `af3de3c`，集成结果即该分支尖端） |
+| 合并提交 | `5b196b3`（`--no-ff`，双亲 `af3de3c` + `292510a`，**未压扁/未改写**） |
+| 清理提交 | `48d64a3`（BOM + `tools/__pycache__` + `.gitignore`） |
+| 审计来源 | `/home/trae/huaguduo-apl-audit/audit-apl-bugs.bundle`，SHA256 `94a56b06…369e61` 与交付值一致；`git bundle verify` 通过 |
+
+## 7. tools 复核（先做，结论：完整，无需恢复）
+
+- 工作树 `tools/` 共 **12 个脚本 + `voice_extra.txt`**：
+  `api_static_check.js`、`apl_audit.lua`（审计新增）、`apl_ticks.lua`、`build_api_factbase.js`、
+  `check_flavor_discipline.js`、`check_toc.py`、`check_voice.py`、`compat_smoke.lua`、`core_ticks.lua`、
+  `extract_apidocs.lua`、`gen_voice.py`、`package.py`、`ui_smoke.lua`。
+- `runner/gates.sh` 为 `-rwxr-xr-x`；外部依赖 `/home/trae/m5-tools/{lua,syntax_check.py}` 与
+  `/home/trae/huaguduo-m3-handoff/verification/new-*.txt` 均在位。
+- **未合入 `ea7c7ce` 的树**（第一部分已证其为 M2 过期分支）；合并后 `git diff --name-status af3de3c HEAD -- tools`
+  只有审计新增的 3 个文件（`apl_audit.lua`/`apl_import_test.lua`/`apl_loader_nodes_test.lua`），**无缺失、无覆盖**。
+
+## 8. 合入 APL 审计分支（22 提交，保留历史）
+
+- `git fetch --no-tags <bundle> refs/heads/audit/apl-bugs:refs/remotes/audit/apl-bugs`；tag 未覆盖
+  （bundle 内 `v5.0.0=1ecb12c` 与本地 `v5.0.0=6e82ed4` 不同，按"不覆盖已有 tag"处理）。
+- `git merge-base af3de3c 292510a` = **`51eba78`**（审计基线，本线祖先）；本线领先 3 个提交、审计侧 22 个提交。
+- 实测 `git diff --stat 51eba78 292510a` = **51 文件 +2620/−58**（报告写 +2618/−58，差 2 行是报告成文后
+  最后一次 `docs(audit)` 的正文变化；提交数与文件数一致）。
+- **零冲突**：审计只动 `APL/`（48 个）+ `AUDIT_REPORT.md` + `tools/apl_*`；本线 3 提交只动 `UI/UI.lua`、
+  `docs/design/m6-fix-c029de1.md`、`tools/ui_smoke.lua`、`MERGE_NOTES.md`，两边文件不相交。
+- 回退核对 `git diff --name-status af3de3c HEAD -- UI Core Libs '*.toc'`：**空**；
+  HUD/Dispel/Voice/HudData/HudManager 与 gates 依赖的 `tools/` 全部保留。
+
+## 9. readiness 补丁 `ec0675a`：**不存在，无法合入（实际差异）**
+
+- `git cat-file -t ec0675a` → `Not a valid object name`；
+- 本地全部 13 个 bundle（M0~M6 历史包 + 本次审计包）`git bundle list-heads` 均无 `release/*`；
+- `git ls-remote --heads origin` 也没有 `release/5.0.0-readiness`（远端 13 个分支，无 release 前缀）。
+- 结论：该提交从未进入任何可用引用，**未伪造、未替代**；`tools/package.py` 保持本线现值（包内复跑见 §10）。
+
+## 10. 清理与包内核对
+
+| 项 | 结果 |
+| --- | --- |
+| `Core/Executor.lua` BOM | 去掉首 3 字节 `EF BB BF`；正文与 4043 行 CRLF 未动；`syntax_check.py .` → `checked=142 errors=0 bom=0` |
+| `tools/__pycache__/*.pyc` | `git rm --cached` 两个 pyc 并删除目录；`.gitignore` 新增 `__pycache__/`、`*.pyc` |
+| 是否进包 | 白名单只收 `Core/APL/UI/Data/Media/Libs` + 5 个 TOC，`tools/` 不进包；包内复跑 TOC/纪律/冒烟/逐拍/UI 全过 |
+
+## 11. 验证读数（合并后重跑，全部本机实测）
+
+| 门 | 读数 |
+| --- | --- |
+| 多 TOC / 语法 / 纪律（含 core-zero） | 5 TOC 通过；`checked=142 errors=0 bom=0`；违规 0 处 |
+| 兼容冒烟四档 | 72 / 74 / 68 / 55 全通过 |
+| 核心层逐拍（titan baseline vs unified） | **diff=0** |
+| 逐专精逐拍（主门） | 111 专精（30/34/27/20）× 18 拍 = **1998 拍**：对 M3 基线 **diff=0**、对兜底 TOC **diff=0**、四套同载 **diff=0**、包内复跑 **diff=0** |
+| UI 冒烟 | 362 / 362 / 362 / 363（兜底 + 四 flavor TOC）；预置存档 365×4 + 366 |
+| 四端审计（27 场景） | titan 810 / mop 918 / tbc 729 / vanilla 540 = **2997 场景**；errors 0、unmapped 0、globalmiss 0、`@FROZEN` 0、`@RANGE` 0（仅 mop/tbc）、`@WARN` 0 |
+| 加载期形态 `APL_LOAD_FORM=3` | 四端 `files==specs`（30/34/27/20），无 `@LOADFAIL`/`@SPECCOUNT` |
+| 导入用例 / 装载器用例 | **26/26**、**8/8** |
+| 音频门 | 539 个技能名 / 4851 个 mp3 / 7.31MB，一一对应 |
+| 打包 | 5003 文件，zip 8,702,141 字节，`package.py --verify` 结构/哈希逐条一致 |
+
+## 12. 逐项新增差异（不假设 diff=0，按通道列全）
+
+`apl_ticks` 的 1998 拍在桩条件下（`IsSpellKnown` 恒真、`IsSpellInRange` 恒 1）覆盖不到本次修复，
+故逐拍 diff=0；真实行为变化由审计 27 场景的 `@RET` 对拍给出（同一份 `tools/apl_audit.lua`，
+合并前 = `af3de3c` 的 APL 数据，合并后 = `refactor/unified`）：
+
+| 端 | 变化数 | 逐项内容 |
+| --- | --- | --- |
+| titan | 1 条推荐 + 2 条结构 | `ROGUE:ASSASSINATION all-buffs`：`@ERR C_NamePlate nil` → **48666**（剑舞分支恢复推荐）；`@STRUCT DRUID:FERAL row18 id=50334 重复` 消除；`errors 1→0` |
+| mop | 18 条推荐 | 15 个近战专精 `out-of-range` 由"照推技能"降级为 **6603**（血/冰/邪 DK、猫/守护德、踏风/酒仙、防骑、三系盗贼、增强萨、武器/狂暴/防战）；3 个 `no-spells` 爆发宏由合成行 **9000001 → 77575 / 30451 / 348**（冰 DK / 奥法 / 毁灭术，known 门生效）；`@RANGE` 15 条、`@WARN` 3 条归零 |
+| tbc | 9 条推荐 + 1 条结构 | 9 个近战专精 `out-of-range` → **6603**（猫德、防骑、三系盗贼、增强萨、武器/狂暴/防战）；元素萨空宏行 `@STRUCT` 消除；`@RANGE` 9 条归零 |
+| vanilla | 11 条推荐 | 惩戒骑 4 个场景 **31801 → 20375**（命令圣印归一，`unmapped 4→0`，HUD 不再熄灭）；7 个 `no-spells` 爆发宏 **9000001 → 真实技能**（猫德 9907、暗牧 15473、元素 29228、增强 10432、三系术士 25311/25311/25309），`@WARN 7→0` |
+
+> 差异全部来自审计分支自身的修复与断言，方向与 `AUDIT_REPORT.md` §9 一致；未出现"为了 diff=0 而改行为"。
+
+## 13. 记录项（不为凑数改行为）
+
+1. **治疗 APL 超契约 64 行**：16 个文件（最大 tbc 神圣牧 523 行），拆表即改语义，保持例外，待契约裁决。
+2. **vanilla 近战射程门未覆盖**：`APL/vanilla/` 20 个 APL 均未加 `U.rangeGuard`，`@RANGE` 在 vanilla 档不生效；
+   "四端 @RANGE 0"只代表 mop/tbc。补不补需先定香草推荐口径（并避开 R1 冻结项）。
+3. **香草连击点 7 项实机判据**：已写入 `docs/design/m6-fix-c029de1.md` §9（M6 清单）。
