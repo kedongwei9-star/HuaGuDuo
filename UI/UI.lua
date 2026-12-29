@@ -2291,11 +2291,6 @@ capframe:EnableMouse(true)
 capframe:EnableMouseWheel(true)
 deferKeyboardEnable(capframe, false)
 capframe:Hide()
-local mouseBindMap = {
-MiddleButton = "BUTTON3",
-Button4 = "BUTTON4",
-Button5 = "BUTTON5",
-}
 local function applyBind(combo)
 capframe:Hide()
 if not combo then return end
@@ -3281,7 +3276,6 @@ end
 local HEAL_SUPPORT_MAX = 12
 --[2026-10-30 改为引用文件级定义(见HuaGuDuo.HealSupportDefs), 供登录/切专精回灌共用]
 local HealSupportDefs = HuaGuDuo.HealSupportDefs
-local healY0 = 0
 local healCbs = {}
 local healNone
 --[2026-10-21 D05: syncHeal/rebuildHeal提升文件级前向声明(见文件头部), 供syncUI与UI导出包装调用]
@@ -3649,30 +3643,10 @@ end)
 return { cb = cb, chk = chk, lbl = lbl, icon = icon, st = st }
 end
 
---[2026-10-31 排除已有独立开关的技能: 爆发管理/治疗辅助里已有逐技能勾选框的技能,
--- 以及饰品/药水/手套/炸弹/种族特长等已有类别开关的辅助行, 不在本列表重复展示]
+--[M4 2026-12-29 死代码清理: buildExcludeNames 全仓无调用点。其产物 exNames 已被 2026-11 的
+-- "不再排除爆发/治疗辅助页已有独立开关的技能"改造取代(见下方 rebuildCastList 的 ①/② 注释),
+-- 现只剩辅助件关键词排除 isAuxSkillName 在用, 故删除函数本体, 保留 AUX_NAME_KEYS/isAuxSkillName]
 local AUX_NAME_KEYS = { "饰品", "药水", "手套", "炸弹", "种族特长", "生命之血" }
-local function buildExcludeNames()
-local t = {}
-local okb, bs = pcall(getBurstList)
-if okb and type(bs) == "table" then
-for _, e in ipairs(bs) do
-if type(e) == "table" and type(e[2]) == "string" then t[e[2]] = true end
-end
-end
-local okh, hs = pcall(getHealList)
-if okh and type(hs) == "table" then
-for _, e in ipairs(hs) do
-local n = type(e) == "table" and e[2] or nil
-if type(n) == "string" then
-t[n] = true
-local inner = n:match("%((.-)%)")
-if inner and inner ~= "" then t[inner] = true end
-end
-end
-end
-return t
-end
 local function isAuxSkillName(n)
 for _, k in ipairs(AUX_NAME_KEYS) do
 if n:find(k, 1, true) then return true end
@@ -3750,10 +3724,6 @@ if nm ~= "" then out[#out + 1] = { name = nm, bang = bang } end
 end
 if #out == 0 then return nil, raw:find("/use", 1, true) ~= nil end
 return out, raw:find("/use", 1, true) ~= nil
-end
---[合成ID范围: >8000000 是 Executor 自造 ID(治疗 player/target/focus 各一行), 7000000 是 /petattack]
-local function isRawID(id)
-return id and id ~= 0 and id ~= 6603 and id < 8000000
 end
 --[2026-11-05 治疗专精开关粒度: 合成行ID(>8000000, 单位宏每个治疗目标一行)按"技能名"合并成一个勾选项,
 -- 与'技能自动释放'的语义(按技能关)一致; 同一技能若另有真实ID行(如奶德回春术)也并入同名分组,
@@ -4581,7 +4551,7 @@ end
 
 o[#o+1] = "=== 6. 玩家所有BUFF列表 (含原始字段) ==="
 for i = 1, 40 do
-local name, _, count, _, duration, exp, source = UnitBuff("player", i)
+local name, _, count, _, duration, exp = UnitBuff("player", i)
 if not name then break end
 local remain = exp and exp > 1 and math.floor((exp - GetTime())*10)/10 or 0
 o[#o+1] = string.format("  [%d] %s x%d dur=%s exp=%s remain=%.1f",
@@ -4591,7 +4561,7 @@ end
 o[#o+1] = "=== 7. 目标所有DEBUFF列表 ==="
 if UnitExists("target") then
 for i = 1, 40 do
-local name, _, count, _, duration, exp, source = UnitDebuff("target", i)
+local name, _, count, _, duration, exp = UnitDebuff("target", i)
 if not name then break end
 local remain = exp and exp > 1 and math.floor((exp - GetTime())*10)/10 or 0
 o[#o+1] = string.format("  [%d] %s x%d 剩余=%.1f秒", i, name, count or 1, remain or 0)
