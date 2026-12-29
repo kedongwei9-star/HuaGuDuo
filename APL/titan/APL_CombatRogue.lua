@@ -45,8 +45,19 @@ local VanishBlacklist = {
 local function IsMainHandDagger()
 local itemID = GetInventoryItemID("player", INVSLOT_MAINHAND)
 if not itemID then return false end
+--[2026-12-30 APL审计: GetItemInfoInstant 是 5.x 的 API, 泰坦(3.3.5)没有这个全局, 直接调用会在每个
+-- 决策拍抛 "attempt to call a nil value", 被 Executor 的 pcall 兜底后整块推荐落空. 改为特性探测,
+-- 回退到 3.x 的 GetItemInfo(第6/7位是本地化 class/subclass 字符串). 未缓存时它返回 nil,
+-- 本拍降级为"非匕首", 下一拍再判, 不抛错.]
+if type(GetItemInfoInstant) == "function" then
 local _, _, _, _, _, classID, subclassID = GetItemInfoInstant(itemID)
 return classID == 2 and subclassID == 15
+end
+if type(GetItemInfo) == "function" then
+local _, _, _, _, _, class, subclass = GetItemInfo(itemID)
+return class == "武器" and subclass == "匕首"
+end
+return false
 end
 
 local ID = {
