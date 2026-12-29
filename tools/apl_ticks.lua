@@ -51,16 +51,22 @@ local unpack = unpack or table.unpack
 --[Lua 5.4 没有 setfenv: 用 debug 库把当前 chunk 的 _ENV 上值换成目标环境,
 -- 等价于 5.1 的 setfenv(1, env)。游戏客户端本身是 5.1, 这里只为离线对拍服务]
 if not setfenv then
-	setfenv = function(level, env)
-		local info = debug.getinfo(level + 1, "f")
-		if not info then return nil end
+	setfenv = function(target, env)
+		local func
+		if type(target) == "function" then
+			func = target
+		else
+			local info = debug.getinfo((tonumber(target) or 1) + 1, "f")
+			if not info then return nil end
+			func = info.func
+		end
 		local i = 1
 		while true do
-			local name = debug.getupvalue(info.func, i)
+			local name = debug.getupvalue(func, i)
 			if not name then return nil end
 			if name == "_ENV" then
-				debug.setupvalue(info.func, i, env)
-				return info.func
+				debug.setupvalue(func, i, env)
+				return func
 			end
 			i = i + 1
 		end
@@ -276,6 +282,9 @@ local function baseEnv()
 	UnitCanAssist = function() return false end
 	UnitIsTapDenied = function() return false end
 	UnitIsAFK = function() return false end
+	UnitIsConnected = function() return true end
+	UnitInRange = function() return true, true end
+	UnitGroupRolesAssigned = function() return "DAMAGER" end
 	UnitInVehicle = function() return false end
 	RegisterStateDriver = noop
 	UnregisterStateDriver = noop
@@ -313,6 +322,9 @@ local function baseEnv()
 	GetUnitSpeed = function() return S.moving and 7 or 0 end
 	UnitName = function(u) return u == "target" and "训练假人" or "玩家" end
 	IsPlayerMoving = function() return S.moving end
+	IsStealthed = function() return false end
+	IsShapeshifted = function() return S.form ~= 0 end
+	UnitIsVisible = function() return true end
 	IsMounted = function() return false end
 	IsFlying = function() return false end
 	GetUnitSpeed = function() return S.moving and 7 or 0 end
@@ -672,16 +684,27 @@ if not dirExists(aplDir) then
 end
 
 local files = listAplFiles(aplDir)
-for _, f in ipairs(files) do
-	loadFile(f)
+-- 单包装载现实: 一个 TOC 会把四端 APL 全部读进来, 只有当前 flavor 的池会被挂载。
+-- APL_ALL=1 时按 TOC 顺序加载四套, 用来验证"别的端的 APL 在客户端上加载也不会报错"。
+if os.getenv("APL_ALL") == "1" then
+	files = {}
+	for _, set in ipairs({ "titan", "mop", "tbc", "vanilla" }) do
+		local one = listAplFiles(here .. "/APL/" .. set)
+		for _, f in ipairs(one) do files[#files + 1] = f end
+	end
 end
-
+-- 公共判定层(APLUtil/HealerCore)先于数据文件; 它们定义在 APL/ 根, 数据在 APL/<flavor>/
+loadFile(here .. "/APL/HGD_APLUtil.lua")
+loadFile(here .. "/APL/HGD_HealerCore.lua")
 local extra = os.getenv("APL_EXTRA")
 if extra and extra ~= "" then
 	for one in extra:gmatch("[^,]+") do
 		if one:sub(1, 1) ~= "/" then one = here .. "/" .. one end
 		loadFile(one)
 	end
+end
+for _, f in ipairs(files) do
+	loadFile(f)
 end
 
 if useLoader then
@@ -721,6 +744,15 @@ table.sort(specs, function(a, b) return a.key < b.key end)
 
 for _, s in ipairs(specs) do
 	print("@REG " .. s.key)
+end
+
+if os.getenv("APL_DEBUG") then
+	for _, s in ipairs(specs) do
+		local n = type(s.apl.ActionList) == "table" and #s.apl.ActionList or -1
+		local first = n > 0 and tostring(s.apl.ActionList[1][1]) or "-"
+		local last = n > 0 and tostring(s.apl.ActionList[n][1]) or "-"
+		print(string.format("@ACTIONS %s n=%d first=%s last=%s", s.key, n, first, last))
+	end
 end
 
 -- ================================================================ 节拍

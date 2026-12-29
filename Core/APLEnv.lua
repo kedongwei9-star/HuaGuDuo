@@ -206,14 +206,23 @@ local function envIndex(_, k)
 	return v
 end
 
--- 环境里的 HuaGuDuo: 读回退真表; 写只有 APLs 留在门面上, 其余照旧落到真表
+-- 环境里的 HuaGuDuo: 读回退真表; 写只有 APL 注册类键留在门面上(APLs/APL/APL_*),
+-- 其余照旧落到真表。
+-- 为什么 APL_* 必须留本地: 四端数据文件头部都有 `if HuaGuDuo.APL_xxx then return end` 幂等守卫,
+-- 且各端沿用同一批别名(如 APL_Elem/APL_Frost)。若这些键写到真表, 先加载的那一端会把自己的对象
+-- 留在真表, 后续各端的同名守卫直接 return → 池里缺专精。门面隔离后每个端各自幂等。
+local function isAplKey(k)
+	if k == "APLs" or k == "APL" then return true end
+	return type(k) == "string" and k:sub(1, 4) == "APL_"
+end
+
 local function newFacade(pool)
 	local f = {}
 	rawset(f, "APLs", pool)
 	return setmetatable(f, {
 		__index = function(_, k) return HuaGuDuo[k] end,
 		__newindex = function(t, k, v)
-			if k == "APLs" then
+			if isAplKey(k) then
 				rawset(t, k, v)
 			else
 				HuaGuDuo[k] = v

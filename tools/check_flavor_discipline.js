@@ -45,8 +45,13 @@ const TOKENS = [
 // 文件级例外：导入沙箱需要按"导入的 APL 视角"构造环境（含 WOW_PROJECT_ID/物品接口），
 // 属于 APL 解码边界而非本插件运行时兼容，M1 不动；见 docs/design/m1-compat-layer.md §6
 const FRAMEWORK_EXCEPTIONS = {
-  'APL_Importer.lua': 'APL 导入沙箱：为被导入的 APL 构造客户端环境，属解码边界',
+  'APL/APL_Importer.lua': 'APL 导入沙箱：为被导入的 APL 构造客户端环境，属解码边界',
 };
+
+// M3：APL 数据按 flavor 归到 APL/<titan|mop|tbc|vanilla>/APL_*.lua，
+// 装载器/导入器留在 APL/ 根（属基础设施，按普通文件判纪律）。
+const APL_DATA_RE = /^APL\/(titan|mop|tbc|vanilla)\/APL_[^/]+\.lua$/;
+const isAplDataFile = (f) => APL_DATA_RE.test(f);
 
 const SKIP_DIRS = new Set(['Libs', 'tools', 'docs', 'node_modules', '.git']);
 
@@ -123,7 +128,7 @@ function reportSensitiveApis(files) {
     byFile[r.file] = (byFile[r.file] || 0) + 1;
     byApi[r.api] = (byApi[r.api] || 0) + 1;
   }
-  const isApl = (f) => /^APL_[^/]+\.lua$/.test(f);
+  const isApl = isAplDataFile;
   const aplTotal = recs.filter((r) => isApl(r.file)).length;
   const coreTotal = recs.filter((r) => CORE_ZERO_FILES.includes(r.file)).length;
   const otherRecs = recs.filter((r) => !isApl(r.file) && !CORE_ZERO_FILES.includes(r.file));
@@ -200,7 +205,7 @@ function check() {
     const lines = fs.readFileSync(abs, 'utf8').split(/\r?\n/);
     // APL_*.lua 是专精循环数据，M1 不改（含冻结项）；其直调命名空间的清单在方案 §6 里登记，
     // 属 M2「APL 运行期按端裁剪」范围，这里只统计不判违规。
-    const isAplData = /^APL_[^/]+\.lua$/.test(rel);
+    const isAplData = isAplDataFile(rel);
     let inAllow = false;
     lines.forEach((line, i) => {
       if (/--@compat-allow/.test(line)) { inAllow = true; return; }
