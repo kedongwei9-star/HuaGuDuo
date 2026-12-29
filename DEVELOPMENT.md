@@ -273,8 +273,12 @@ COMPAT_PROFILE=tbc     HGD_TOC=HuaGuDuo_TBC.toc     lua tools/ui_smoke.lua
 COMPAT_PROFILE=vanilla HGD_TOC=HuaGuDuo_Vanilla.toc lua tools/ui_smoke.lua
 
 # [2026-12-29 M6] 开关零复位回归：加载前预置一份"用户已把开关关掉"的存档（等价一次 /reload），
-# 断言显式 false 不被默认值重置、废弃键（alpha / db.hud）被清理、设置页不再出现已删元素文案
+# 断言显式 false 不被默认值重置、废弃键（alpha / db.hud / skin / skinCustom）被清理、设置页不再出现已删元素文案
 HGD_SEED_SV=1 COMPAT_PROFILE=titan lua tools/ui_smoke.lua
+
+# [2026-12-29 HUD 增强] 同一套冒烟内含：角标五项菜单（外部点击/Esc 关闭）、3 槽 + hudSideScale、
+# 整槽 alpha 渐变、角标悬停可见/战斗中 EnableMouse(false)、hideHud、朗读设置与播放链路、
+# 以及"无主题设置/无皮肤资源引用/无空菜单"负向断言
 ```
 
 - 控件是宽容 mock（任何方法可调、取尺寸返回数值），所以它**只挡 nil 调用 / 字段错位 /
@@ -291,7 +295,13 @@ HGD_SEED_SV=1 COMPAT_PROFILE=titan lua tools/ui_smoke.lua
 python3 tools/check_toc.py                 # 5 个 TOC：编码/Interface/Version/加载清单一一对应/共享段一致
 python3 tools/package.py --out dist        # 白名单打包 + 结构校验 + 逐文件哈希复算
 python3 tools/package.py --verify dist/HuaGuDuo-5.0.0.zip   # 只复算已有安装包
+python3 tools/check_voice.py               # 随包音频：索引↔文件一一对应、只允许 mp3、总量 ≤8MB
 ```
+
+- 技能朗读音频（`Media/Voice/<voice>/<vol>/<hash>.mp3`）由 `tools/gen_voice.py` 在构建期离线合成，
+  索引 `Data/VoiceIndex.lua` 同为生成物；两者都不手改。改 APL 技能名后必须重跑生成脚本并复跑门禁。
+  音频红线：**音频 ≤8MB、整包 zip ≤12MB**（超限时降码率/减音色/按端分包并在交接里说明）。
+  生成机需要 `espeak-ng`（含 `espeak-ng-data`）与 `ffmpeg`（libmp3lame），只用于构建，不进包。
 
 - 新增/移动/删除任何运行文件，**必须同时改 5 个 TOC**（兜底 `HuaGuDuo.toc` + 四个 flavor TOC），
   否则 `check_toc.py` 会报"漏登记/多余/共享段不一致"。

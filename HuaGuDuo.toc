@@ -45,6 +45,8 @@ Core\AuraQuery.lua
 Data\BossLibrary.lua
 Data\Mechanism.lua
 Data\BurstPolicy.lua
+# 2026-12-29 技能朗读: 技能名→音频哈希查表(由 tools/gen_voice.py 生成, 生成物勿手改)
+Data\VoiceIndex.lua
 # 2026-12-29 M3 APL 按 flavor 分池(方案 §8): 四端数据互不覆盖, 由 APL\APL_Loader.lua
 # 在装载末尾只把本端对应的池挂到 HuaGuDuo.APLs; 未识别 flavor 按泰坦池兜底
 APL\HGD_APLUtil.lua
@@ -180,3 +182,5 @@ Core\Executor.lua
 UI\HudModules.lua
 UI\Glow.lua
 UI\UI.lua
+# 2026-12-29 技能朗读播放器(随包音频, 只 PlaySoundFile, 不碰受保护函数)
+UI\Voice.lua

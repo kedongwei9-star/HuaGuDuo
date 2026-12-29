@@ -456,6 +456,9 @@ if seeded then
 		showName = false,
 		showBorder = false,
 		hudCorner = "NOT_A_CORNER",
+		--[2026-12-29 主题/皮肤下架: 旧存档可能还留着 skin/skinCustom, 应在加载时被清理]
+		skin = "gold",
+		skinCustom = { accent = { 1, 0, 0, 1 } },
 	}
 	for _, k in ipairs(SEED_FALSE) do sv[k] = false end
 	_G.HuaGuDuoDB = sv
@@ -580,9 +583,12 @@ ok(_G.HuaGuDuo and _G.HuaGuDuo.Executor ~= nil, "执行器已导出")
 ok(_G.HuaGuDuo and _G.HuaGuDuo.Compat ~= nil, "兼容层已导出")
 if _G.HuaGuDuo and _G.HuaGuDuo.UI then
 	local ui = _G.HuaGuDuo.UI
-	ok(type(ui.applySkin) == "function", "UI.applySkin 可调用")
-	ok(type(ui.C) == "table", "UI 配色表存在")
-	ok(type(ui.skins) == "table", "皮肤预设存在")
+	ok(type(ui.paintDefault) == "function", "UI.paintDefault(默认外观初始化)可调用")
+	ok(type(ui.C) == "table", "UI 默认配色表存在")
+	ok(ui.skins == nil and ui.applySkin == nil and ui.skinWidgets == nil and ui.skinAdd == nil,
+		"主题/皮肤系统已移除(无 skins/applySkin/skinWidgets/skinAdd)")
+	ok(_G.HuaGuDuo.Voice ~= nil, "技能朗读模块已加载")
+	ok(_G.HuaGuDuo.VoiceIndex ~= nil, "朗读音频索引已加载")
 end
 
 -- ============================================================
@@ -621,6 +627,24 @@ if _G.HuaGuDuo.UI and type(_G.HuaGuDuo.UI.applyDefaults) == "function" then
 	ok(legacy.scale == 1.5 and legacy.lockPos == true, "清理残留不影响其它设置(scale/lockPos)")
 	ok(u.showName == nil and u.showBorder == nil, "applyDefaults 不再写入 showName/showBorder")
 	ok(u.hudCorner == "BOTTOMRIGHT", "applyDefaults 补角标默认角落=右下")
+	--[2026-12-29 新增设置项: hideHud / hudSideScale / 朗读四键]
+	ok(u.hideHud == false, "applyDefaults 补 hideHud 默认 false")
+	ok(u.hudSideScale == 0.75, "applyDefaults 补 hudSideScale 默认 0.75")
+	ok(u.ttsEnabled == false and u.ttsVoice == "female_calm" and u.ttsVolume == "mid" and u.ttsScope == "both",
+		"applyDefaults 补朗读默认值(关/女声沉稳/中/两者)")
+	local keep = { hideHud = true, hudSideScale = 1.0, ttsEnabled = true, ttsVoice = "male_calm",
+		ttsVolume = "high", ttsScope = "next" }
+	apply(keep)
+	ok(keep.hideHud == true and keep.hudSideScale == 1.0 and keep.ttsEnabled == true
+		and keep.ttsVoice == "male_calm" and keep.ttsVolume == "high" and keep.ttsScope == "next",
+		"applyDefaults 保留用户已设的 hideHud/hudSideScale/tts*")
+	local badEnum = { ttsVoice = "nope", ttsVolume = "loud", ttsScope = "all" }
+	apply(badEnum)
+	ok(badEnum.ttsVoice == "female_calm" and badEnum.ttsVolume == "mid" and badEnum.ttsScope == "both",
+		"applyDefaults 非法朗读枚举值回落默认")
+	local legacySkin = { skin = "gold", skinCustom = { accent = { 1, 0, 0, 1 } } }
+	apply(legacySkin)
+	ok(legacySkin.skin == nil and legacySkin.skinCustom == nil, "applyDefaults 清理旧皮肤键 skin/skinCustom")
 else
 	ok(false, "UI.applyDefaults 未导出, 无法直测开关零复位")
 end
@@ -635,6 +659,10 @@ if not seeded then
 	ok(type(gdb.sounds) == "table" and gdb.sounds.enabled == false, "加载后默认值 sounds.enabled = false")
 	ok(gdb.showName == nil and gdb.showBorder == nil, "加载后不写入 showName/showBorder(装饰性开关)")
 	ok(gdb.hudCorner == "BOTTOMRIGHT", "加载后角标默认角落=右下")
+	ok(gdb.hideHud == false, "加载后默认值 hideHud = false(只影响信息带显示)")
+	ok(gdb.hudSideScale == 0.75, "加载后默认值 hudSideScale = 0.75")
+	ok(gdb.ttsEnabled == false and gdb.ttsScope == "both", "加载后朗读默认关闭/范围两者")
+	ok(gdb.skin == nil and gdb.skinCustom == nil, "加载后不写入 skin/skinCustom")
 end
 
 -- 6.2 重载路径: 存档里已写入的 false 在 defaults/迁移/回绑后必须仍是 false
@@ -651,11 +679,17 @@ if seeded then
 	ok(gdb.hud == nil, "旧存档 hud 模块开关表(含已删模块 id)已清理")
 	ok(gdb.showName == nil and gdb.showBorder == nil, "旧存档装饰性开关 showName/showBorder 已清理")
 	ok(gdb.hudCorner == "BOTTOMRIGHT", "旧存档非法角名回落默认右下角")
+	ok(gdb.skin == nil and gdb.skinCustom == nil, "旧存档皮肤键 skin/skinCustom 已清理")
+	ok(gdb.hideHud == false, "旧档缺 hideHud 按 false 兜底")
+	ok(gdb.hudSideScale == 0.75, "旧档缺 hudSideScale 按 0.75 兜底")
+	ok(gdb.ttsEnabled == false and gdb.ttsVoice == "female_calm", "旧档缺朗读键按默认兜底")
 	ok(gdb.keybind == "F8" and gdb.scale == 1.0, "其它设置(keybind/scale)未被残留清理波及")
 end
 
 -- 6.3 设置项不再出现: 控件文案里不应再有跑马灯/血条/蓝条/资源条轨道/技能名称
-local bannedText = { "资源条轨道", "血条", "蓝条", "跑马灯", "技能名称" }
+local bannedText = { "资源条轨道", "血条", "蓝条", "跑马灯", "技能名称",
+	--[2026-12-29 主题/皮肤下架: 设置页不得再出现任何皮肤/主题入口或文案]
+	"皮肤", "主题", "换肤", "暗夜", "金辉" }
 local hitText = {}
 for _, w in ipairs(ALL) do
 	local txt = w._text
@@ -665,21 +699,54 @@ for _, w in ipairs(ALL) do
 		end
 	end
 end
-ok(#hitText == 0, "界面文案不再出现 跑马灯/血条/蓝条/资源条轨道"
+ok(#hitText == 0, "界面文案不再出现 跑马灯/血条/蓝条/资源条轨道/皮肤/主题"
 	.. (#hitText > 0 and (": " .. table.concat(hitText, ", ")) or ""))
 
--- 6.4 HUD 其余元素与立体浮雕仍在: 面板/冷却圈存在, 三套皮肤重绘与刷新入口均不报错
---(原 applyPanelAlpha 已随设置项删除, 换肤重绘改由创建点的 skinAdd 承担)
+-- 6.4 HUD 其余元素与默认浮雕外观仍在: 面板/冷却圈存在, 默认外观初始化与刷新入口均不报错
 ok(_G.HuaGuDuoPanel ~= nil, "HUD 主面板仍在")
 ok(_G.HuaGuDuoCooldown ~= nil, "HUD 冷却圈仍在")
 if _G.HuaGuDuo.UI then
 	local ui = _G.HuaGuDuo.UI
-	for _, sk in ipairs({ "dark", "gold", "default" }) do
-		local okc, e = pcall(ui.applySkin, sk)
-		ok(okc, "换肤 " .. sk .. " 重绘无报错" .. (okc and "" or (": " .. tostring(e))))
+	local okc, e = pcall(ui.paintDefault, function() end)
+	ok(okc, "默认外观初始化 paintDefault 无报错" .. (okc and "" or (": " .. tostring(e))))
+	local okc2, e2 = pcall(ui.refreshNow or function() end)
+	ok(okc2, "HUD 刷新入口无报错" .. (okc2 and "" or (": " .. tostring(e2))))
+	-- 负向: 主题/皮肤活代码与资源引用必须全部消失
+	ok(ui.applySkin == nil and ui.skins == nil and ui.skinWidgets == nil and ui.skinAdd == nil,
+		"无 applySkin/skins/skinWidgets/skinAdd(主题系统已删)")
+	ok(gdb.skin == nil and gdb.skinCustom == nil, "存档无 skin/skinCustom 键")
+	local skinText, skinTex = 0, 0
+	for _, w in ipairs(ALL) do
+		local txt = w._text
+		if type(txt) == "string" and txt ~= "" then
+			if txt:find("皮肤", 1, true) or txt:find("主题", 1, true) or txt:find("换肤", 1, true) then
+				skinText = skinText + 1
+			end
+		end
+		if type(w._tex) == "string" then
+			local low = w._tex:lower()
+			if low:find("skin", 1, true) or low:find("theme", 1, true) then skinTex = skinTex + 1 end
+		end
 	end
-	local okc, e = pcall(ui.refreshNow or function() end)
-	ok(okc, "HUD 刷新入口无报错" .. (okc and "" or (": " .. tostring(e))))
+	ok(skinText == 0, "界面无皮肤/主题控件或文案(" .. skinText .. " 处)")
+	ok(skinTex == 0, "无皮肤/主题专用贴图引用(" .. skinTex .. " 处)")
+	-- 负向: 无空菜单/空页签
+	local bm = ui.badgeMenu
+	ok(bm ~= nil and bm.count >= 5, "角标菜单至少五项")
+	if bm then
+		local emptyItems = 0
+		for i = 1, bm.count do
+			local lb = bm.labels[i]
+			if type(lb) ~= "string" or lb:gsub("%s", "") == "" then emptyItems = emptyItems + 1 end
+		end
+		ok(emptyItems == 0, "角标菜单无空项(" .. emptyItems .. " 项为空)")
+	end
+	local blankLbl = 0
+	for _, w in ipairs(ALL) do
+		if w._kind == "FontString" and type(w._text) == "string" and w._text ~= ""
+			and w._text:find("^%s*$") then blankLbl = blankLbl + 1 end
+	end
+	ok(blankLbl == 0, "无纯空白标签(不留空菜单/空页签/空行)")
 end
 
 -- ============================================================
@@ -689,19 +756,43 @@ local ui = _G.HuaGuDuo.UI
 local band = ui and ui.hudBand
 ok(band ~= nil, "信息带已导出 UI.hudBand")
 if band then
-	ok(band.total == 5 and band.mid == 3, "信息带固定 5 槽, 中心=第3槽")
-	ok(#band.slots == 5, "5 个槽位 frame 已创建(按推荐队列扩到 5 槽)")
+		ok(band.total == 3 and band.mid == 2, "信息带固定 3 槽, 中心=第2槽")
+	ok(#band.slots == 3, "3 个槽位 frame 已创建(左=已释放/中=当前/右=将释放)")
 	ok(band.alphaAt(band.mid) == 1, "中心槽 alpha = 1.00")
-	ok(band.alphaAt(2) < band.alphaAt(3) and band.alphaAt(1) < band.alphaAt(2), "左侧 alpha 逐格递减")
-	ok(band.alphaAt(4) < band.alphaAt(3) and band.alphaAt(5) < band.alphaAt(4), "右侧 alpha 逐格递减")
-	local outer = math.min(band.alphaAt(1), band.alphaAt(5))
-	ok(outer >= 0.05 and outer <= 0.15, string.format("最外侧接近全透明(alpha=%.2f, 区间 0.05–0.15)", outer))
+	ok(math.abs(band.alphaAt(1) - 0.54) < 0.001 and math.abs(band.alphaAt(3) - 0.54) < 0.001,
+		"两侧槽 alpha = 0.54(公式 max(0.08,1-0.46d), d=1)")
+	-- 3 槽尺寸: 中心 40*scale, 两侧 40*scale*hudSideScale(默认 0.75), 正方形
+	local v0 = gdb.scale or 1
+	local midW = band.slots[band.mid]:GetWidth()
+	local lw = band.slots[1]:GetWidth()
+	local rw = band.slots[3]:GetWidth()
+	ok(math.abs(midW - 40 * v0) < 0.01, "中心槽边长 = 40*scale")
+	ok(math.abs(lw - 40 * v0 * 0.75) < 0.01 and math.abs(rw - lw) < 0.001,
+		"两侧槽边长 = 40*scale*0.75(默认 hudSideScale)")
+	ok(band.slots[1]:GetHeight() == lw and band.slots[3]:GetHeight() == rw, "两侧槽等比缩放(正方形)")
+	-- hudSideScale 变化 → 重排; 布局总宽 = 中心 + 2*(侧+gap) + 2*pad, 中心对齐不重叠
+	gdb.hudSideScale = 0.5
+	ui.layoutHud()
+	ok(math.abs(band.slots[1]:GetWidth() - 20 * v0) < 0.01, "hudSideScale=0.5 → 侧槽边长减半")
+	local bandW = band.slots[band.mid]:GetWidth() + 2 * (band.slots[1]:GetWidth() + 2 * v0)
+	local panelW = _G.HuaGuDuoPanel:GetWidth()
+	ok(math.abs(panelW - (bandW + 10 * v0)) < 0.01,
+		string.format("面板宽度随缩放重算(%.1f = 信息带 %.1f + 两侧留白)", panelW, bandW))
+	ok(bandW >= band.slots[band.mid]:GetWidth() + 2 * band.slots[1]:GetWidth(),
+		"三槽总宽不重叠(中心 + 两侧 + 间距)")
+	gdb.hudSideScale = 1.0
+	ui.layoutHud()
+	ok(math.abs(band.slots[1]:GetWidth() - 40 * v0) < 0.01, "hudSideScale=1.0 → 侧槽与中心同大")
+	gdb.hudSideScale = 0.75
+	ui.layoutHud()
+	ok(math.abs(band.slots[3]:GetWidth() - 30 * v0) < 0.01, "恢复 hudSideScale=0.75 → 侧槽回到 75%")
 
 	-- 推进: 连续写入两个推荐, 断言顺序/贴图更新/槽位稳定/无空帧
 	local ex = _G.HuaGuDuo.Executor
 	local slot1 = band.slots[1]
 	gdb.enabled = true
 	gdb.showIcon = true
+	gdb.hideHud = false
 	ex.lastSpellID, ex.lastMacro, ex._displayPos = 116, nil, nil
 	ui.refreshNow()
 	local b1 = band.current()
@@ -729,6 +820,7 @@ if band then
 	local anyLeft = false
 	for i = 1, band.total do if b3[i] then anyLeft = true end end
 	ok(not anyLeft, "无推荐时信息带整条清空(无残留)")
+	ex.lastSpellID, ex.lastMacro = 0, nil
 end
 
 -- 7.1 唯一角标: 左右键/悬停提示/拖动锁定/角落吸附
@@ -738,18 +830,52 @@ ok(_G.HuaGuDuoModeBtn == nil, "HUD 上的旧模式钮已删除(交互并入角�
 if badge then
 	local onClick = badge:GetScript("OnClick")
 	ok(type(onClick) == "function", "角标注册了点击脚本")
-	if type(onClick) == "function" then
+	local bmenu = ui.badgeMenu
+	ok(bmenu ~= nil, "角标菜单审计口 UI.badgeMenu 已导出")
+	ok(type(ui.openAPLPicker) == "function" and type(ui.openSpellList) == "function"
+		and type(ui.openSettings) == "function", "菜单复用现有入口(APL方案/技能列表/设置页)已导出")
+	if type(onClick) == "function" and bmenu then
+		ok(bmenu.count >= 5, "菜单至少五项(切换APL/自定义技能/切换模式/打开主界面/设置)")
+		local emptyItem = 0
+		for i = 1, bmenu.count do
+			local lb = bmenu.labels[i]
+			if type(lb) ~= "string" or lb:gsub("%s", "") == "" then emptyItem = emptyItem + 1 end
+		end
+		ok(emptyItem == 0, "菜单无空项(" .. emptyItem .. ")")
+		ui.closeBadgeMenu()
 		gdb.targetMode = "smart"
 		onClick(badge, "LeftButton")
-		ok(gdb.targetMode == "single", "角标左键=切换目标模式 smart→single")
+		ok(bmenu.isOpen(), "角标左键 → 打开功能菜单(不再直接切模式)")
+		ok(gdb.targetMode == "smart", "左键本身不再改模式(模式切换在菜单里)")
+		ok(ui.badgeMenuCatcher and ui.badgeMenuCatcher:IsShown(), "菜单打开时全屏 catcher 生效(点外部可关)")
+		ui.badgeMenuCatcher:GetScript("OnMouseDown")(ui.badgeMenuCatcher)
+		ok(not bmenu.isOpen(), "点击菜单外部 → 关闭菜单")
 		onClick(badge, "LeftButton")
-		ok(gdb.targetMode == "aoe", "角标左键继续切换 single→aoe")
+		local menuF = _G.HuaGuDuoBadgeMenu
+		ok(menuF ~= nil and menuF:IsShown(), "菜单 frame HuaGuDuoBadgeMenu 已显示")
+		if menuF then
+			local kd = menuF:GetScript("OnKeyDown")
+			ok(type(kd) == "function", "菜单注册了 Esc 关闭(OnKeyDown)")
+			if type(kd) == "function" then
+				kd(menuF, "ESCAPE")
+				ok(not bmenu.isOpen(), "Esc → 关闭菜单")
+			end
+		end
+		-- 菜单"切换模式": single→aoe→smart 循环, 与设置页同一份 db.targetMode
+		gdb.targetMode = "smart"
+		ui.cycleTargetMode()
+		ok(gdb.targetMode == "single", "菜单切模式 smart→single")
+		ui.cycleTargetMode()
+		ok(gdb.targetMode == "aoe", "菜单切模式 single→aoe")
+		ui.cycleTargetMode()
+		ok(gdb.targetMode == "smart", "菜单切模式 aoe→smart(循环闭环)")
 		local opened = 0
 		local realOpen = ui.openConfig
 		ui.openConfig = function() opened = opened + 1 return realOpen() end
 		onClick(badge, "RightButton")
 		ui.openConfig = realOpen
-		ok(opened == 1, "角标右键=打开主界面(一次点击直达)")
+		ok(opened == 1, "角标右键仍是直接打开主界面(一次点击直达)")
+		ui.closeBadgeMenu()
 	end
 	local onEnter, onLeave = badge:GetScript("OnEnter"), badge:GetScript("OnLeave")
 	ok(type(onEnter) == "function" and type(onLeave) == "function", "角标注册了悬停脚本")
@@ -812,98 +938,84 @@ if ui.applyBadgeCorner then
 	ok(ui.badgeArrow and ui.badgeArrow.dir == "TOPLEFT", "角标默认右下角时箭头指左上(默认朝向)")
 end
 
--- 7.4 整槽 alpha(整槽 frame 而非 texture) + HUD 渐隐状态机
+-- 7.4 3 槽整槽 alpha + 信息带渐隐 + 角标独立可见性(与渐隐解耦)
 local ex2 = _G.HuaGuDuo.Executor
 gdb.enabled = true
 gdb.showIcon = true
--- 固定后继链, 保证左右槽都有内容(只测 alpha 继承, 不测引擎求值)
+gdb.hideHud = false
 ex2.getRecommendationChain = function()
-	return { { id = 133, icon = "Interface\\Icons\\Spell_Fire_FlameBolt" },
-		{ id = 116, icon = "Interface\\Icons\\Spell_Frost_FrostBolt02" },
-		{ id = 6603, icon = "Interface\\Icons\\Ability_Melee01" } }
+	return { { id = 133, icon = "Interface\\Icons\\Spell_Fire_FlameBolt", name = "火球术" },
+		{ id = 116, icon = "Interface\\Icons\\Spell_Frost_FrostBolt02", name = "寒冰箭" } }
 end
--- 三次推进: 116 → 133 → 6603, 形成 已释放(133,116) → 当前(6603) → 将要(133,116)
--- 后继链按 ≥0.5s 节流, 离线 GetTime 是常量桩 → 临时推进时钟, 让链缓存真正刷新
 local realGetTime = GetTime
-local fakeNow = 1000
+local fakeNow = 3000
 GetTime = function() fakeNow = fakeNow + 1 return fakeNow end
 for _, id in ipairs({ 116, 133, 6603 }) do
 	ex2.lastSpellID, ex2.lastMacro, ex2._displayPos = id, nil, nil
 	ui.refreshNow()
 end
-GetTime = realGetTime
 if band then
 	ok(band.slotAlpha ~= nil, "整槽 alpha: 已导出 slotAlpha(读槽 frame)")
-	if band.slotAlpha then
-		ok(band.slotAlpha(band.mid) == 1, "整槽 alpha: 中心槽 frame alpha = 1.0")
-		ok(band.slotAlpha(2) < band.slotAlpha(3), "整槽 alpha: 左侧槽逐格递减(frame alpha)")
-		ok(band.slotAlpha(4) < band.slotAlpha(3), "整槽 alpha: 右侧槽逐格递减(frame alpha)")
-		local cur = band.current()
-		local checked, allMatch = 0, true
-		for di = 1, band.total do
-			if cur[di] then
-				checked = checked + 1
-				if math.abs(band.slotAlpha(di) - band.alphaAt(di)) > 0.001 then allMatch = false end
-				local slot = band.slots[di]
-				if not (slot and slot.tex and slot.tex:GetAlpha() == 1) then allMatch = false end
-			end
+	local cur = band.current()
+	ok(cur[band.mid] ~= nil and cur[band.mid - 1] ~= nil and cur[band.mid + 1] ~= nil,
+		"3 槽同时有内容(左=已释放/中=当前/右=将释放)")
+	ok(band.slotAlpha(band.mid) == 1, "整槽 alpha: 中心槽 frame alpha = 1.0")
+	ok(math.abs(band.slotAlpha(band.mid - 1) - 0.54) < 0.001
+		and math.abs(band.slotAlpha(band.mid + 1) - 0.54) < 0.001,
+		"整槽 alpha: 两侧槽 frame alpha = 0.54(frame 级, 不是 texture)")
+	local allMatch = true
+	for di = 1, band.total do
+		if cur[di] then
+			if math.abs(band.slotAlpha(di) - band.alphaAt(di)) > 0.001 then allMatch = false end
+			local slot = band.slots[di]
+			if not (slot and slot.tex and slot.tex:GetAlpha() == 1 and slot.tex:IsShown()) then allMatch = false end
 		end
-		ok(checked >= 3 and allMatch,
-			"整槽 alpha: 有内容槽的 frame alpha 等于渐变公式, 子元素贴图保持 1(随槽整体继承)")
-		local far
-		for di = 1, band.total do
-			if cur[di] then far = math.min(far or 9, band.slotAlpha(di)) end
-		end
-		ok(far and far >= 0.05 and far <= 0.15,
-			string.format("整槽 alpha: 最外有内容槽接近 0(%.2f)", far or -1))
 	end
+	ok(allMatch, "整槽 alpha: 有内容槽 frame alpha=公式值, 子元素(图标)保持 1 随槽整体继承")
+	-- 空槽 alpha 归 0
+	ex2.getRecommendationChain = function() return {} end
+	ex2.lastSpellID, ex2.lastMacro = 61304, nil
+	ui.refreshNow()
+	ok(band.current()[band.mid + 1] == nil and band.slotAlpha(band.mid + 1) == 0,
+		"空槽整槽 alpha = 0(不残留上一拍)")
+	ex2.lastSpellID, ex2.lastMacro = 0, nil
+	ui.refreshNow()
+	local allZero = true
+	for di = 1, band.total do if band.slotAlpha(di) ~= 0 then allZero = false end end
+	ok(allZero, "无推荐时所有槽位 alpha = 0")
 end
+GetTime = realGetTime
 
 local fade = ui.hudFade
+local panelF = _G.HuaGuDuoPanel
+local badgeF = _G.HuaGuDuoCornerBadge
 ok(fade ~= nil and type(fade.tick) == "function" and type(fade.state) == "function",
 	"渐隐: 状态机已导出 UI.hudFade")
+-- 桩里 IsMouseOver 恒真, 显式接管角标鼠标位置(角标可见性需要按位置判定)
+local mouseOver = false
+badgeF.IsMouseOver = function() return mouseOver end
 if fade then
 	gdb.hudFade = true
 	_G.InCombatLockdown = function() return false end
 	fade.setHover(false)
 	fade.tick(1.0)
 	local st = fade.state()
-	ok(st.enabled == true and st.target == 0, "渐隐: 非战斗且鼠标离开 → 目标 alpha 0")
-	ok(st.alpha <= 0.01, "渐隐: 已平滑淡出到 0")
-	ok(_G.HuaGuDuoPanel:IsShown() and _G.HuaGuDuoPanel:IsMouseEnabled(),
-		"渐隐后 HUD 仍显示且 EnableMouse 保持(不点击穿透, 鼠标可命中)")
-	ok(_G.HuaGuDuoCornerBadge:IsShown() and _G.HuaGuDuoCornerBadge:IsMouseEnabled(),
-		"渐隐时角标仍显示且可点击(非穿透, 不做点击穿透)")
-	ok(_G.HuaGuDuoCornerBadge:GetAlpha() <= 0.01,
-		"角标 alpha 随整条 HUD 一起淡到 0(不再常显)")
+	ok(st.enabled == true and st.target == 0, "渐隐: 非战斗且鼠标离开 → 信息带目标 alpha 0")
+	ok(st.alpha <= 0.01 and panelF:GetAlpha() <= 0.01, "渐隐: 信息带已平滑淡出到 0")
+	ok(panelF:IsShown() and panelF:IsMouseEnabled(),
+		"渐隐后信息带仍显示且 EnableMouse 保持(不点击穿透, 鼠标可命中)")
 	fade.setHover(true)
 	fade.tick(1.0)
-	ok(fade.state().alpha >= 0.99, "鼠标移入热区 → 淡入到 1")
-	ok(_G.HuaGuDuoCornerBadge:GetAlpha() >= 0.99, "鼠标移入 → 角标同步淡入到 1")
-	-- 热区覆盖角标: 鼠标移到角落角标上也能淡入
-	fade.setHover(false)
-	fade.tick(1.0)
-	local bEnter, bLeave = badge:GetScript("OnEnter"), badge:GetScript("OnLeave")
-	ok(type(bEnter) == "function" and type(bLeave) == "function", "角标注册 OnEnter/OnLeave 热区")
-	if type(bEnter) == "function" then
-		bEnter(badge)
-		ok(fade.state().hover == true, "鼠标移到角落角标 → hover 命中(热区覆盖角标)")
-		fade.tick(1.0)
-		ok(fade.state().alpha >= 0.99 and _G.HuaGuDuoCornerBadge:GetAlpha() >= 0.99,
-			"从角落角标唤回 → 整条 HUD 与角标一起淡入")
-		bLeave(badge)
-		ok(fade.state().hover == false, "离开角标 → hover 释放")
-	end
-	local pEnter, pLeave = _G.HuaGuDuoPanel:GetScript("OnEnter"), _G.HuaGuDuoPanel:GetScript("OnLeave")
-	ok(type(pEnter) == "function" and type(pLeave) == "function", "HUD 面板已注册稳定 hover 热区(OnEnter/OnLeave)")
+	ok(fade.state().alpha >= 0.99 and panelF:GetAlpha() >= 0.99, "鼠标移入信息带热区 → 淡入到 1")
+	local pEnter, pLeave = panelF:GetScript("OnEnter"), panelF:GetScript("OnLeave")
+	ok(type(pEnter) == "function" and type(pLeave) == "function", "信息带面板注册 OnEnter/OnLeave 热区")
 	if type(pEnter) == "function" then
 		fade.setHover(false)
-		pEnter(_G.HuaGuDuoPanel)
-		ok(fade.state().hover == true, "面板 OnEnter → hover 命中(鼠标回到原位置即可淡入)")
-		pLeave(_G.HuaGuDuoPanel)
+		pEnter(panelF)
+		ok(fade.state().hover == true, "面板 OnEnter → hover 命中(鼠标回到原位置可淡入)")
+		pLeave(panelF)
 		ok(fade.state().hover == false, "面板 OnLeave → hover 释放")
 	end
-	ok(type(badge and badge:GetScript("OnEnter")) == "function", "角标 OnEnter 同样接入 hover(可触发淡入)")
 	fade.setHover(true)
 	fade.tick(1.0)
 	fade.setHover(false)
@@ -913,16 +1025,15 @@ if fade then
 	fade.tick(1.0)
 	ok(fade.state().alpha <= 0.01, "继续插值到 0(OnUpdate 平滑过渡)")
 	_G.InCombatLockdown = function() return true end
-	ok(fade.state().target == 1, "战斗中锁定可见(目标 alpha 1)")
+	ok(fade.state().target == 1, "战斗中信息带锁定可见(目标 alpha 1)")
 	fade.tick(1.0)
-	ok(fade.state().alpha >= 0.99, "进战后淡入到 1")
+	ok(fade.state().alpha >= 0.99, "进战后信息带淡入到 1")
 	_G.InCombatLockdown = function() return false end
 	ok(fade.state().target == 0, "脱战后恢复可渐隐(目标 0)")
 	gdb.hudFade = false
-	ok(fade.state().target == 1, "hudFade 关闭 → 目标恒为 1(常显)")
+	ok(fade.state().target == 1, "hudFade 关闭 → 信息带目标恒为 1(常显)")
 	fade.tick(1.0)
-	ok(fade.state().alpha >= 0.99, "hudFade 关闭 → 实际 alpha 回到 1")
-	ok(_G.HuaGuDuoCornerBadge:GetAlpha() >= 0.99, "hudFade 关闭 → 角标常显(alpha 1)")
+	ok(fade.state().alpha >= 0.99, "hudFade 关闭 → 信息带实际 alpha 回到 1")
 	gdb.hudFade = true
 	if slashFn then
 		slashFn("import hudFade=false")
@@ -930,8 +1041,183 @@ if fade then
 		slashFn("import hudFade=true")
 		ok(gdb.hudFade == true, "导入白名单可再开启 hudFade")
 	end
-	fade.setHover(true)
+end
+
+-- 7.4.1 角标可见性: 默认隐藏 / 仅非战斗悬停可见 / 战斗中不可见且不响应鼠标 / 与信息带解耦
+local bv = ui.badgeVis
+ok(bv ~= nil and type(bv.tick) == "function" and type(bv.state) == "function",
+	"角标可见性: 已导出 UI.badgeVis")
+if bv and fade then
+	_G.InCombatLockdown = function() return false end
+	mouseOver = false
+	bv.refresh()
+	bv.setHover(false)
+	bv.tick(1.0)
+	ok(badgeF:GetAlpha() <= 0.01, "角标默认隐藏(非战斗且未悬停 → alpha 0)")
+	ok(badgeF:IsShown(), "角标 frame 仍显示(alpha 0 也能被鼠标命中)")
+	mouseOver = true
+	bv.setHover(true)
+	bv.tick(1.0)
+	ok(badgeF:GetAlpha() >= 0.99, "非战斗且鼠标经过角标热区 → alpha 1")
+	-- 与信息带解耦: 信息带淡到 0 时角标仍按 hover 显示
+	fade.setHover(false)
 	fade.tick(1.0)
+	ok(panelF:GetAlpha() <= 0.01 and badgeF:GetAlpha() >= 0.99,
+		"角标不再随整条 HUD 一起淡出(信息带 0 时角标仍 1)")
+	bv.setHover(false)
+	bv.tick(1.0)
+	ok(badgeF:GetAlpha() <= 0.01, "鼠标离开角标 → 淡出到 0")
+	-- 战斗中: 强制不可见 + EnableMouse(false)
+	_G.InCombatLockdown = function() return true end
+	mouseOver = true
+	bv.refresh()
+	ok(badgeF:IsMouseEnabled() == false, "战斗中角标 EnableMouse(false)(不响应鼠标)")
+	bv.tick(1.0)
+	ok(badgeF:GetAlpha() <= 0.01, "战斗中角标强制不可见(alpha 0)")
+	ok(badgeF:IsShown(), "战斗中角标 frame 仍在(只隐藏视觉, 锚点/入口不丢)")
+	-- 脱战后按鼠标位置恢复
+	_G.InCombatLockdown = function() return false end
+	bv.refresh()
+	ok(badgeF:IsMouseEnabled() == true, "脱战后角标恢复 EnableMouse(true)")
+	bv.tick(1.0)
+	ok(badgeF:GetAlpha() >= 0.99, "脱战且鼠标仍在角标上 → 按位置恢复显示")
+	mouseOver = false
+	bv.setHover(false)
+	bv.tick(1.0)
+	ok(badgeF:GetAlpha() <= 0.01, "脱战鼠标不在角标上 → 保持隐藏")
+	-- 菜单打开期间保持可见
+	ui.openBadgeMenu()
+	bv.tick(1.0)
+	ok(badgeF:GetAlpha() >= 0.99, "菜单打开期间角标保持可见")
+	ui.closeBadgeMenu()
+	bv.tick(1.0)
+	ok(badgeF:GetAlpha() <= 0.01, "关闭菜单后角标恢复按 hover 隐藏")
+end
+
+-- 7.5 hideHud: 只影响信息带显示, 推荐/按键/朗读链路继续
+gdb.enabled = true
+gdb.showIcon = true
+gdb.hideHud = true
+ex2.getRecommendationChain = function() return {} end
+ex2.lastSpellID, ex2.lastMacro, ex2._displayPos = 133, nil, nil
+ui.refreshNow()
+ok(not panelF:IsShown(), "hideHud=true → 信息带隐藏(不占视觉)")
+local hb = band and band.current()
+ok(hb and hb[band.mid] and hb[band.mid].id == 133, "hideHud 下推荐仍照常计算(中心槽=当前推荐)")
+ex2.lastSpellID, ex2.lastMacro = 116, nil
+ui.refreshNow()
+ok(band and band.current()[band.mid] and band.current()[band.mid].id == 116,
+	"hideHud 下推荐继续推进(未停止 OnUpdate/推荐链路)")
+ui.openBadgeMenu()
+ok(ui.badgeMenu and ui.badgeMenu.isOpen(), "hideHud 下角标仍可悬停/打开菜单")
+ui.closeBadgeMenu()
+gdb.hideHud = false
+ui.refreshNow()
+ok(panelF:IsShown(), "hideHud=false → 信息带恢复显示")
+if slashFn then
+	slashFn("import hideHud=true")
+	ok(gdb.hideHud == true, "导入白名单接受 hideHud")
+	ok(not panelF:IsShown(), "导入 hideHud=true 后信息带立即隐藏")
+	slashFn("import hideHud=false")
+	ok(gdb.hideHud == false and panelF:IsShown(), "导入 hideHud=false 后信息带恢复")
+	slashFn("import hudSideScale=0.5 ttsEnabled=true ttsVoice=male_calm ttsVolume=high ttsScope=next")
+	ok(gdb.hudSideScale == 0.5 and gdb.ttsEnabled == true and gdb.ttsVoice == "male_calm"
+		and gdb.ttsVolume == "high" and gdb.ttsScope == "next",
+		"导入白名单接受 hudSideScale/ttsEnabled/ttsVoice/ttsVolume/ttsScope")
+	slashFn("import hudSideScale=0.75 ttsEnabled=false ttsVoice=female_calm ttsVolume=mid ttsScope=both")
+end
+ui.layoutHud()
+
+-- 7.6 技能朗读: 索引/解析/播放/节流/缺音频跳过/设置项
+local V = _G.HuaGuDuo.Voice
+ok(V ~= nil, "朗读模块 HuaGuDuo.Voice 已加载")
+if V then
+	local vst = V.state()
+	ok(vst.available == true, "朗读音频索引可用(Data/VoiceIndex.lua)")
+	ok(vst.names >= 300, "索引覆盖 APL 技能名(≥300, 实际 " .. tostring(vst.names) .. ")")
+	ok(vst.throttle >= 0.5, "朗读节流 ≥0.5s(实际 " .. tostring(vst.throttle) .. ")")
+	local nameA, nameB, hashA
+	for k, h in pairs(_G.HuaGuDuo.VoiceIndex.names) do
+		if not nameA then nameA, hashA = k, h
+		elseif not nameB and k ~= nameA then nameB = k
+		elseif nameB then break end
+	end
+	ok(nameA ~= nil and nameB ~= nil, "索引可枚举(名字→哈希)")
+	ok(V.has(nameA), "V.has 命中已生成音频")
+	ok(V.resolveName(nil, nameA) == nameA, "resolveName: APL 名字直接命中")
+	ok(V.resolveName(nil, "绝不存在的技能名") == nil, "resolveName: 缺音频返回 nil(静默跳过)")
+	local played = {}
+	_G.PlaySoundFile = function(path, ch)
+		played[#played + 1] = tostring(path) .. "@" .. tostring(ch)
+		return true
+	end
+	local realGetTime2 = GetTime
+	local tnow = 5000
+	GetTime = function() return tnow end
+	gdb.ttsEnabled = true
+	gdb.ttsVoice = "female_bright"
+	gdb.ttsVolume = "high"
+	gdb.ttsScope = "current"
+	V.flush()
+	local okp = V.notify(133, nameA, false)
+	ok(okp == true and #played == 1, "开启朗读: 推荐变化时播放一次")
+	ok(played[1] ~= nil and played[1]:find("Media\\Voice\\female_bright\\high\\", 1, true) ~= nil,
+		"播放路径含 音色/音量 目录")
+	ok(played[1] ~= nil and hashA ~= nil and played[1]:find(hashA, 1, true) ~= nil,
+		"播放路径含索引哈希文件名")
+	ok(played[1] ~= nil and played[1]:find("@Dialog", 1, true) ~= nil, "优先走 Dialog 语音通道")
+	local beforeThr = V.stats.throttled
+	V.notify(133, nameA, false)
+	ok(V.stats.throttled > beforeThr, "同一时刻再次触发被节流(≥0.5s)")
+	tnow = tnow + 0.6
+	local beforeMiss = V.stats.missing
+	-- id 也置空: 只靠名字查表, 保证"确实没有音频"而不是回落到技能名
+	V.notify(nil, "绝不存在的技能名", false)
+	ok(V.stats.missing > beforeMiss, "缺音频的技能名静默跳过并计入 missing")
+	gdb.ttsScope = "both"
+	tnow = tnow + 1
+	V.flush()
+	local n0 = #played
+	V.notify(133, nameA, false, 116, nameB)
+	ok(#played == n0 + 1, "scope=both: 先读当前")
+	ok(V.state().queued >= 1, "scope=both: 下一个已入队")
+	V.flush()
+	-- 集成: 推荐变化经 updateDisplay 链路自动触发朗读(证明不是只导出函数)
+	played = {}
+	tnow = tnow + 5
+	gdb.ttsScope = "current"
+	ex2.lastSpellID, ex2.lastMacro = 133, nameA
+	ui.refreshNow()
+	ok(#played >= 1, "推荐变化经 HUD 刷新链路自动触发朗读")
+	gdb.ttsEnabled = false
+	tnow = tnow + 1
+	local n1 = #played
+	ok(V.notify(133, nameA, false) == false and #played == n1, "ttsEnabled=false 时完全不播放")
+	gdb.ttsEnabled = true
+	GetTime = realGetTime2
+	V.flush()
+	-- 设置项控件
+	ok(ui._ttsEnabledCb ~= nil and ui._ttsVoiceBtn ~= nil and ui._ttsVolumeBtn ~= nil and ui._ttsScopeBtn ~= nil,
+		"朗读设置控件已创建(开关/音色/音量/范围)")
+	if ui._ttsVoiceBtn then
+		gdb.ttsVoice = "female_calm"
+		ui._ttsVoiceBtn:GetScript("OnClick")()
+		ok(gdb.ttsVoice == "female_bright", "音色按钮循环: 女声沉稳→女声明亮")
+		ok((ui._ttsVoiceBtn.text:GetText() or ""):find("女声明亮", 1, true) ~= nil, "音色按钮文案同步")
+	end
+	if ui._ttsVolumeBtn then
+		gdb.ttsVolume = "low"
+		ui._ttsVolumeBtn:GetScript("OnClick")()
+		ok(gdb.ttsVolume == "mid", "音量按钮循环: 低→中")
+	end
+	if ui._ttsScopeBtn then
+		gdb.ttsScope = "current"
+		ui._ttsScopeBtn:GetScript("OnClick")()
+		ok(gdb.ttsScope == "next", "朗读范围按钮循环: 当前→下一个")
+	end
+	-- 复位到默认, 避免影响后续断言
+	gdb.ttsEnabled, gdb.ttsVoice, gdb.ttsVolume, gdb.ttsScope = false, "female_calm", "mid", "both"
+	if ui.ttsRefresh then ui.ttsRefresh() end
 end
 
 -- 7.2 装饰元素不存在: 无蚀刻边框/镶嵌底座贴图, 无 BACKGROUND 层底纹/描边

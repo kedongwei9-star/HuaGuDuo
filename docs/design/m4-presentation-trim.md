@@ -116,7 +116,7 @@
 | --- | --- |
 | 图标银底座 + 1.5px 描边 + 蚀刻九宫格（三层叠在图标外） | 这是"立体浮雕"本体，用户明确保留 |
 | 四边资源条（左血/右能量/下施法/上符文或连击） | 契约 `contracts/ui_api.md` §4.4 定义的现行"跑马灯"，是关键信息显示 |
-| 三套皮肤（默认/暗夜/金辉） | 面板可选，属功能不是装饰；删了等于砍自定义 |
+| 三套皮肤（默认/暗夜/金辉） | 【2026-12-29 已下架】用户决定只保留默认外观：皮肤预设/applySkin/skinWidgets 与设置页皮肤行全部删除，旧存档 skin/skinCustom 清理；此处保留为历史结论 |
 | 模式切换钮（嵌在上边框） | 交互入口，删了等于砍功能 |
 | HUD/Glow 两个模块文件本身 | 用户边界明确保留（详见 §7.1） |
 
@@ -187,7 +187,7 @@ M4 只如实记录事实。
 
 | 项 | 理由 |
 | --- | --- |
-| `applySkin` 的 `custom` 分支（`db.skinCustom`） | 现在面板只能选 3 套内置皮肤，`custom` 无 UI 入口；但**老存档**里可能有 `skin="custom"`，删了会让老用户配色回落到默认——违反"老配置只补不改" |
+| `applySkin` 的 `custom` 分支（`db.skinCustom`） | 【2026-12-29 已删除】随主题/皮肤整体下架；旧存档 `skinCustom` 在 applyDefaults 中清空，配色回落到唯一默认外观（用户已确认不再需要皮肤） |
 | `edges` 空表 + `db.showBorder` | 四边框贴图早已移除，`edges` 恒空、`borderCb` 恒 `nil`（两处 `if borderCb then` 都是空转）；但 `showBorder` 仍在旧存档导入白名单里，删键会动到配置兼容 |
 | `Executor.lua` 的 `HuaGuDuo.APLEditor` 分支 | 本仓没有该模块（属其它分支/未来 APL 编辑器），但分支已有 `nil` 守卫；删了会挡住 M5 接编辑器 |
 | `Core/APLEnv.lua` 的 `SetAPLEnvAudit` / `APLEnvAudit` | 仓内 0 引用，但是 M3 设计文档里登记的对外审计接口 |

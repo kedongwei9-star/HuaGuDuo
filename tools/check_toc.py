@@ -246,6 +246,20 @@ def check(root, quiet=False):
     # ---- 一一对应（只针对可加载的 .lua；贴图/Libs 内的 LICENSE 属素材，由路径引用，不进 TOC）
     runtime_lua = {e for e in runtime if e.lower().endswith('.lua')}
     runtime_asset = runtime - runtime_lua
+    # ---- 素材目录卫生（2026-12-29 技能朗读 / 去主题）：
+    #   Media/Voice 只允许 .mp3（口播音频），Media 下不允许出现 .txt/.md/.json 等非素材；
+    #   同时不得出现文件名带 skin/theme 的主题/皮肤专用资源（主题系统已下架）。
+    for rel in sorted(runtime_asset):
+        low = rel.lower().replace(chr(92), '/')
+        if low.startswith('media/voice/'):
+            if not low.endswith('.mp3'):
+                err('Media/Voice 下只允许 .mp3 音频: %s' % rel)
+        elif low.startswith('media/'):
+            if not (low.endswith('.tga') or low.endswith('.blp') or low.endswith('.ttf')):
+                err('Media 下出现非素材文件: %s' % rel)
+        if ('skin' in low or 'theme' in low) and not low.startswith(('libs/', 'media/voice/')):
+            err('出现主题/皮肤专用资源文件: %s' % rel)
+
     base_only = runtime_lua - set(bentries)
     if base_only:
         err('%s 漏登记运行文件 %d 个: %s' % (BASE_TOC, len(base_only), sorted(base_only)[:5]))

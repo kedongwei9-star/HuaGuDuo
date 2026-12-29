@@ -24,6 +24,8 @@ Core\AuraQuery.lua
 Data\BossLibrary.lua
 Data\Mechanism.lua
 Data\BurstPolicy.lua
+# 2026-12-29 技能朗读: 技能名→音频哈希查表(由 tools/gen_voice.py 生成, 生成物勿手改)
+Data\VoiceIndex.lua
 APL\HGD_APLUtil.lua
 APL\HGD_HealerCore.lua
 
@@ -71,3 +73,5 @@ Core\Executor.lua
 UI\HudModules.lua
 UI\Glow.lua
 UI\UI.lua
+# 2026-12-29 技能朗读播放器(随包音频, 只 PlaySoundFile, 不碰受保护函数)
+UI\Voice.lua

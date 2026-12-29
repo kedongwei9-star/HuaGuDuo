@@ -204,3 +204,55 @@ UI 主图标刷新(同拍或下一拍)
 | 版本 | 日期 | 变更 | 作者 |
 | --- | --- | --- | --- |
 | c1.0 | 2026-12-07 | 首版，冻结模块宿主接口、刷新频率与快照字段 | 系统架构师 |
+
+## 8. 2026-12-29 HUD 增强轮（信息带/角标/朗读/去主题）
+
+本轮只动表现层与设置/音频，不改推荐逻辑与任何 APL 数据。
+
+### 8.1 三槽信息带（替代原五槽）
+
+| 项 | 契约 |
+| --- | --- |
+| 槽数 | `HUD_SLOTS = 3`，中心槽下标 `HUD_MID = 2`：左=已释放（上一推荐）、中=当前、右=将释放（后继） |
+| 数据源 | 左来自 UI 侧历史（最多 1 项），中来自 `Executor.getLastSpell()`，右来自 `Executor.getRecommendationChain(2)` 的第 2 项（≥0.5s 节流） |
+| 尺寸 | 中心槽 `40*scale`；两侧槽 `40*scale*hudSideScale`（默认 0.75，合法 0.5–1.0） |
+| 整槽 alpha | `max(0.08, 1-0.46d)`，d=距中心格数：中心 1.00、两侧 0.54；落在**槽 frame**（图标/文字/边框整体继承），空槽 0 |
+| 布局 | 三槽中心同一水平线，中心槽居中，两侧以中心槽左右边各留 `HUD_GAP` 锚定；面板宽 = 中心 + 2*(侧+gap) + 2*pad，随缩放与 `hudSideScale` 重算，不重叠 |
+| GCD 圈 | 仍锚中心槽（`layoutHud`） |
+| 对外审计口 | `UI.hudBand = { slots, mid=2, total=3, alphaAt(i), slotAlpha(i), current() }`；`UI.layoutHud()` 幂等重排 |
+
+### 8.2 信息带渐隐 `hudFade`（只作用于信息带）
+
+- `HuaGuDuoDB.hudFade`（默认 `true`）：非战斗且鼠标不在信息带热区 → 目标 alpha 0；鼠标移入或进战 → 1；`OnUpdate` 线性插值 0.25s，只 `SetAlpha` 不 `Hide`，`EnableMouse(true)` 全程保持（非点击穿透）。
+- 热区 = 主面板整块（`OnEnter/OnLeave`）；拖动期间强制可见，松手按 `IsMouseOver` 复位。
+- 角标**不参与**本状态机（见 8.3），`applyHudAlpha` 只写主面板。
+- 对外审计口：`UI.hudFade = { state(), tick(dt), setHover(v), refreshHover() }`。
+
+### 8.3 角标可见性与菜单
+
+- 可见性：默认 alpha 0（frame 仍 Show，alpha 0 也能命中）；**仅非战斗且鼠标经过角标热区**时 alpha 1，离开淡出（0.15s）；战斗中强制 alpha 0 且 `EnableMouse(false)`，脱战后 `EnableMouse(true)` 并按 `IsMouseOver` 恢复；菜单打开期间保持可见。
+- 交互：左键打开五项菜单（切换 APL / 自定义技能 / 切换模式 / 打开主界面 / 设置），右键直接开主界面；菜单点外部（全屏透明 catcher）或 Esc 关闭；不新增第二个常驻按钮；朝内箭头保留。
+- 菜单复用现有入口：`UI.openAPLPicker`（基本页 APL 方案下拉）、`UI.openSpellList`（输出页技能自动释放列表）、`UI.openSettings`（显示页）。
+- 对外审计口：`UI.badgeVis = { state(), tick(dt), refresh(), setHover(v) }`、`UI.badgeMenu = { count, labels, open/close/isOpen }`、`UI.cycleTargetMode()`。
+
+### 8.4 `hideHud`（默认 false）
+
+- 开启后只隐藏信息带（`Hide`，不占视觉），推荐计算、按键施放、模式切换、朗读全部继续；角标仍按 8.3 可访问菜单。
+- 与 `showIcon` 并存：任一为关闭即不显示信息带；可见性统一走 `UI.applyHudVisibility()`。
+- 存档键 `HuaGuDuoDB.hideHud`，参与设置页/恢复默认/导出导入/syncUI。
+
+### 8.5 技能朗读（随包音频）
+
+- 客户端不能调用系统 TTS；音频由 `tools/gen_voice.py` 在构建期用 espeak-ng 合成，随包放 `Media/Voice/<voice>/<vol>/<hash>.mp3`，索引 `Data/VoiceIndex.lua`（名字→哈希）。
+- 设置：`ttsEnabled`（默认 false）、`ttsVoice`（3 音色）、`ttsVolume`（低/中/高）、`ttsScope`（current/next/both，默认 both）。
+- 触发：只在推荐变化（UI `stateChanged` 分支）时读，节流 ≥0.5s；`both` 先读当前、约 0.9s 后读下一个。
+- 音量结论：3.3.5 只有 `PlaySoundFile(path, channel)`，**没有逐次播放音量 API**（改音量只能动全局 CVar），故按低/中/高三档增益预生成三份文件，运行时换目录即可。
+- 缺音频的技能名静默跳过并计入 `HuaGuDuo.Voice.stats.missing`（不刷屏、不报错、不打断施法）。
+- 通道：优先 `Dialog`，失败回落 `Master`；全程 `pcall`，只调 `PlaySoundFile`，不碰受保护函数。
+
+### 8.6 主题/皮肤下架（只保留默认外观）
+
+- 删除：`UI.skins`（默认/暗夜/金辉）、`UI.applySkin`、`UI.skinWidgets`、`UI.skinAdd` 的"换肤重绘"语义、设置页"皮肤"选择行、`db.skin`/`db.skinCustom` 默认值与导出键。
+- 保留：`UI.C` 默认配色表、`UI.paintDefault(fn)`（创建时按默认配色画一次）、`Media/HGD_*.tga` 浮雕素材、主面板/HUD 基础布局。
+- 迁移：旧存档 `skin`/`skinCustom` 在 `applyDefaults` 中一次性清为 `nil`（幂等）。
+- 结论：插件只有一套默认外观，不再有主题切换/预览/按主题重刷入口；`git grep -i skin` 不应命中活代码。

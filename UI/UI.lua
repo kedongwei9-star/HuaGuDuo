@@ -15,6 +15,9 @@ local UI = {}
 --[2026-10-19 质检修复U8: 前向声明局部函数, 避免showPage/clampCfg/relayoutBurst/relayoutHeal泄漏全局]
 --[2026-10-20 L4修复: setDisclaimerVisible原为全局赋值泄漏, 并入此前向声明列表]
 local showPage, clampCfg, relayoutBurst, relayoutHeal, setDisclaimerVisible
+--[2026-12-29 角标菜单: 弹窗需要 EnableKeyboard+OnKeyDown 处理 ESC, 而 deferKeyboardEnable 定义在
+-- 本文件更靠后(设置面板段落), 这里提前声明, 定义处改为对同名 upvalue 赋值]
+local deferKeyboardEnable
 --[2026-10-21 D05整改: 设置面板惰性化——面板及5页签全部控件延迟到首次打开才构建(buildConfig/ensureConfig).
 -- 以下名字提升为文件级前向声明, 供syncUI/导入/openConfig/斜杠命令等块外读写; 未构建前为nil,
 -- 块外读写点均已加nil守卫或先ensureConfig, 行为与原加载期构建一致]
@@ -22,7 +25,7 @@ local cfg
 local activePage = 1
 local syncBurst, rebuildBurst, syncHeal, rebuildHeal
 local enableCb, bindBtn, bindBtn2, bindBtn3, aoeCb
-local scaleSlider, showCb, dimCb, showIconCb, lockCb, hideAutoCb, fadeCb
+local scaleSlider, showCb, dimCb, showIconCb, lockCb, hideAutoCb, fadeCb, hideHudCb, sideSlider
 local autoRacialCb, autoTrinketCb, autoPotionCb
 --[2026-11-29 精简: 档案/工具/说明页已移除, 相关前向声明与过时注释一并清理;
 -- updateModeShow仍需早于使用点可见(同步配置时刷新目标模式显示), 保留为文件级前向声明]
@@ -80,9 +83,8 @@ if Executor and Executor.setKeybind then Executor.setKeybind(gdb.keybind or "F8"
 if Executor and Executor.setKeybind2 and gdb.keybind2 then Executor.setKeybind2(gdb.keybind2) end
 if Executor and Executor.setKeybindCycle then Executor.setKeybindCycle(gdb.keybindCycle) end
 if Executor and Executor.setEnabled then Executor.setEnabled(gdb.enabled ~= false) end
---[2026-10-30 换肤: 存档皮肤此前只在打开设置面板(buildConfig末尾)时才应用, 用户不打开设置
--- 就永远看到默认配色(切换过皮肤也"跟没换一样"). SV回填后立即按存档皮肤全量重绘一次]
-if HuaGuDuo.UI and HuaGuDuo.UI.applySkin then pcall(HuaGuDuo.UI.applySkin, gdb.skin or "default") end
+--[2026-12-29 主题/皮肤下架: 原"SV 回填后按存档皮肤全量重绘一次"的入口随 applySkin 一并删除;
+-- 默认外观在各控件创建点由 UI.paintDefault 一次成型, 加载后无需再重绘]
 end)
 
 --[2026-10-18 修复设置不保存: 本文件加载期(上文)创建的表在SavedVariables回填(VARIABLES_LOADED)
@@ -124,6 +126,20 @@ if t.showIcon == nil then t.showIcon = true end
 --[2026-12-29 HUD渐隐(用户新增): 非战斗且鼠标不在 HUD/角标上时整条 HUD 平滑淡出到 0,
 -- 鼠标移入或进战平滑淡入到 1; 默认开启. 旧存档缺该键按 true 处理(仅缺省补默认, 显式 false 保留)]
 if t.hudFade == nil then t.hudFade = true end
+--[2026-12-29 hideHud(用户新增): 默认 false. 开启后只隐藏信息带显示(Hide, 不占视觉),
+-- 推荐计算/按键施放/模式切换/朗读全部继续跑; 角标仍按 hover 规则可点开菜单.
+-- 记录口径: 隐藏只影响信息带显示, 不影响任何推荐逻辑]
+if t.hideHud == nil then t.hideHud = false end
+--[2026-12-29 3槽HUD: 两侧槽相对中心槽的缩放, 默认 0.75, 合法区间 0.5~1.0;
+-- 旧存档缺键补默认, 越界值在读取时钳制(见 UI.hudSideScale)]
+if t.hudSideScale == nil then t.hudSideScale = 0.75 end
+--[2026-12-29 技能朗读(打包音频): 默认关闭; 音色/音量/范围三键缺省补默认, 非法值回落默认]
+if t.ttsEnabled == nil then t.ttsEnabled = false end
+if t.ttsVoice ~= "female_calm" and t.ttsVoice ~= "female_bright" and t.ttsVoice ~= "male_calm" then
+t.ttsVoice = "female_calm"
+end
+if t.ttsVolume ~= "low" and t.ttsVolume ~= "mid" and t.ttsVolume ~= "high" then t.ttsVolume = "mid" end
+if t.ttsScope ~= "current" and t.ttsScope ~= "next" and t.ttsScope ~= "both" then t.ttsScope = "both" end
 t.x = t.x or -200
 t.y = t.y or 100
 --[2026-12-29 HUD最小化: 角标默认贴右下角; 拖动松手吸附最近角落并写回本键, 旧存档无此键时补默认]
@@ -166,8 +182,10 @@ if bp.hasteKeep == nil then bp.hasteKeep = 5 end
 t.lockPos = t.lockPos or false
 --[2026-10-21 4.2新增配置字段默认值: 目标模式/皮肤/档案/音效/团队CD/时间轴/战斗日志]
 t.targetMode = t.targetMode or "smart"
-t.skin = t.skin or "default"
-t.skinCustom = t.skinCustom or {}
+--[2026-12-29 主题/皮肤下架(用户决定): 只保留默认外观, 旧存档里的 skin/skinCustom 键一次性清理
+-- (幂等); 不写回默认值, 避免"还有皮肤设置"的假象]
+t.skin = nil
+t.skinCustom = nil
 t.profiles = t.profiles or {}
 t.activeProfile = t.activeProfile or nil
 t.sounds = t.sounds or {}
@@ -286,130 +304,15 @@ frameTint = { 0.470, 0.585, 0.740, 0.88 },
 iconTint = { 1.0, 1.0, 1.0 },
 }
 UI.C = C
-UI.skins = {
-default = {
-surface = { 0.050, 0.058, 0.074, 0.88 }, surfaceHi = { 0.074, 0.088, 0.112, 0.97 },
-border = { 0.245, 0.310, 0.385, 0.85 }, line = { 0.150, 0.200, 0.265, 0.52 },
-accent = { 0.600, 0.730, 0.900, 1.0 }, ready = { 0.460, 0.860, 0.760, 0.95 },
-readyDim = { 0.460, 0.860, 0.760, 0.0 },
-textHi = { 0.940, 0.965, 1.000 }, textMid = { 0.645, 0.715, 0.815 },
-textAccent = { 0.850, 0.905, 0.985 }, checkOff = { 0.100, 0.130, 0.175, 0.95 },
-checkOn = { 0.460, 0.860, 0.760, 1.0 }, iconDim = { 0.480, 0.520, 0.580, 1.0 },
-titleBar = { 0.048, 0.056, 0.072, 0.99 }, titleText = { 0.920, 0.955, 1.000 },
-brand = { 0.950, 0.800, 0.500, 0.95 }, inset = { 0.068, 0.082, 0.105, 1.0 },
-insetBd = { 0.255, 0.330, 0.430, 0.85 }, tabOn = { 0.105, 0.150, 0.205, 1.0 },
-tabOff = { 0.052, 0.062, 0.080, 0.95 }, btn = { 0.098, 0.122, 0.158, 0.98 },
-btnHover = { 0.145, 0.185, 0.235, 0.99 }, btnDown = { 0.185, 0.235, 0.300, 1.0 },
-btnBd = { 0.255, 0.325, 0.415, 0.85 }, btnBdHover = { 0.520, 0.640, 0.820, 0.95 },
-track = { 0.145, 0.180, 0.230, 0.95 }, thumb = { 0.600, 0.730, 0.900, 1.0 },
-thumbHover = { 0.820, 0.900, 1.000, 1.0 }, checkHover = { 0.155, 0.205, 0.275, 1.0 },
-popBg = { 0.052, 0.062, 0.080, 0.99 }, tipBg = { 0.028, 0.036, 0.050, 0.97 },
-tipBd = { 0.310, 0.410, 0.545, 0.90 }, row = { 0.072, 0.090, 0.118, 0.55 },
-highlight = { 0.300, 0.450, 0.650, 0.30 }, accentDim = { 0.400, 0.500, 0.650, 0.90 },
-success = { 0.460, 0.860, 0.760, 1.0 }, successDim = { 0.460, 0.860, 0.760, 0.0 },
-warm = { 0.950, 0.800, 0.500, 1.0 }, warmDim = { 0.950, 0.800, 0.500, 0.0 },
-trimLine = { 0.245, 0.310, 0.385, 0.55 },
-trimCorner = { 0.600, 0.730, 0.900, 0.62 },
-trimStud = { 0.950, 0.800, 0.500, 0.50 },
-frameTint = { 0.470, 0.585, 0.740, 0.88 },
-iconTint = { 1.0, 1.0, 1.0 },
-},
-dark = {
-surface = { 0.01, 0.02, 0.03, 0.92 }, surfaceHi = { 0.02, 0.04, 0.06, 0.98 },
-border = { 0.07, 0.20, 0.24, 0.95 }, line = { 0.10, 0.28, 0.32, 0.60 },
-accent = { 0.25, 0.80, 0.90, 1.0 }, ready = { 0.35, 0.95, 0.90, 0.9 },
-readyDim = { 0.35, 0.95, 0.90, 0.0 },
-textHi = { 0.90, 0.97, 0.99 }, textMid = { 0.45, 0.60, 0.66 },
-textAccent = { 0.60, 0.92, 0.96 }, checkOff = { 0.04, 0.10, 0.12, 0.95 },
-checkOn = { 0.25, 0.80, 0.90, 1.0 }, iconDim = { 0.22, 0.30, 0.34, 1.0 },
-titleBar = { 0.02, 0.05, 0.07, 0.98 }, titleText = { 0.40, 0.92, 0.96 },
-brand = { 0.40, 0.88, 0.92, 0.9 }, inset = { 0.02, 0.06, 0.08, 1.0 },
-insetBd = { 0.10, 0.26, 0.30, 0.8 }, tabOn = { 0.04, 0.16, 0.19, 1.0 },
-tabOff = { 0.01, 0.03, 0.04, 0.95 }, btn = { 0.03, 0.09, 0.11, 0.98 },
-btnHover = { 0.05, 0.16, 0.19, 0.98 }, btnDown = { 0.08, 0.22, 0.26, 1.0 },
-btnBd = { 0.10, 0.26, 0.30, 0.8 }, btnBdHover = { 0.25, 0.80, 0.90, 0.9 },
-track = { 0.04, 0.12, 0.15, 0.95 }, thumb = { 0.20, 0.65, 0.75, 1.0 },
-thumbHover = { 0.40, 0.90, 0.96, 1.0 }, checkHover = { 0.08, 0.22, 0.26, 1.0 },
-popBg = { 0.02, 0.05, 0.07, 1.0 }, tipBg = { 0.01, 0.03, 0.04, 0.97 },
-tipBd = { 0.15, 0.45, 0.50, 0.9 }, row = { 0.02, 0.05, 0.07, 0.6 },
-highlight = { 0.10, 0.35, 0.42, 0.35 }, accentDim = { 0.15, 0.40, 0.45, 0.9 },
---[2026-11-03 双点缀: 暗夜皮肤用更冷的薄荷青做成功色 + 暖金做重点色, 与青色主调拉开而不冲突]
-success = { 0.520, 0.950, 0.820, 1.0 }, successDim = { 0.520, 0.950, 0.820, 0.0 },
-warm = { 1.000, 0.800, 0.450, 1.0 }, warmDim = { 1.000, 0.800, 0.450, 0.0 },
---[2026-11-03 暗夜皮肤边框: 内衬线用深青、角标用亮青、铆钉用暖金, 与青色主调同温但更克制]
-trimLine = { 0.070, 0.200, 0.240, 0.60 },
-trimCorner = { 0.250, 0.800, 0.900, 0.65 },
-trimStud = { 1.000, 0.800, 0.450, 0.55 },
-frameTint = { 0.220, 0.660, 0.790, 0.86 },
-iconTint = { 0.72, 0.94, 1.0 },
-},
-gold = {
-surface = { 0.14, 0.10, 0.05, 0.90 }, surfaceHi = { 0.19, 0.13, 0.06, 0.97 },
-border = { 0.48, 0.34, 0.13, 0.90 }, line = { 0.52, 0.38, 0.16, 0.55 },
-accent = { 0.95, 0.76, 0.36, 1.0 }, ready = { 1.00, 0.86, 0.45, 0.9 },
-readyDim = { 1.00, 0.86, 0.45, 0.0 },
-textHi = { 1.00, 0.97, 0.90 }, textMid = { 0.80, 0.70, 0.55 },
-textAccent = { 0.98, 0.86, 0.60 }, checkOff = { 0.40, 0.29, 0.11, 0.90 },
-checkOn = { 0.95, 0.76, 0.36, 1.0 }, iconDim = { 0.55, 0.42, 0.22, 1.0 },
-titleBar = { 0.24, 0.17, 0.07, 0.98 }, titleText = { 1.00, 0.88, 0.50 },
-brand = { 0.98, 0.82, 0.45, 0.9 }, inset = { 0.16, 0.11, 0.05, 1.0 },
-insetBd = { 0.55, 0.40, 0.16, 0.8 }, tabOn = { 0.32, 0.22, 0.09, 1.0 },
-tabOff = { 0.14, 0.10, 0.04, 0.95 }, btn = { 0.24, 0.17, 0.08, 0.98 },
-btnHover = { 0.33, 0.24, 0.11, 0.98 }, btnDown = { 0.40, 0.29, 0.13, 1.0 },
-btnBd = { 0.50, 0.37, 0.15, 0.8 }, btnBdHover = { 0.95, 0.76, 0.36, 0.9 },
-track = { 0.28, 0.20, 0.09, 0.95 }, thumb = { 0.85, 0.66, 0.30, 1.0 },
-thumbHover = { 1.00, 0.88, 0.50, 1.0 }, checkHover = { 0.42, 0.31, 0.13, 1.0 },
-popBg = { 0.16, 0.11, 0.05, 1.0 }, tipBg = { 0.10, 0.07, 0.03, 0.97 },
-tipBd = { 0.55, 0.42, 0.18, 0.9 }, row = { 0.18, 0.13, 0.06, 0.6 },
-highlight = { 0.55, 0.42, 0.18, 0.35 }, accentDim = { 0.60, 0.46, 0.20, 0.9 },
---[2026-11-03 双点缀: 金辉皮肤用青柠绿做成功色 + 橙金做重点色, 在暖金主调里补一点冷色平衡]
-success = { 0.720, 0.920, 0.560, 1.0 }, successDim = { 0.720, 0.920, 0.560, 0.0 },
-warm = { 1.000, 0.780, 0.380, 1.0 }, warmDim = { 1.000, 0.780, 0.380, 0.0 },
---[2026-11-03 金辉皮肤边框: 内衬线压深铜色、角标用亮金、铆钉转橙, 暖金体系里再分三档明度]
-trimLine = { 0.480, 0.340, 0.130, 0.55 },
-trimCorner = { 0.950, 0.760, 0.360, 0.70 },
-trimStud = { 1.000, 0.650, 0.250, 0.55 },
-frameTint = { 0.780, 0.620, 0.320, 0.90 },
-iconTint = { 1.0, 0.88, 0.60 },
-},
-}
-UI.skinWidgets = UI.skinWidgets or {}
-local function copyColor(src, dst)
-dst[1] = src[1] dst[2] = src[2] dst[3] = src[3] if src[4] then dst[4] = src[4] end
-end
---[2026-10-30 换肤: 新增登记助手——创建点登记后, 切换皮肤时applySkin会无序遍历全部登记项重绘]
-function UI.skinAdd(fn)
-if type(fn) ~= "function" then return end
-UI.skinWidgets[#UI.skinWidgets+1] = { apply = fn }
-if UI.applySkin then fn() end
+--[2026-12-29 主题/皮肤下架(用户决定, 只保留默认外观):
+-- 原「默认/暗夜/金辉」三套皮肤预设、自定义皮肤(db.skinCustom)、applySkin 全量重绘、
+-- skinWidgets 登记表整体删除. 各控件创建点原来"登记后由换肤统一重绘"的调用改为 paintDefault:
+-- 创建时按默认配色(C 表即唯一配色)画一次, 运行期不再重绘, 视觉与"默认皮肤"完全一致.
+-- 保留的默认外观初始化路径: C 色表 + Media 下的浮雕 TGA(主面板/设置窗/HUD 功能带仍在用)]
+function UI.paintDefault(fn)
+if type(fn) ~= "function" then return nil end
+fn()
 return fn
-end
-function UI.applySkin(name)
-name = name or db.skin or "default"
-local sk = (name ~= "custom") and UI.skins[name] or nil
---[2026-10-30 换肤修复: 先回填默认皮肤再叠目标皮肤——原实现只覆盖本皮肤定义的键,
--- 切换后会残留上一套皮肤的颜色(尤其自定义皮肤缺键时)]
-for k, v in pairs(UI.skins.default) do
-if C[k] and type(v) == "table" and #v >= 3 then copyColor(v, C[k]) end
-end
-if name == "custom" and db.skinCustom then
-for k, v in pairs(db.skinCustom) do
-if C[k] and type(v) == "table" and #v >= 3 then copyColor(v, C[k]) end
-end
---[2026-11-03 边框细节皮肤适配: 自定义皮肤若没单独给trim色, 就按它自己的外框/主色/重点色派生,
--- 否则自定义配色下会残留默认冷蓝的内衬线与角标]
-if not db.skinCustom.trimLine then copyColor(C.border, C.trimLine); C.trimLine[4] = 0.55 end
-if not db.skinCustom.trimCorner then copyColor(C.accent, C.trimCorner); C.trimCorner[4] = 0.62 end
-if not db.skinCustom.trimStud then copyColor(C.warm, C.trimStud); C.trimStud[4] = 0.50 end
-if not db.skinCustom.frameTint then copyColor(C.accent, C.frameTint); C.frameTint[4] = 0.85 end
-elseif sk then
-for k, v in pairs(sk) do
-if C[k] and type(v) == "table" and #v >= 3 then copyColor(v, C[k]) end
-end
-end
-for _, w in ipairs(UI.skinWidgets) do
-if w.apply then pcall(w.apply) end
-end
 end
 local WHITE = "Interface\\Buttons\\WHITE8X8"
 --[2026-11-03 材质重制: 全部为灰阶/低饱和 TGA, 由顶点色随皮肤染色; 九宫格贴图避免拉伸变形]
@@ -454,7 +357,7 @@ b:SetScript("OnLeave", function()
 bg:SetVertexColor(cv(C.inset)); x1:SetVertexColor(cv(C.textMid)); x2:SetVertexColor(cv(C.textMid))
 end)
 b:SetScript("OnMouseDown", function() bg:SetVertexColor(cv(C.btnDown)) end)
-UI.skinAdd(function()
+UI.paintDefault(function()
 bg:SetVertexColor(cv(C.inset))
 x1:SetVertexColor(cv(C.textMid)); x2:SetVertexColor(cv(C.textMid))
 end)
@@ -514,7 +417,7 @@ s:SetPoint(c[1], parent, c[1], c[2] * (i2 - 1), c[3] * (i2 - 1))
 studs[#studs + 1] = s
 end
 end
-UI.skinAdd(function()
+UI.paintDefault(function()
 --[2026-11-03 皮肤适配: 边框细节走独立trim色族; 三套内置皮肤各自成组, 自定义皮肤见applySkin派生]
 local line = C.trimLine or C.border
 local corner = C.trimCorner or C.accent
@@ -564,22 +467,45 @@ return fs
 end
 
 --[2026-12-29 HUD最小化(用户取舍): HUD 主体改为一条横向"技能信息带"——
--- 稳定 5 个槽位(不每帧重建 frame): 中心=当前推荐, 左1/左2=刚释放过的推荐, 右1/右2=后继推荐.
--- 中心槽 100% 不透明, 左右按距中心距离连续渐变, 最外侧约 0.08(接近全透明).
+-- 稳定 3 个槽位(不每帧重建 frame): 左=刚释放过的推荐, 中=当前推荐, 右=后继推荐(二轮修订: 5→3).
+-- 中心槽 100% 不透明, 两侧按距中心距离渐变到 0.54(整槽 frame alpha, 子元素整体继承).
 -- 版式: 上=符文/连击带(纯轨道+点), 中=信息带, 下=施法条(纯轨道+填充); 无边框/底纹/雕花/名字/模式钮]
-local HUD_SLOTS = 5
-local HUD_MID = 3                                   -- 中心槽下标((5+1)/2)
+local HUD_SLOTS = 3
+local HUD_MID = 2                                   -- 中心槽下标((3+1)/2)
 local HUD_SLOT = 40
 local HUD_GAP = 2
 local HUD_PAD = 5
-local HUD_W = HUD_SLOTS * HUD_SLOT + (HUD_SLOTS - 1) * HUD_GAP + 2 * HUD_PAD
-local HUD_H = HUD_SLOT + 2 * HUD_PAD
+--[2026-12-29 3槽HUD(用户新增): 左=已释放(上一推荐) / 中=当前 / 右=将释放(后继);
+-- 原左2/右2整段移除. 两侧槽尺寸由 hudSideScale 控制(0.5~1.0, 默认0.75), 中心槽恒为 1.0.
+-- 面板尺寸 = 信息带宽 + 两侧留白, 随 db.scale 与 hudSideScale 动态计算(不再用固定常量)]
+local HUD_SIDE_MIN, HUD_SIDE_MAX, HUD_SIDE_DEF = 0.5, 1.0, 0.75
+local function hudSideScale()
+local v = tonumber(db.hudSideScale) or HUD_SIDE_DEF
+if v < HUD_SIDE_MIN then v = HUD_SIDE_MIN elseif v > HUD_SIDE_MAX then v = HUD_SIDE_MAX end
+return v
+end
+UI.hudSideScale = hudSideScale
+--[bandW=信息带总宽, slot=中心槽边长, side=两侧槽边长, gap=槽间距, pad=面板内边距(均已乘缩放)]
+local function hudMetrics(v)
+v = v or db.scale or 1
+local slot = HUD_SLOT * v
+local side = slot * hudSideScale()
+local gap = HUD_GAP * v
+local pad = HUD_PAD * v
+local bandW = slot + 2 * (side + gap)
+return bandW, slot, side, gap, pad
+end
+local function hudPanelSize(v)
+local bandW, slot, _, _, pad = hudMetrics(v)
+return bandW + 2 * pad, slot + 2 * pad
+end
 
 local slotFrames = {}
 local layoutHud
 
 local panel = CreateFrame("Frame", "HuaGuDuoPanel", UIParent)
-panel:SetSize(HUD_W * (db.scale or 1), HUD_H * (db.scale or 1))
+local _pw0, _ph0 = hudPanelSize(db.scale)
+panel:SetSize(_pw0, _ph0)
 panel:SetPoint("CENTER", UIParent, "CENTER", db.x, db.y)
 panel:EnableMouse(true)
 panel:SetMovable(true)
@@ -651,19 +577,23 @@ local isComboClass = (playerClass == "ROGUE" or playerClass == "DRUID")
 --[2026-12-29 HUD最小化 横向信息带版式: 5 个稳定槽位等距排开, 上下各一条功能带;
 -- 槽位随 panel 尺寸缩放重排, 不重建 frame. 尺寸全部按存档缩放 v 等比计算]
 local function layoutResBars()
-  local v = db.scale or 1
-  local pad = HUD_PAD * v
-  local gap = HUD_GAP * v
-  local slot = HUD_SLOT * v
-  local bandW = HUD_SLOTS * slot + (HUD_SLOTS - 1) * gap
-  local thick = math.max(2, math.floor(4 * v + 0.5))
+  local bandW, slot, side, gap, pad = hudMetrics()
+  local thick = math.max(2, math.floor(4 * (db.scale or 1) + 0.5))
   local fThick = math.max(1, thick - 1)
-  for i = 1, HUD_SLOTS do
-    local f = slotFrames[i]
-    f:SetSize(slot, slot)
-    f:ClearAllPoints()
-    f:SetPoint("BOTTOMLEFT", panel, "BOTTOMLEFT", pad + (i - 1) * (slot + gap), pad)
-  end
+  --[2026-12-29 3槽布局: 中心槽居中(边长 slot), 两侧槽边长 side=hudSideScale*slot,
+  -- 以中心槽左右边为基准各留 gap 锚定; 三槽中心同一水平线, 任何比例下都不重叠、整体居中]
+  local midF = slotFrames[HUD_MID]
+  midF:SetSize(slot, slot)
+  midF:ClearAllPoints()
+  midF:SetPoint("CENTER", panel, "CENTER", 0, 0)
+  local lf = slotFrames[HUD_MID - 1]
+  lf:SetSize(side, side)
+  lf:ClearAllPoints()
+  lf:SetPoint("RIGHT", midF, "LEFT", -gap, 0)
+  local rf = slotFrames[HUD_MID + 1]
+  rf:SetSize(side, side)
+  rf:ClearAllPoints()
+  rf:SetPoint("LEFT", midF, "RIGHT", gap, 0)
   -- 下: 施法条(横) — 与信息带同宽, 贴在面板底边留白内
   castTrack:ClearAllPoints(); castTrack:SetPoint("BOTTOMLEFT", panel, "BOTTOMLEFT", pad, 0); castTrack:SetSize(bandW, thick)
   castFill:ClearAllPoints(); castFill:SetPoint("CENTER", castTrack, "CENTER", 0, 0); castFill:SetSize(bandW, fThick)
@@ -802,7 +732,18 @@ if probeFile(cand) then hdCache[tex] = cand return cand end
 end
 return tex
 end
---[2026-12-29 HUD最小化 横向信息带: 5 个稳定槽位在此一次性创建, 之后只换贴图/透明度,
+--[2026-12-29 hideHud: 信息带可见性统一入口. 关闭总开关/关闭技能带/开启 hideHud 三者都只是
+-- 不显示信息带(不占视觉), 推荐计算与按键施放照旧; 用 Hide 而非 alpha 0, 避免残留鼠标命中区]
+local function applyHudVisibility()
+if not panel then return end
+if db.enabled == false or db.showIcon == false or db.hideHud == true then
+if panel:IsShown() then panel:Hide() end
+else
+if not panel:IsShown() then panel:Show() end
+end
+end
+UI.applyHudVisibility = applyHudVisibility
+--[2026-12-29 HUD最小化 横向信息带: 3 个稳定槽位在此一次性创建, 之后只换贴图/透明度,
 -- 不随推荐推进增删 frame(避免每帧重建造成的闪断). 槽位本身无边框/无底纹, 只有图标贴图]
 for i = 1, HUD_SLOTS do
   local f = CreateFrame("Frame", nil, panel)
@@ -842,7 +783,7 @@ if cooldown.SetDrawSwipe then cooldown:SetDrawSwipe(true) end
 if cooldown.SetDrawEdge then cooldown:SetDrawEdge(true) end
 if cooldown.SetEdgeColor then
 cooldown:SetEdgeColor(cv(C.accent, 0.55))
-UI.skinAdd(function() cooldown:SetEdgeColor(cv(C.accent, 0.55)) end)
+UI.paintDefault(function() cooldown:SetEdgeColor(cv(C.accent, 0.55)) end)
 end
 cooldown:EnableMouse(false)
 
@@ -925,7 +866,7 @@ badgeLabel:SetText(badgeChars[db.targetMode or "smart"] or "?")
 refreshBadgeColor()
 end
 UI.updateModeBadge = updateModeBadge
-UI.skinWidgets[#UI.skinWidgets + 1] = { apply = refreshBadgeColor }
+refreshBadgeColor()
 --[角标锚点: 贴屏幕四角之一, 整块压在屏幕边缘内侧; (sx,sy) 是"朝屏幕内侧"的单位方向.
 -- 模式字符朝外侧让位, 箭头(连同 apex)指向内侧——默认右下角时箭头指左上, 其余三角按 sx/sy 镜像]
 local function applyBadgeCorner()
@@ -974,12 +915,9 @@ refreshHudHover()
 end)
 badge:SetScript("OnClick", function(_, btn)
 if btn == "LeftButton" then
-local cur = db.targetMode or "smart"
-if cur == "smart" then db.targetMode = "single"
-elseif cur == "single" then db.targetMode = "aoe"
-else db.targetMode = "smart" end
-updateModeBadge()
-if updateModeShow then updateModeShow() end
+--[2026-12-29 角标菜单: 左键改为打开功能菜单(切换APL/自定义技能/切换模式/打开主界面/设置);
+-- 模式切换从"左键直接循环"移进菜单, 右键仍是直接开主界面]
+if UI.openBadgeMenu then UI.openBadgeMenu() end
 elseif btn == "RightButton" then
 if HuaGuDuo.UI and HuaGuDuo.UI.openConfig then HuaGuDuo.UI.openConfig() end
 end
@@ -990,8 +928,8 @@ GameTooltip:SetOwner(self, (db.hudCorner or ""):find("TOP") and "ANCHOR_BOTTOM" 
 GameTooltip:ClearLines()
 GameTooltip:AddLine("花咕朵 角标")
 GameTooltip:AddLine("当前目标模式: " .. (badgeNames[db.targetMode or "smart"] or "智能"), 0.7, 0.7, 0.7)
-GameTooltip:AddLine("左键: 切换 单/群/智", 0.7, 0.7, 0.7)
-GameTooltip:AddLine("右键: 打开主界面", 0.7, 0.7, 0.7)
+GameTooltip:AddLine("左键: 打开功能菜单(切换APL/技能/模式/主界面/设置)", 0.7, 0.7, 0.7)
+GameTooltip:AddLine("右键: 直接打开主界面", 0.7, 0.7, 0.7)
 GameTooltip:AddLine(db.lockPos and "已锁定位置(设置里解锁后可拖动)" or "拖动: 吸附到最近的屏幕角落", 0.7, 0.7, 0.7)
 GameTooltip:Show()
 end)
@@ -1004,14 +942,14 @@ updateModeBadge()
 --[HUD 总开关关闭时不显示角标(updateDisplay 每拍也会维持这个状态, 这里保证创建后第一拍前就一致)]
 if db.enabled == false then badge:Hide() end
 
---[2026-12-29 HUD渐隐(用户新增): 状态机
+--[2026-12-29 HUD渐隐(用户新增, 2026-12-29 二轮修订: 角标解耦): 状态机
 --   目标 alpha: db.hudFade==false → 1(常显); InCombatLockdown() → 1(战斗中锁定可见);
---              hudHover(鼠标在 HUD 热区内) → 1; 其余(非战斗且鼠标不在 HUD 上) → 0
+--              hudHover(鼠标在信息带热区内) → 1; 其余(非战斗且鼠标不在 HUD 上) → 0
 --   实际 alpha: OnUpdate 线性插值(0.25s), 只 SetAlpha, 绝不 Hide —— 渐隐后鼠标仍能命中,
 --              鼠标回到原位置即可淡入; EnableMouse(true) 全程保持(非点击穿透)
---   作用对象: 整条 HUD = 主面板(信息带+上下功能带) + 角标, 两者共用同一 alpha 一起淡出到 0;
---              hudFade=false 时两者常显(角标不单独常亮)
---   热区: 主面板整块(尺寸恒定) + 角标(角标渐隐到 0 后仍可命中, 鼠标移到角落即淡入)]
+--   作用对象: 只作用信息带(主面板 = 信息带 + 上下功能带); 角标改由独立的 hover 可见性状态机
+--              控制(见下方 badge 可见性), 不再随整条 HUD 一起淡出, 也不再共用本 alpha
+--   热区: 信息带整块(尺寸恒定); 角标另有自己的热区, 不参与本状态机]
 local HUD_FADE_TIME = 0.25
 local hudAlpha = 1
 local hudHover = false
@@ -1023,10 +961,9 @@ end
 setHudHover = function(v)
 hudHover = v and true or false
 end
---[整条 HUD 的 alpha 落在两个对象上: 主面板 + 角标; 只改 alpha, 不改显隐/鼠标开关]
+--[整条信息带的 alpha 只落在主面板上(角标已解耦, 不再共用)]
 local function applyHudAlpha()
 panel:SetAlpha(hudAlpha)
-badge:SetAlpha(hudAlpha)
 end
 local function stepHudFade(dt)
 local target = hudFadeTarget()
@@ -1048,20 +985,213 @@ enabled = db.hudFade ~= false,
 combat = InCombatLockdown() and true or false,
 }
 end
---[拖动期间强制视为 hover(面板/角标被鼠标抓住时不能淡出); 松手后按鼠标实际位置复位]
+--[拖动期间强制视为 hover(面板被鼠标抓住时不能淡出); 松手后按鼠标实际位置复位.
+-- 角标已与信息带渐隐解耦, 不再参与本热区判定]
 refreshHudHover = function()
 local over = false
 if panel.IsMouseOver and panel:IsMouseOver() then over = true end
-if badge.IsMouseOver and badge:IsMouseOver() then over = true end
 setHudHover(over)
 end
 --[对外审计口: 冒烟直接驱动 hover/插值/战斗态, 不依赖真实鼠标或战斗]
 UI.hudFade = { state = hudFadeState, tick = stepHudFade, setHover = setHudHover, refreshHover = refreshHudHover }
 panel:HookScript("OnEnter", function() setHudHover(true) end)
 panel:HookScript("OnLeave", function() setHudHover(false) end)
-badge:HookScript("OnEnter", function() setHudHover(true) end)
-badge:HookScript("OnLeave", function() setHudHover(false) end)
 applyHudAlpha()
+
+--[2026-12-29 角标可见性(用户新增, 与信息带渐隐解耦):
+--   默认隐藏(视觉 alpha 0), 但 frame 仍 Show + EnableMouse(true) —— alpha 0 也能被鼠标命中;
+--   仅"非战斗 且 鼠标经过角标热区"时 alpha → 1, 离开后淡出到 0;
+--   战斗中强制不可见(alpha 0)且 EnableMouse(false)(完全不响应鼠标), 脱战后按鼠标实际位置恢复;
+--   菜单打开期间保持可见(否则鼠标移进菜单角标就消失), 菜单关闭后按实际 hover 复位]
+local BADGE_FADE_TIME = 0.15
+local badgeAlpha = 0
+local badgeHover = false
+local badgeMenuShown = false
+local function badgeTarget()
+if db.enabled == false then return 0 end
+if InCombatLockdown() then return 0 end
+if badgeMenuShown then return 1 end
+return badgeHover and 1 or 0
+end
+local function applyBadgeAlpha()
+if badge then badge:SetAlpha(badgeAlpha) end
+end
+local function stepBadgeFade(dt)
+local target = badgeTarget()
+if badgeAlpha == target then return end
+local step = (dt or 0) / BADGE_FADE_TIME
+if badgeAlpha < target then
+badgeAlpha = math.min(target, badgeAlpha + step)
+else
+badgeAlpha = math.max(target, badgeAlpha - step)
+end
+applyBadgeAlpha()
+end
+--[鼠标开关与 hover 复位: 战斗中 EnableMouse(false); 脱战后 EnableMouse(true) 并按 IsMouseOver 恢复.
+-- EnableMouse 只作用于本插件自绘的普通按钮, 不涉及受保护函数]
+local function refreshBadgeHover()
+if not badge then return end
+local combat = InCombatLockdown() and true or false
+badge:EnableMouse(not combat)
+badgeHover = (not combat) and (badge.IsMouseOver and badge:IsMouseOver()) and true or false
+end
+UI.badgeVis = {
+tick = stepBadgeFade,
+alpha = function() return badgeAlpha end,
+setHover = function(v) badgeHover = v and true or false end,
+refresh = refreshBadgeHover,
+state = function()
+return {
+alpha = badgeAlpha,
+target = badgeTarget(),
+hover = badgeHover,
+combat = InCombatLockdown() and true or false,
+mouse = badge and badge.IsMouseEnabled and badge:IsMouseEnabled() or false,
+menu = badgeMenuShown,
+}
+end,
+}
+--[战斗中/脱战: 只切鼠标开关与可见性, 不改信息带状态机]
+local badgeCombat = CreateFrame("Frame")
+badgeCombat:RegisterEvent("PLAYER_REGEN_DISABLED")
+badgeCombat:RegisterEvent("PLAYER_REGEN_ENABLED")
+badgeCombat:SetScript("OnEvent", function() refreshBadgeHover() end)
+badge:HookScript("OnEnter", function() if not InCombatLockdown() then badgeHover = true end end)
+badge:HookScript("OnLeave", function() badgeHover = false end)
+refreshBadgeHover()
+applyBadgeAlpha()
+
+--[2026-12-29 角标菜单(用户新增): 左键弹出简洁菜单(普通 Frame/Button, 无贴图装饰, 不碰受保护函数);
+-- 五项: 切换APL / 自定义技能 / 切换模式 / 打开主界面 / 设置 —— 前三项复用现有面板/编辑入口.
+-- 关闭: 点菜单外部(全屏透明 catcher) 或 Esc(与 APL 导入弹窗同一套 EnableKeyboard+OnKeyDown 写法,
+-- 不写 UISpecialFrames, 避免本客户端 ESC 安全链路被污染); 右键仍是直接开主界面; 不新增第二个常驻按钮]
+local BADGE_MENU_ROW = 20
+local BADGE_MENU_W = 150
+local badgeMenu
+local function closeBadgeMenu()
+badgeMenuShown = false
+if UI.badgeMenuCatcher then UI.badgeMenuCatcher:Hide() end
+if badgeMenu and badgeMenu:IsShown() then badgeMenu:Hide() end
+refreshBadgeHover()
+end
+UI.closeBadgeMenu = closeBadgeMenu
+--[模式循环: single→aoe→smart(与设置页"目标模式"同一份 db.targetMode, 双向同步)]
+local function cycleTargetMode()
+local cur = db.targetMode or "smart"
+if cur == "smart" then db.targetMode = "single"
+elseif cur == "single" then db.targetMode = "aoe"
+else db.targetMode = "smart" end
+updateModeBadge()
+--[与设置页"目标模式"同一份 db.targetMode: 有面板时同步按钮文案(双向一致)]
+if updateModeShow then updateModeShow() end
+end
+UI.cycleTargetMode = cycleTargetMode
+local BADGE_MENU_ITEMS = {
+{ "切换 APL", function()
+local u = HuaGuDuo.UI
+if u and u.openAPLPicker then u.openAPLPicker() elseif u and u.openConfig then u.openConfig() end
+end },
+{ "自定义技能", function()
+local u = HuaGuDuo.UI
+if u and u.openSpellList then u.openSpellList() elseif u and u.openConfig then u.openConfig() end
+end },
+{ "切换模式", function() cycleTargetMode() end },
+{ "打开主界面", function() if HuaGuDuo.UI and HuaGuDuo.UI.openConfig then HuaGuDuo.UI.openConfig() end end },
+{ "设置", function()
+local u = HuaGuDuo.UI
+if u and u.openSettings then u.openSettings() elseif u and u.openConfig then u.openConfig() end
+end },
+}
+local function buildBadgeMenu()
+if badgeMenu then return badgeMenu end
+local menu = CreateFrame("Frame", "HuaGuDuoBadgeMenu", UIParent)
+menu:SetSize(BADGE_MENU_W, #BADGE_MENU_ITEMS * BADGE_MENU_ROW + 6)
+menu:SetFrameStrata("DIALOG")
+menu:EnableMouse(true)
+menu:SetClampedToScreen(true)
+-- 纯色底: 只为可读性, 无边框/雕花/贴图装饰
+local bg = menu:CreateTexture(nil, "BACKGROUND")
+bg:SetAllPoints(menu)
+bg:SetTexture(WHITE)
+bg:SetVertexColor(0.06, 0.07, 0.09, 0.97)
+for i, it in ipairs(BADGE_MENU_ITEMS) do
+local b = CreateFrame("Button", nil, menu)
+b:SetSize(BADGE_MENU_W - 8, BADGE_MENU_ROW)
+b:SetPoint("TOPLEFT", menu, "TOPLEFT", 4, -3 - (i - 1) * BADGE_MENU_ROW)
+local hl = b:CreateTexture(nil, "HIGHLIGHT")
+hl:SetAllPoints(b)
+hl:SetTexture(WHITE)
+hl:SetVertexColor(cv(C.highlight))
+local fs = b:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+setSmall(fs)
+fs:SetPoint("LEFT", b, "LEFT", 6, 0)
+fs:SetText(it[1])
+fs:SetTextColor(cv(C.textHi))
+b:SetScript("OnClick", function() closeBadgeMenu(); it[2]() end)
+end
+menu:SetScript("OnShow", function() badgeMenuShown = true end)
+menu:SetScript("OnHide", function() badgeMenuShown = false end)
+deferKeyboardEnable(menu, true)
+menu:SetScript("OnKeyDown", function(self, key)
+if key == "ESCAPE" then closeBadgeMenu() end
+end)
+menu:Hide()
+badgeMenu = menu
+return menu
+end
+--[全屏透明 catcher: 接住菜单外的任何点击 → 关闭菜单(不拦截其它键, 不改变镜头/输入)]
+local catcher = CreateFrame("Frame", "HuaGuDuoBadgeMenuCatcher", UIParent)
+catcher:SetAllPoints(UIParent)
+catcher:SetFrameStrata("DIALOG")
+catcher:SetFrameLevel(1)
+catcher:EnableMouse(true)
+catcher:SetScript("OnMouseDown", function() closeBadgeMenu() end)
+catcher:Hide()
+UI.badgeMenuCatcher = catcher
+function UI.openBadgeMenu()
+local menu = buildBadgeMenu()
+if menu:IsShown() then closeBadgeMenu(); return end
+catcher:Show()
+menu:SetFrameLevel((catcher:GetFrameLevel() or 1) + 5)
+menu:ClearAllPoints()
+local corner = HUD_CORNERS[db.hudCorner] and db.hudCorner or "BOTTOMRIGHT"
+local right = corner:find("RIGHT") ~= nil
+local top = corner:find("TOP") ~= nil
+if top then
+if right then
+menu:SetPoint("TOPRIGHT", badge, "BOTTOMRIGHT", 0, -2)
+else
+menu:SetPoint("TOPLEFT", badge, "BOTTOMLEFT", 0, -2)
+end
+else
+if right then
+menu:SetPoint("BOTTOMRIGHT", badge, "TOPRIGHT", 0, 2)
+else
+menu:SetPoint("BOTTOMLEFT", badge, "TOPLEFT", 0, 2)
+end
+end
+badgeMenuShown = true
+menu:Show()
+if menu.Raise then menu:Raise() end
+--[ESC 关闭: 3.3.5 里 EnableKeyboard 的普通 Frame 要先拿到键盘焦点才收得到按键,
+-- 这里直接 SetFocus(存在才调); 另有 ToggleGameMenu 后置钩子兜底(ESC 的默认路径).
+-- 两条都是安全 API, 不写 UISpecialFrames, 不污染 ESC 安全链路]
+if menu.SetFocus then pcall(menu.SetFocus, menu) end
+end
+--[审计口: 冒烟据此断言"五项菜单/无空菜单/开合状态"]
+--[ESC 兜底: ESC 走到 ToggleGameMenu 时先把菜单关掉(安全后置钩子, 不改原函数行为)]
+if type(hooksecurefunc) == "function" then
+hooksecurefunc("ToggleGameMenu", function()
+if badgeMenuShown then closeBadgeMenu() end
+end)
+end
+UI.badgeMenu = {
+count = #BADGE_MENU_ITEMS,
+labels = (function() local o = {} for i, it in ipairs(BADGE_MENU_ITEMS) do o[i] = it[1] end return o end)(),
+open = function() UI.openBadgeMenu() end,
+close = closeBadgeMenu,
+isOpen = function() return badgeMenu and badgeMenu:IsShown() and true or false end,
+}
 
 local noopLabel = panel:CreateFontString(nil, "OVERLAY", "GameFontNormal")
 local _nf = noopLabel:GetFont()
@@ -1079,7 +1209,7 @@ noopLabel:SetFont(_nf, 16, "OUTLINE")
 noopLabel:SetPoint("CENTER", panel, "CENTER", 0, 0)
 noopLabel:SetJustifyH("CENTER")
 noopLabel:SetTextColor(cv(C.brand))
-UI.skinAdd(function() noopLabel:SetTextColor(cv(C.brand)) end)
+UI.paintDefault(function() noopLabel:SetTextColor(cv(C.brand)) end)
 --[2026-11-04 治疗坦克改造: 治疗专精待机文案区分, 避免"待机"被误解为无掉血时完全空等]
 local HEALER_SPEC_KEYS = {
 ["PALADIN:HOLY"] = true, ["PRIEST:DISCIPLINE"] = true, ["PRIEST:HOLY"] = true,
@@ -1092,7 +1222,8 @@ noopLabel:Hide()
 -- 版式只剩信息带+上下功能带, 缩放时统一由 layoutHud 重排]
 layoutHud = function()
 local v = db.scale or 1
-panel:SetSize(HUD_W * v, HUD_H * v)
+local w, h = hudPanelSize(v)
+panel:SetSize(w, h)
 layoutResBars()
 -- GCD 节奏圈跟随中心槽
 local mid = slotFrames[HUD_MID]
@@ -1108,7 +1239,8 @@ UI.layoutHud = layoutHud
 
 local function applyBrandScale(v)
 -- 显式设尺寸, 防止 GetWidth 在面板首次显示前返回 0 导致条尺寸为负
-panel:SetSize(HUD_W * (v or db.scale or 1), HUD_H * (v or db.scale or 1))
+local w, h = hudPanelSize(v or db.scale)
+panel:SetSize(w, h)
 layoutHud()
 end
 applyBrandScale(db.scale)
@@ -1180,8 +1312,8 @@ cdS = -1, cdE = -1, dimmed = nil, noopOn = nil
 }
 
 --[2026-12-29 HUD最小化 信息带状态:
--- hist  = 已释放过的推荐(最近在前, 最多2项) → 中心左侧两槽
--- chain = 后继推荐(不含当前, 最多2项)    → 中心右侧两槽
+-- hist  = 已释放过的推荐(最近在前, 最多1项) → 中心左侧槽
+-- chain = 后继推荐(不含当前, 最多1项)    → 中心右侧槽
 -- band  = 当前这一拍要显示的槽内容(索引与 slotFrames 对齐), 只在推荐序列变化时重建]
 local hist = {}
 local chain = {}
@@ -1191,8 +1323,7 @@ local band = {}
 local BAND_FADE = 0.12           -- 槽位 alpha 插值时长(秒), 避免推进时硬切
 
 --[alpha 渐变公式: d = 距中心槽的格数; a = max(0.08, 1 - 0.46*d).
--- 5 槽时 d=0→1.00 / d=1→0.54 / d=2→0.08, 形成"透明→清晰→透明"的连续过渡,
--- 最外侧落在用户要求的 0.05–0.15 区间]
+-- 3 槽时 d=0→1.00 / d=1→0.54, 中心清晰、两侧半透; 公式保留 d≥2 分支(0.08)以兼容将来扩槽]
 local function bandAlpha(i)
 local d = math.abs(i - HUD_MID)
 return math.max(0.08, 1 - 0.46 * d)
@@ -1212,7 +1343,7 @@ else
 tex:SetVertexColor(t[1], t[2], t[3], 1)
 end
 end
-UI.skinAdd(function() applyIconTint(lastDisp.dimmed) end)
+UI.paintDefault(function() applyIconTint(lastDisp.dimmed) end)
 
 --[2026-11-04 隐藏普攻兜底判定: 按当前APL专精key查db.hideAutoAttack; 未设置过时默认开启.
 -- 例外: 6603兜底行的宏里带真实/cast(血DK符文打击/邪DK亡者复生/痛苦毁灭宠物火焰箭)时默认关闭,
@@ -1283,7 +1414,8 @@ if not db.enabled or not Executor or db.showIcon == false then
 if panel:IsShown() then panel:Hide() end
 return
 end
-if not panel:IsShown() then panel:Show() end
+--[hideHud: 只影响信息带显示; 这里不提前 return, 推荐序列照常推进(按键/模式/朗读不受影响)]
+applyHudVisibility()
 --[切换专精/APL: 历史(已释放)与后继链作废, 避免把上一专精的技能当成"已释放"继续显示;
 -- lastDisp.id 置 -1 强制下一拍整条信息带重建]
 local aplCur = HuaGuDuo.APL
@@ -1364,7 +1496,7 @@ local ok, list = pcall(Executor.getRecommendationChain, HUD_SLOTS - HUD_MID + 1)
 if ok and type(list) == "table" then
 for k = 2, #list do
 if #chain >= HUD_SLOTS - HUD_MID then break end
-chain[#chain + 1] = { id = list[k].id, tex = list[k].icon }
+chain[#chain + 1] = { id = list[k].id, tex = list[k].icon, name = list[k].name }
 end
 end
 end
@@ -1388,12 +1520,15 @@ end
 for i = 1, HUD_SLOTS do band[i] = nil end
 if not isNoop then band[HUD_MID] = { id = spellID, tex = tex } end
 band[HUD_MID - 1] = hist[1]
-band[HUD_MID - 2] = hist[2]
 if not isNoop then
 band[HUD_MID + 1] = chain[1]
-band[HUD_MID + 2] = chain[2]
 end
 bandApply()
+--[2026-12-29 技能朗读: 只在推荐变化(stateChanged 分支)时触发; 节流/范围/缺音频跳过都在 Voice 内处理]
+if HuaGuDuo.Voice then
+local nx = chain[1]
+pcall(HuaGuDuo.Voice.notify, spellID, macro, isNoop, nx and nx.id or nil, nx and nx.name or nil)
+end
 end
 local c1, c2 = 0, 0
 local dimmedCD = false
@@ -1481,6 +1616,8 @@ updater:SetScript("OnUpdate", function(self, elapsed)
 if db.enabled == false and not panel:IsShown() then return end
 --[2026-12-29 HUD渐隐: 每帧按真实 elapsed 插值(不随 0.05s 节流跳变), 只改 alpha 不改显隐]
 stepHudFade(elapsed)
+--[角标可见性独立插值(15 档淡入淡出), 与信息带渐隐互不影响]
+stepBadgeFade(elapsed)
 animTimer = animTimer + elapsed
 dispTimer = dispTimer + elapsed
 specTimer = specTimer + elapsed
@@ -1579,7 +1716,7 @@ local buildConfig
 -- 在副本内 /reload(重载后仍处于战斗)时构建设置面板会执行到这两个调用 → 被拦截并弹黄字
 -- "插件导致界面行为失效"(诊断实录: 被拦函数=HGDAPlImportDialog:?).
 -- 战斗中跳过, 注册一次性脱战事件补挂, 键盘功能不丢(平时脱战构建行为完全不变)]
-local function deferKeyboardEnable(f, propagate)
+deferKeyboardEnable = function(f, propagate)
 local function apply()
 if propagate then pcall(f.SetPropagateKeyboardInput, f, true) end
 pcall(f.EnableKeyboard, f, true)
@@ -1619,10 +1756,10 @@ local cPanelBg = cfg:CreateTexture(nil, "BACKGROUND")
 cPanelBg:SetAllPoints(cfg)
 cPanelBg:SetTexture(TXC.TEX_STONE)
 cPanelBg:SetVertexColor(cv(C.surfaceHi))
-UI.skinAdd(function() cPanelBg:SetVertexColor(cv(C.surfaceHi)) end)
+UI.paintDefault(function() cPanelBg:SetVertexColor(cv(C.surfaceHi)) end)
 
 local cFrame = makeNineSlice(cfg, TXC.TEX_WINFRAME, 24)
-UI.skinAdd(function()
+UI.paintDefault(function()
 local r, g, b, a = cv(C.frameTint)
 for _, t in ipairs(cFrame) do t:SetVertexColor(r, g, b, a) end
 end)
@@ -1634,7 +1771,7 @@ cHeaderOrn:SetTexture(TXC.TEX_HEADER)
 cHeaderOrn:SetPoint("TOP", cfg, "TOP", 0, -8)
 cHeaderOrn:SetWidth(474)
 cHeaderOrn:SetHeight(16)
-UI.skinAdd(function() cHeaderOrn:SetVertexColor(cv(C.trimCorner, 0.55)) end)
+UI.paintDefault(function() cHeaderOrn:SetVertexColor(cv(C.trimCorner, 0.55)) end)
 
 --[2026-11-01 标题移到窗体外部顶部: 从上到下依次是 猫头鹰浮雕 / 名称(加大立体浮雕) / 版本号 两行;
 -- 立体浮雕做法=同一文字画三层(右下暗色阴影层 + 左上亮色高光层 + 中间本体层), 偏移1px产生凸起感]
@@ -1643,14 +1780,14 @@ titleOwl:SetTexture(TXC.TEX_OWL)
 titleOwl:SetSize(56, 56)
 titleOwl:SetPoint("BOTTOM", cfg, "TOP", 0, 40)
 titleOwl:SetVertexColor(cv(C.trimCorner, 0.92))
-UI.skinAdd(function() titleOwl:SetVertexColor(cv(C.trimCorner, 0.92)) end)
+UI.paintDefault(function() titleOwl:SetVertexColor(cv(C.trimCorner, 0.92)) end)
 --[2026-11-03 材质重制: 猫头鹰后面补一枚暖金刻纹印章, 冷银猫头鹰压在暖色环上形成品牌焦点;
 -- 印章在窗框外, 用BACKGROUND层仍能显示(纹理不受父框裁剪)]
 local titleSeal = cfg:CreateTexture(nil, "BACKGROUND")
 titleSeal:SetTexture(TXC.TEX_SEAL)
 titleSeal:SetSize(78, 78)
 titleSeal:SetPoint("CENTER", titleOwl, "CENTER", 0, 0)
-UI.skinAdd(function() titleSeal:SetVertexColor(cv(C.warm, 0.45)) end)
+UI.paintDefault(function() titleSeal:SetVertexColor(cv(C.warm, 0.45)) end)
 
 local addonVer = (C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata("HuaGuDuo", "Version")) or "4.5"
 local titleSh = cfg:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
@@ -1670,7 +1807,7 @@ titleName:SetFont(titleFont, 24, "OUTLINE")
 titleName:SetPoint("BOTTOM", cfg, "TOP", 0, 19)
 titleName:SetText(titleNameStr)
 titleName:SetTextColor(cv(C.titleText))
-UI.skinAdd(function() titleName:SetTextColor(cv(C.titleText)) end)
+UI.paintDefault(function() titleName:SetTextColor(cv(C.titleText)) end)
 
 local titleVerSh = cfg:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
 setSmall(titleVerSh, 12)
@@ -1682,7 +1819,7 @@ setSmall(titleVer, 12)
 titleVer:SetPoint("BOTTOM", cfg, "TOP", 0, 5)
 titleVer:SetText("v" .. addonVer)
 titleVer:SetTextColor(cv(C.brand))
-UI.skinAdd(function() titleVer:SetTextColor(cv(C.brand)) end)
+UI.paintDefault(function() titleVer:SetTextColor(cv(C.brand)) end)
 
 --[2026-11-01 作者行: 文案改为"作者: 大咕咕", 并放大到15pt+描边+暗色投影三层, 金色显示以醒目;
 -- 同时把免责声明整体上移8px, 给加高的作者行让位, 避免压字]
@@ -1698,7 +1835,7 @@ authorText:SetText("作者:大咕咕")
 authorText:SetTextColor(cv(C.brand))
 authorText:SetShadowColor(0, 0, 0, 0.9)
 authorText:SetShadowOffset(1, -1)
-UI.skinAdd(function() authorText:SetTextColor(cv(C.brand)) end)
+UI.paintDefault(function() authorText:SetTextColor(cv(C.brand)) end)
 
 --[2026-11-01 设置面板拖动对齐悬浮图标: 统一改为 RegisterForDrag + StartMoving/StopMovingOrSizing,
 -- 拖动期间不做任何钳制/缩放/重锚, 松手才记录位置, 与 HuaGuDuoPanel 同一套手感]
@@ -1720,7 +1857,7 @@ local closeBg = closeBtn:CreateTexture(nil, "BACKGROUND")
 closeBg:SetAllPoints(closeBtn)
 closeBg:SetTexture(WHITE)
 closeBg:SetVertexColor(cv(C.inset))
-UI.skinAdd(function() closeBg:SetVertexColor(cv(C.inset)) end)
+UI.paintDefault(function() closeBg:SetVertexColor(cv(C.inset)) end)
 local closeX = closeBtn:CreateTexture(nil, "ARTWORK")
 closeX:SetPoint("CENTER", closeBtn, "CENTER", 0, 0)
 closeX:SetSize(14, 2)
@@ -1738,7 +1875,7 @@ closeX2:SetRotation(-math.pi / 4)
 closeBtn:SetScript("OnEnter", function(self) closeBg:SetVertexColor(cv(C.btnHover)); closeX:SetVertexColor(cv(C.textHi)); closeX2:SetVertexColor(cv(C.textHi)) end)
 closeBtn:SetScript("OnLeave", function(self) closeBg:SetVertexColor(cv(C.inset)); closeX:SetVertexColor(cv(C.textMid)); closeX2:SetVertexColor(cv(C.textMid)) end)
 closeBtn:SetScript("OnMouseDown", function(self) closeBg:SetVertexColor(cv(C.btnDown)) end)
-UI.skinAdd(function() closeX:SetVertexColor(cv(C.textMid)); closeX2:SetVertexColor(cv(C.textMid)) end)
+UI.paintDefault(function() closeX:SetVertexColor(cv(C.textMid)); closeX2:SetVertexColor(cv(C.textMid)) end)
 
 --[2026-10-12 v2.3 缩放调整角块: 右下角拖拽缩放整个设置面板(0.7~1.6倍), 记忆到存档]
 db.cfgScale = db.cfgScale or 1
@@ -1757,7 +1894,7 @@ d:SetPoint("BOTTOMRIGHT", grip, "BOTTOMRIGHT", -(i - 1) * 5 - 2, (i - 1) * 5 + 2
 d:SetVertexColor(cv(C.accentDim))
 gripDots[#gripDots + 1] = d
 end
-UI.skinAdd(function() for _, d in ipairs(gripDots) do d:SetVertexColor(cv(C.accentDim)) end end)
+UI.paintDefault(function() for _, d in ipairs(gripDots) do d:SetVertexColor(cv(C.accentDim)) end end)
 grip:SetScript("OnMouseDown", function(self, b)
 if b ~= "LeftButton" or InCombatLockdown() then return end
 self.dragging = true
@@ -1901,7 +2038,7 @@ tb.ul:Hide()
 end
 end
 end
-UI.skinAdd(paintTabs)
+UI.paintDefault(paintTabs)
 --[2026-11-01 页签立体按钮交互: 悬浮提亮底色/描边, 按下压深; 选中页签不参与悬浮变色]
 for k = 1, 4 do
 local tb = tabs[k]
@@ -1929,7 +2066,7 @@ tabDiv:SetPoint("TOPRIGHT", cfg, "TOPRIGHT", -2, -(TXC.TITLE_H + TXC.TABS_H))
 tabDiv:SetHeight(1)
 tabDiv:SetTexture(WHITE)
 tabDiv:SetVertexColor(cv(C.line))
-UI.skinAdd(function() tabDiv:SetVertexColor(cv(C.line)) end)
+UI.paintDefault(function() tabDiv:SetVertexColor(cv(C.line)) end)
 
 for i = 1, 7 do
 local pg = CreateFrame("Frame", nil, cfg)
@@ -1939,9 +2076,9 @@ pages[i] = pg
 end
 --[2026-10-14 外部APL导入: 基本页新增"APL方案"行(y-98, 按钮高20), 页高76->122]
 pages[1]:SetSize(CFG_W, 122)
-pages[2]:SetSize(CFG_W, 226) --[2026-11-01 滑块下移+标题占用高度+28]
+pages[2]:SetSize(CFG_W, 372) --[2026-12-29 新增两侧槽滑块/hideHud/朗读三行后加高]
 TXC.PAGE_FULL_H[1] = (-PAGE_Y) + 122 + 24
-TXC.PAGE_FULL_H[2] = (-PAGE_Y) + 226 + 24
+TXC.PAGE_FULL_H[2] = (-PAGE_Y) + 372 + 24
 
 local lastContentH = {}
 local function unifyPanelHeight()
@@ -1986,13 +2123,13 @@ local tipBg = tipFrame:CreateTexture(nil, "BACKGROUND")
 tipBg:SetAllPoints(tipFrame)
 tipBg:SetTexture(WHITE)
 tipBg:SetVertexColor(cv(C.tipBg))
-UI.skinAdd(function() tipBg:SetVertexColor(cv(C.tipBg)) end)
+UI.paintDefault(function() tipBg:SetVertexColor(cv(C.tipBg)) end)
 local tipBorder = tipFrame:CreateTexture(nil, "BORDER")
 tipBorder:SetPoint("TOPLEFT", tipFrame, "TOPLEFT", -1, 1)
 tipBorder:SetPoint("BOTTOMRIGHT", tipFrame, "BOTTOMRIGHT", 1, -1)
 tipBorder:SetTexture(WHITE)
 tipBorder:SetVertexColor(cv(C.tipBd))
-UI.skinAdd(function() tipBorder:SetVertexColor(cv(C.tipBd)) end)
+UI.paintDefault(function() tipBorder:SetVertexColor(cv(C.tipBd)) end)
 local tipTxt = tipFrame:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
 setSmall(tipTxt)
 tipTxt:SetPoint("TOPLEFT", tipFrame, "TOPLEFT", 8, -6)
@@ -2038,7 +2175,7 @@ t:SetShadowOffset(1, -1)
 local line = parent:CreateTexture(nil, "BORDER")
 line:SetTexture(WHITE)
 line:SetVertexColor(cv(C.line))
-UI.skinAdd(function()
+UI.paintDefault(function()
 glow:SetVertexColor(cv(C.accent, 0.22))
 bar:SetVertexColor(cv(C.accent))
 t:SetTextColor(cv(C.textAccent))
@@ -2124,7 +2261,7 @@ local _lw = (x == COL1) and (COL2 - x - 6 - 16 - 4) or (CFG_W - x - 6 - 16 - 4)
 lbl:SetWidth(math.max(60, _lw))
 lbl:SetWordWrap(false)
 if tipText then makeTip(cb, tipText) end
-UI.skinAdd(function()
+UI.paintDefault(function()
 checkTex:SetVertexColor(cv(C.checkOn))
 lbl:SetTextColor(cv(C.textHi))
 refresh()
@@ -2208,7 +2345,7 @@ vt:SetText(fmtv(v))
 if s.paintFill then s.paintFill() end
 end)
 if tipText then makeTip(s, tipText) end
-UI.skinAdd(function()
+UI.paintDefault(function()
 track:SetVertexColor(cv(C.track))
 thumb:SetVertexColor(cv(C.thumb))
 fill:SetVertexColor(cv(C.accent, 0.55))
@@ -2254,7 +2391,7 @@ t:SetJustifyV("MIDDLE")
 t:SetText(text)
 t:SetTextColor(cv(C.textAccent))
 --[2026-10-30 换肤: 按钮底/边/字全部走皮肤色板, 切换皮肤后设置界面所有按钮一起变]
-UI.skinAdd(function()
+UI.paintDefault(function()
 bg:SetVertexColor(cv(C.btn))
 border:SetVertexColor(cv(C.btnBd, 0.16))
 t:SetTextColor(cv(C.textAccent))
@@ -2443,7 +2580,7 @@ local c = C.success or C.accent
 local col = string.format("|cff%02x%02x%02x", math.floor(c[1] * 255 + 0.5), math.floor(c[2] * 255 + 0.5), math.floor(c[3] * 255 + 0.5))
 statusLbl:SetText("当前专精: " .. col .. tostring(spec) .. "|r")
 end
-UI.skinAdd(function() if updateStatusText then updateStatusText() end end)
+UI.paintDefault(function() if updateStatusText then updateStatusText() end end)
 
 --[2026-10-14 外部APL导入: do块隔离本节locals, 避免主chunk突破200局部变量上限(updateStatusText/stateResync/UI均为外层upvalue, 赋值与回调不受影响)]
 do
@@ -2516,13 +2653,13 @@ local aplPopBg = aplDropPop:CreateTexture(nil, "BACKGROUND")
 aplPopBg:SetAllPoints(aplDropPop)
 aplPopBg:SetTexture(WHITE)
 aplPopBg:SetVertexColor(cv(C.popBg))
-UI.skinAdd(function() aplPopBg:SetVertexColor(cv(C.popBg)) end)
+UI.paintDefault(function() aplPopBg:SetVertexColor(cv(C.popBg)) end)
 local aplPopBd = aplDropPop:CreateTexture(nil, "BORDER")
 aplPopBd:SetPoint("TOPLEFT", aplDropPop, "TOPLEFT", -1, 1)
 aplPopBd:SetPoint("BOTTOMRIGHT", aplDropPop, "BOTTOMRIGHT", 1, -1)
 aplPopBd:SetTexture(WHITE)
 aplPopBd:SetVertexColor(cv(C.insetBd))
-UI.skinAdd(function() aplPopBd:SetVertexColor(cv(C.insetBd)) end)
+UI.paintDefault(function() aplPopBd:SetVertexColor(cv(C.insetBd)) end)
 local aplPopRows = {}
 cfg:HookScript("OnHide", function() aplDropPop:Hide() end)
 
@@ -2547,7 +2684,7 @@ local hl = r:CreateTexture(nil, "HIGHLIGHT")
 hl:SetAllPoints(r)
 hl:SetTexture(WHITE)
 hl:SetVertexColor(cv(C.highlight))
-UI.skinAdd(function() hl:SetVertexColor(cv(C.highlight)) end)
+UI.paintDefault(function() hl:SetVertexColor(cv(C.highlight)) end)
 local t = r:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
 setSmall(t)
 t:SetPoint("LEFT", r, "LEFT", 6, 0)
@@ -2598,6 +2735,16 @@ aplDropPop:ClearAllPoints()
 aplDropPop:SetPoint("TOPLEFT", aplDropBtn, "BOTTOMLEFT", 0, -2)
 aplDropPop:Show()
 end)
+--[2026-12-29 角标菜单"切换 APL": 复用基本页 APL 方案下拉(打开面板→基本页→展开下拉),
+-- 不另造一套选择器, 切换结果与手动点下拉完全一致]
+UI.openAPLPicker = function()
+if HuaGuDuo.UI and HuaGuDuo.UI.openConfig then HuaGuDuo.UI.openConfig() end
+showPage(1)
+buildAPLPopRows()
+aplDropPop:ClearAllPoints()
+aplDropPop:SetPoint("TOPLEFT", aplDropBtn, "BOTTOMLEFT", 0, -2)
+aplDropPop:Show()
+end
 aplDeleteBtn:SetScript("OnClick", function()
 local IM = HuaGuDuo.APLImporter
 if not IM then return end
@@ -2635,13 +2782,13 @@ dlgBg:SetAllPoints(aplDlg)
 dlgBg:SetTexture(WHITE)
 --[2026-10-14 外部APL导入: 弹窗背景全不透明(alpha 1), 修复底层文字透底干扰]
 dlgBg:SetVertexColor(cv(C.popBg))
-UI.skinAdd(function() dlgBg:SetVertexColor(cv(C.popBg)) end)
+UI.paintDefault(function() dlgBg:SetVertexColor(cv(C.popBg)) end)
 local dlgBd = aplDlg:CreateTexture(nil, "BORDER")
 dlgBd:SetPoint("TOPLEFT", aplDlg, "TOPLEFT", -1, 1)
 dlgBd:SetPoint("BOTTOMRIGHT", aplDlg, "BOTTOMRIGHT", 1, -1)
 dlgBd:SetTexture(WHITE)
 dlgBd:SetVertexColor(cv(C.insetBd))
-UI.skinAdd(function() dlgBd:SetVertexColor(cv(C.insetBd)) end)
+UI.paintDefault(function() dlgBd:SetVertexColor(cv(C.insetBd)) end)
 local dlgTitle = aplDlg:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
 setSmall(dlgTitle)
 dlgTitle:SetPoint("TOPLEFT", aplDlg, "TOPLEFT", 14, -10)
@@ -2661,7 +2808,7 @@ local d = eb:CreateTexture(nil, "BORDER")
 d:SetPoint("TOPLEFT", eb, "TOPLEFT", -1, 1)
 d:SetPoint("BOTTOMRIGHT", eb, "BOTTOMRIGHT", 1, -1)
 d:SetTexture(WHITE); d:SetVertexColor(cv(C.insetBd))
-UI.skinAdd(function() b:SetVertexColor(cv(C.inset)); d:SetVertexColor(cv(C.insetBd)) end)
+UI.paintDefault(function() b:SetVertexColor(cv(C.inset)); d:SetVertexColor(cv(C.insetBd)) end)
 return eb
 end
 local dlgNameLbl = aplDlg:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
@@ -2696,7 +2843,7 @@ local sbBd = dlgBodyScroll:CreateTexture(nil, "BORDER")
 sbBd:SetPoint("TOPLEFT", dlgBodyScroll, "TOPLEFT", -1, 1)
 sbBd:SetPoint("BOTTOMRIGHT", dlgBodyScroll, "BOTTOMRIGHT", 1, -1)
 sbBd:SetTexture(WHITE); sbBd:SetVertexColor(cv(C.insetBd))
-UI.skinAdd(function() sbBg:SetVertexColor(cv(C.inset)); sbBd:SetVertexColor(cv(C.insetBd)) end)
+UI.paintDefault(function() sbBg:SetVertexColor(cv(C.inset)); sbBd:SetVertexColor(cv(C.insetBd)) end)
 local dlgBodyEdit = CreateFrame("EditBox", nil, dlgBodyScroll)
 dlgBodyEdit:SetWidth(424)
 dlgBodyEdit:SetAutoFocus(false)
@@ -2825,7 +2972,7 @@ disclaimerText:SetWordWrap(true)
 disclaimerText:SetPoint("BOTTOMLEFT", cfg, "BOTTOMLEFT", 20, 32)
 --[2026-11-03 配色: 原硬编码金色改为皮肤暖色族, 换肤后声明区不再固定金色]
 disclaimerText:SetTextColor(cv(C.warm))
-UI.skinAdd(function() disclaimerText:SetTextColor(cv(C.warm)) end)
+UI.paintDefault(function() disclaimerText:SetTextColor(cv(C.warm)) end)
 disclaimerText:SetText(
 "本插件为魔兽世界时光服全职业全专精技能循环提示助手。\n" ..
 "免责声明：本插件为魔兽世界时光服输出辅助工具，仅供玩家个人使用。\n" ..
@@ -2848,7 +2995,7 @@ setSmall(scaleLbl)
 scaleLbl:SetPoint("TOPLEFT", pageShow, "TOPLEFT", COL1 + 2, y)
 scaleLbl:SetText("主面板大小")
 scaleLbl:SetTextColor(cv(C.textMid))
-UI.skinAdd(function() scaleLbl:SetTextColor(cv(C.textMid)) end)
+UI.paintDefault(function() scaleLbl:SetTextColor(cv(C.textMid)) end)
 y = -36
 scaleSlider = makeSlider(pageShow, COL1, y, 0.5, 3.0, 0.1, function() return db.scale end, function(v)
 db.scale = v
@@ -2864,7 +3011,7 @@ dimCb = makeCheck(pageShow, COL2, y, "冷却暗化", function() return db.dimCoo
 y = y - 32
 showIconCb = makeCheck(pageShow, COL1, y, "显示技能带", function() return db.showIcon end, function(v)
 db.showIcon = v
-if v then panel:Show() else panel:Hide() end
+applyHudVisibility()
 end, "横向技能信息带显示/隐藏. 隐藏后仍可按键施放, 用 /hgd 打开面板")
 --[2026-11-04 隐藏普攻兜底: 按专精保存; 勾选后APL回落普攻(6603)时图标保持上一个技能不切换,
 -- 避免图标频繁闪"自动攻击"显得杂乱. 默认: 6603兜底行不含真实/cast时开启(绝大多数专精),
@@ -2895,52 +3042,96 @@ end, "非战斗且鼠标不在HUD上时整条HUD平滑淡出(仍可悬停唤回)
 y = y - 64
 --[2026-11-04 分区重排: 锁定位置→基本页, 目标模式→基本页]
 
---[皮肤选择]
-y = y - 32
-local skinLbl = pageShow:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-setSmall(skinLbl)
-skinLbl:SetPoint("LEFT", pageShow, "TOPLEFT", COL1, y)
-skinLbl:SetText("皮肤")
-local skinNames = { default = "默认", dark = "暗夜", gold = "金辉" }
-local skinOrder = { "default", "dark", "gold" }
-local skinBtns = {}
---[2026-10-30 换肤: 选中态由"只改透明度"改为"高亮描边色+文字提亮", 并登记到skinWidgets,
--- 切肤后选中标记也跟着新皮肤配色刷新]
-local function paintSkinSel()
-local cur = db.skin or "default"
-for sk, b in pairs(skinBtns) do
-local on = (sk == cur)
-b:SetAlpha(on and 1 or 0.55)
---[2026-10-30 报错修复: 原写法 SetTextColor(on and cv(C.ready) or cv(C.textMid)) 中
--- and/or 表达式不是函数调用, 多重返回值会被截断为1个 → SetTextColor 只收到 r 数字,
--- 客户端报 "bad argument #1 to 'SetTextColor'"; 改为分支显式传完整 RGBA]
-if b.text then
-if on then b.text:SetTextColor(cv(C.ready)) else b.text:SetTextColor(cv(C.textMid)) end
+--[2026-12-29 hideHud(用户新增): 信息带显示开关, 默认关. 隐藏只影响信息带显示(Hide, 不占视觉),
+-- 推荐计算/按键施放/模式切换/技能朗读全部继续; 角标仍按 hover 规则可点开菜单]
+hideHudCb = makeCheck(pageShow, COL2, y, "隐藏信息带", function() return db.hideHud == true end, function(v)
+db.hideHud = v and true or false
+applyHudVisibility()
+end, "只影响信息带显示: 隐藏后不占视觉, 推荐计算/按键/模式切换/技能朗读照常; 角标悬停仍可打开菜单")
+
+--[2026-12-29 3槽HUD: 两侧槽缩放(0.5~1.0, 默认0.75); 中心槽恒 100%, 空槽 alpha 0]
+y = y - 30
+local sideLbl = pageShow:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+setSmall(sideLbl)
+sideLbl:SetPoint("TOPLEFT", pageShow, "TOPLEFT", COL1 + 2, y)
+sideLbl:SetText("两侧槽大小")
+sideLbl:SetTextColor(cv(C.textMid))
+UI.paintDefault(function() sideLbl:SetTextColor(cv(C.textMid)) end)
+y = y - 20
+sideSlider = makeSlider(pageShow, COL1, y, 0.5, 1.0, 0.05, function() return hudSideScale() end, function(v)
+db.hudSideScale = v
+--[侧槽缩放改了要重排信息带(尺寸/锚点/上下功能带宽度), 中心槽与 GCD 圈仍锚中心]
+applyBrandScale(db.scale or 1)
+end, "信息带两侧槽相对中心槽的大小(0.5~1.0); 中心槽恒为 100%, 布局自动居中不重叠",
+function(v) return math.floor(v * 100 + 0.5) .. "%" end)
+
+--[2026-12-29 技能朗读(用户新增): 客户端不能调系统 TTS, 改为随包音频(Media\Voice)离线合成,
+-- 运行期只 PlaySoundFile; 只在推荐变化时读, 节流 ≥0.5s; 缺音频的技能名静默跳过并计数]
+y = y - 30
+local ttsHead = pageShow:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+setSmall(ttsHead)
+ttsHead:SetPoint("TOPLEFT", pageShow, "TOPLEFT", COL1, y)
+ttsHead:SetText("技能朗读(随包音频)")
+ttsHead:SetTextColor(cv(C.textAccent))
+UI.paintDefault(function() ttsHead:SetTextColor(cv(C.textAccent)) end)
+local TTS_VOICE_LABEL = { female_calm = "女声沉稳", female_bright = "女声明亮", male_calm = "男声沉稳" }
+local TTS_VOICE_ORDER = { "female_calm", "female_bright", "male_calm" }
+local TTS_VOL_LABEL = { low = "低", mid = "中", high = "高" }
+local TTS_VOL_ORDER = { "low", "mid", "high" }
+local TTS_SCOPE_LABEL = { current = "当前", next = "下一个", both = "两者" }
+local TTS_SCOPE_ORDER = { "current", "next", "both" }
+local function ttsRefresh()
+if UI._ttsVoiceBtn then UI._ttsVoiceBtn.text:SetText("音色: " .. (TTS_VOICE_LABEL[db.ttsVoice] or "女声沉稳")) end
+if UI._ttsVolumeBtn then UI._ttsVolumeBtn.text:SetText("音量: " .. (TTS_VOL_LABEL[db.ttsVolume] or "中")) end
+if UI._ttsScopeBtn then UI._ttsScopeBtn.text:SetText("朗读: " .. (TTS_SCOPE_LABEL[db.ttsScope] or "两者")) end
 end
+UI.ttsRefresh = ttsRefresh
+local function cycleList(order, cur)
+local idx = 1
+for i, k in ipairs(order) do if k == cur then idx = i break end end
+return order[idx % #order + 1]
 end
-end
-for i, sk in ipairs(skinOrder) do
-local btn = makeFlatButton(pageShow, skinNames[sk], 52, 20)
-btn:SetPoint("LEFT", pageShow, "TOPLEFT", COL2 + (i - 1) * 56, y)
-btn:SetScript("OnClick", function()
-db.skin = sk
-UI.applySkin(sk)
-paintSkinSel()
+y = y - 24
+UI._ttsEnabledCb = makeCheck(pageShow, COL1, y, "开启朗读", function()
+return db.ttsEnabled == true
+end, function(v) db.ttsEnabled = v and true or false end,
+"推荐变化时朗读技能名(默认关闭); 只在换推荐时读, 最短间隔 0.5 秒, 不打断施法/不产生 taint")
+UI._ttsVoiceBtn = makeFlatButton(pageShow, "音色: " .. (TTS_VOICE_LABEL[db.ttsVoice] or "女声沉稳"), 128, 20)
+UI._ttsVoiceBtn:SetPoint("LEFT", pageShow, "TOPLEFT", COL2, y)
+makeTip(UI._ttsVoiceBtn, "朗读音色(点击循环): 女声沉稳 / 女声明亮 / 男声沉稳; 三档音色各一份离线合成音频")
+UI._ttsVoiceBtn:SetScript("OnClick", function()
+db.ttsVoice = cycleList(TTS_VOICE_ORDER, db.ttsVoice)
+ttsRefresh()
 end)
-skinBtns[sk] = btn
-end
-paintSkinSel()
-UI.skinAdd(paintSkinSel)
+y = y - 28
+UI._ttsVolumeBtn = makeFlatButton(pageShow, "音量: " .. (TTS_VOL_LABEL[db.ttsVolume] or "中"), 96, 20)
+UI._ttsVolumeBtn:SetPoint("LEFT", pageShow, "TOPLEFT", COL1, y)
+makeTip(UI._ttsVolumeBtn, "朗读音量(点击循环): 低/中/高. 本客户端没有逐次播放音量 API, 三档为预生成的三个增益文件, 切换即换目录")
+UI._ttsVolumeBtn:SetScript("OnClick", function()
+db.ttsVolume = cycleList(TTS_VOL_ORDER, db.ttsVolume)
+ttsRefresh()
+end)
+UI._ttsScopeBtn = makeFlatButton(pageShow, "朗读: " .. (TTS_SCOPE_LABEL[db.ttsScope] or "两者"), 128, 20)
+UI._ttsScopeBtn:SetPoint("LEFT", pageShow, "TOPLEFT", COL2, y)
+makeTip(UI._ttsScopeBtn, "朗读范围(点击循环): 当前推荐 / 下一个推荐 / 两者(先读当前, 间隔 ~0.9s 再读下一个)")
+UI._ttsScopeBtn:SetScript("OnClick", function()
+db.ttsScope = cycleList(TTS_SCOPE_ORDER, db.ttsScope)
+ttsRefresh()
+end)
+ttsRefresh()
+y = y - 30
 
 --[恢复默认设置]
 y = y - 32
 local resetBtn = makeFlatButton(pageShow, "恢复默认设置", 180, 24)
 resetBtn:SetPoint("LEFT", pageShow, "TOPLEFT", COL1, y)
-makeTip(resetBtn, "将主面板大小/冷却转圈/冷却暗化/技能带显示/非战斗渐隐/锁定/隐藏普攻兜底/键位 恢复默认并即时生效")
+makeTip(resetBtn, "将主面板大小/两侧槽大小/冷却转圈/冷却暗化/技能带显示/隐藏信息带/非战斗渐隐/朗读/锁定/隐藏普攻兜底/键位 恢复默认并即时生效")
 resetBtn:SetScript("OnClick", function()
 db.scale = 1.0
 db.showCD = true
 db.dimCooldown = true; db.showIcon = true; db.hudFade = true
+db.hideHud = false; db.hudSideScale = 0.75
+db.ttsEnabled = false; db.ttsVoice = "female_calm"; db.ttsVolume = "mid"; db.ttsScope = "both"
 --[2026-11-04 隐藏普攻兜底也属于显示设置: 清空按专精覆盖, 回到随兜底行性质的默认值]
 db.hideAutoAttack = {}
 db.lockPos = false; db.keybind = "F8"; db.keybind2 = nil; db.keybindCycle = nil
@@ -2949,6 +3140,10 @@ scaleSlider:SetValue(1.0)
 showCb:SetChecked(true)
 dimCb:SetChecked(true); showIconCb:SetChecked(true); lockCb:SetChecked(false)
 if fadeCb then fadeCb:SetChecked(true) end
+if hideHudCb then hideHudCb:SetChecked(false) end
+if sideSlider then sideSlider:SetValue(0.75) end
+if UI._ttsEnabledCb then UI._ttsEnabledCb:SetChecked(false) end
+if UI.ttsRefresh then UI.ttsRefresh() end
 if hideAutoCb then hideAutoCb:SetChecked(hideAutoAttackOn()) end
 bindBtn.text:SetText("按键绑定1: F8")
 bindBtn2.text:SetText("按键绑定2: 未设置")
@@ -2956,7 +3151,7 @@ bindBtn3.text:SetText("切换APL: 未设置")
 if Executor and Executor.setKeybind then Executor.setKeybind("F8") end
 if Executor and Executor.setKeybind2 then Executor.setKeybind2(nil) end
 if Executor and Executor.setKeybindCycle then Executor.setKeybindCycle(nil) end
-panel:Show()
+applyHudVisibility()
 print("花咕朵: 已恢复默认显示/交互设置")
 end)
 
@@ -3522,7 +3717,7 @@ local ebd = swlEdit:CreateTexture(nil, "BORDER")
 ebd:SetPoint("TOPLEFT", swlEdit, "TOPLEFT", -1, 1)
 ebd:SetPoint("BOTTOMRIGHT", swlEdit, "BOTTOMRIGHT", 1, -1)
 ebd:SetTexture(WHITE); ebd:SetVertexColor(cv(C.insetBd))
-UI.skinAdd(function() ebg:SetVertexColor(cv(C.inset)); ebd:SetVertexColor(cv(C.insetBd)) end)
+UI.paintDefault(function() ebg:SetVertexColor(cv(C.inset)); ebd:SetVertexColor(cv(C.insetBd)) end)
 local function commitSwl()
 local txt = swlEdit:GetText() or ""
 db.swlBossNames = txt
@@ -3571,7 +3766,7 @@ local popBg = spellPop:CreateTexture(nil, "BACKGROUND")
 popBg:SetAllPoints(spellPop)
 popBg:SetTexture(WHITE)
 popBg:SetVertexColor(C.surfaceHi[1], C.surfaceHi[2], C.surfaceHi[3], 1)
-UI.skinAdd(function()
+UI.paintDefault(function()
 local c = C.surfaceHi
 popBg:SetVertexColor(c[1], c[2], c[3], 1)
 end)
@@ -3580,7 +3775,7 @@ popBd:SetPoint("TOPLEFT", spellPop, "TOPLEFT", -1, 1)
 popBd:SetPoint("BOTTOMRIGHT", spellPop, "BOTTOMRIGHT", 1, -1)
 popBd:SetTexture(WHITE)
 popBd:SetVertexColor(cv(C.insetBd))
-UI.skinAdd(function() popBd:SetVertexColor(cv(C.insetBd)) end)
+UI.paintDefault(function() popBd:SetVertexColor(cv(C.insetBd)) end)
 local popTitle = spellPop:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
 setSmall(popTitle)
 popTitle:SetPoint("TOPLEFT", spellPop, "TOPLEFT", 10, -9)
@@ -3666,7 +3861,7 @@ cb:SetScript("OnEnter", function() box:SetVertexColor(cv(C.checkHover)); lbl:Set
 cb:SetScript("OnLeave", function() lbl:SetTextColor(cv(C.textHi)); rowRefresh() end)
 local icon = spellHold:CreateTexture(nil, "ARTWORK")
 icon:SetSize(16, 16)
-UI.skinAdd(function()
+UI.paintDefault(function()
 chk:SetVertexColor(cv(C.checkOn))
 lbl:SetTextColor(cv(C.textHi))
 rowRefresh()
@@ -3872,6 +4067,17 @@ end
 spellPop:Show()
 spellPop:Raise()
 end)
+--[2026-12-29 角标菜单"自定义技能": 复用输出页"技能自动释放"逐技能列表(打开面板→输出页→展开列表),
+-- 不新增独立编辑器; 勾选状态与手动展开完全一致]
+UI.openSpellList = function()
+if HuaGuDuo.UI and HuaGuDuo.UI.openConfig then HuaGuDuo.UI.openConfig() end
+showPage(3)
+rebuildSpellPop()
+spellPop:ClearAllPoints()
+spellPop:SetPoint("TOPLEFT", spellDropBtn, "BOTTOMLEFT", 0, -2)
+spellPop:Show()
+spellPop:Raise()
+end
 
 popAllOn:SetScript("OnClick", function()
 local apl = HuaGuDuo.APL
@@ -4713,7 +4919,7 @@ end
 elseif msg == "export" then
 
 local parts = {}
-local scalars = { "enabled","keybind","keybind2","keybindCycle","scale","showCD","dimCooldown","showIcon","hudFade","lockPos","autoRacial","autoTrinket","autoPotion","disableAOE" }
+local scalars = { "enabled","keybind","keybind2","keybindCycle","scale","showCD","dimCooldown","showIcon","hudFade","lockPos","autoRacial","autoTrinket","autoPotion","disableAOE","hideHud","hudSideScale","ttsEnabled","ttsVoice","ttsVolume","ttsScope" }
 for _, k in ipairs(scalars) do
 local v = db[k]
 if v ~= nil then parts[#parts+1] = k .. "=" .. tostring(v) end
@@ -4726,7 +4932,8 @@ local arg = rawMsg:match("^%S+%s+(.+)$")
 if not arg or arg == "" then print("花咕朵[导入] 用法: /hgd import <导出的设置串>"); return end
 --[2026-10-20 L1修复: 导入串key原样写入db, 任意key注入(如meta=x)会让migrateConfig把meta当表索引而崩溃.
 -- 仅接受与导出一致的标量白名单key, 其余静默跳过]
-local importAllow = { enabled=true,keybind=true,keybind2=true,keybindCycle=true,scale=true,showCD=true,dimCooldown=true,showIcon=true,hudFade=true,lockPos=true,autoRacial=true,autoTrinket=true,autoPotion=true,disableAOE=true }
+local importAllow = { enabled=true,keybind=true,keybind2=true,keybindCycle=true,scale=true,showCD=true,dimCooldown=true,showIcon=true,hudFade=true,lockPos=true,autoRacial=true,autoTrinket=true,autoPotion=true,disableAOE=true,
+hideHud=true,hudSideScale=true,ttsEnabled=true,ttsVoice=true,ttsVolume=true,ttsScope=true }
 for k, v in string.gmatch(arg, "([%w_]+)=([^%s]+)") do
 if not importAllow[k] then
 -- 非白名单key跳过
@@ -4736,7 +4943,7 @@ elseif tonumber(v) then db[k] = tonumber(v)
 else db[k] = v end
 end
 applyBrandScale(db.scale or 1)
-if db.showIcon == false then panel:Hide() else panel:Show() end
+applyHudVisibility()
 if Executor and Executor.setKeybind then Executor.setKeybind(db.keybind or "F8") end
 if Executor and Executor.setKeybind2 then Executor.setKeybind2(db.keybind2) end
 if Executor and Executor.setKeybindCycle then Executor.setKeybindCycle(db.keybindCycle) end
@@ -5215,6 +5422,10 @@ if autoTrinketCb then autoTrinketCb:SetChecked(db.autoTrinket ~= false) end
 if autoPotionCb then autoPotionCb:SetChecked(db.autoPotion ~= false) end
 if showIconCb then showIconCb:SetChecked(db.showIcon == true) end
 if fadeCb then fadeCb:SetChecked(db.hudFade ~= false) end
+if hideHudCb then hideHudCb:SetChecked(db.hideHud == true) end
+if sideSlider then sideSlider:SetValue(hudSideScale()) end
+if UI._ttsEnabledCb then UI._ttsEnabledCb:SetChecked(db.ttsEnabled == true) end
+if UI.ttsRefresh then UI.ttsRefresh() end
 if lockCb then lockCb:SetChecked(db.lockPos == true) end
 
 --[2026-10-19 质检修复U2: syncUI补enableCb/aoeCb的SetChecked, 与导入后应用分支(2406-2407)一致]
@@ -5283,6 +5494,12 @@ if apl0 and HuaGuDuo.Executor and HuaGuDuo.Executor.applyStoredConfig then
 pcall(HuaGuDuo.Executor.applyStoredConfig, apl0)
 end
 end)
+
+--[2026-12-29 角标菜单"设置": 打开面板并直接落到显示页(HUD 信息带/渐隐/朗读设置都在这一页)]
+function UI.openSettings()
+UI.openConfig()
+showPage(2)
+end
 
 function UI.openConfig()
 --[2026-10-21 D05: 首次打开时惰性构建配置面板(含面板右键打开与APL_Importer跳转打开两条入口)]
