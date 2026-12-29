@@ -12,6 +12,11 @@
 > **第二轮（2026-12-30 整改后复查）**：P1 三项、P2 三项已处理或转交，详见 §九。
 > 当前发布包已更新为 **5005 文件 / 11 568 920 字节 / `a976ab37…7cc8476b`**（含 `LICENSE` 与第三方声明），
 > 原 5003 文件包 `f780d779…888e24` 作废。
+>
+> **裁决与状态（2026-12-30）**：保留 5005 新包，许可证必须随包、合规风险不外置；
+> 旧包作废。整改补丁与新包哈希已登记到发布清单（`release-notes-5.0.0.md` §9），
+> 补丁路径与适用基线已交主线（`mainline-merge-note-5.0.0.md`）。
+> **继续挂起**：不发布、不打 tag、不推远端，等 M6 质检签字。
 
 ---
 
@@ -317,7 +322,7 @@ python3 tools/check_voice.py /tmp/zx/HuaGuDuo
 bash runner/gates.sh /tmp/gate-out /tmp/hgd-rel   # 末行应为 总体 rc=0
 ```
 
-> 第二轮整改后，仓库根应切到 `release/5.0.0-readiness`（`ec0675a`），重打包读数为
+> 第二轮整改后，仓库根应切到 `release/5.0.0-readiness`（`f86bbe9`），重打包读数为
 > 5005 文件 / 11 568 920 字节 / zip 8 702 888 字节 / `a976ab37…7cc8476b`；
 > 若打出 5003 或别的哈希，说明树不对（多半在 4.9.0 工作区或漏了整改提交）。
 
@@ -336,9 +341,10 @@ bash runner/gates.sh /tmp/gate-out /tmp/hgd-rel   # 末行应为 总体 rc=0
 ## 九、第二轮整改复查（2026-12-30）
 
 整改落在一个独立分支 `release/5.0.0-readiness`（基于 `ca6e745`），只有一个提交
-`ec0675a chore(release): 发布评审整改 —— 许可文件随包 + 兼容矩阵/回滚文档校正 + 发布说明`，
-改动 4 个文件 **全部是分发层与文档**：`tools/package.py`、`docs/release/compatibility-matrix.md`、
-`docs/release/m5-rollback-drill.md`、`docs/release/release-notes-5.0.0.md`（新增）。
+`f86bbe9 chore(release): 发布评审整改 —— 许可文件随包 + 兼容矩阵/回滚文档校正 + 发布说明`，
+改动 5 个文件 **全部是分发层与文档**：`tools/package.py`、`docs/release/compatibility-matrix.md`、
+`docs/release/m5-rollback-drill.md`、`docs/release/release-notes-5.0.0.md`、
+`docs/release/mainline-merge-note-5.0.0.md`（后两者为新增）。
 `Core/ APL/ UI/ Data/ Media/ Libs/` **零改动**——包内这 5003 个文件与 `ca6e745` 逐字节相同。
 整改补丁：[0001-release-5.0.0-readiness.patch](computer:///workspace/HuaGuDuo-43n3epau/release-5.0.0/0001-release-5.0.0-readiness.patch)。
 
@@ -362,12 +368,33 @@ bash runner/gates.sh /tmp/gate-out /tmp/hgd-rel   # 末行应为 总体 rc=0
 | P2 | `Executor.lua` BOM / `__pycache__` 入库 | **已转交** | 按本轮指示不动业务文件，交由开发/主线清理 |
 | 观察 | 包体积从 8.29 MB 升到 8.30 MB | 正常 | 红线 12 MB；音频仍 7.31/8 MB，余量 0.69 MB |
 
-### 9.3 需要拍板的一个决定
+### 9.3 决定（2026-12-30 已拍板）
 
-改白名单必然改包哈希：**`f780d779…888e24`（5003 文件）已作废，现行包是 `a976ab37…7cc8476b`（5005 文件）**。
+改白名单必然改包哈希，此前的分叉已由用户裁决：
 
-- 若接受"许可文件随包"→ 直接以新包为准，`v5.0.0` tag 应在质检签字后指向整改提交（或另打 `v5.0.0` 说明含分发层整改）。
-- 若坚持发 5003 文件的原包 → 需要回退 `tools/package.py` 那部分改动，许可证只能放在分发页；届时合规风险仍在，需要有人明确承担。
+- **保留 5005 文件的新包 `a976ab37…7cc8476b`**，作为唯一有效发布物；
+- **5003 文件的 `f780d779…888e24` 作废**：不得分发、不得作为回滚源、不得再被任何文档或脚本引用；
+- **`LICENSE` 必须在包内**，不接受"许可证放到分发页"的外置方案——合规风险不外置。
+  因此 `tools/package.py` 的 `EXTRA_FILES` 白名单改动不可回退。
+
+### 9.5 登记与主线交接
+
+| 事项 | 落点 | 内容 |
+| --- | --- | --- |
+| 发布清单登记 | `docs/release/release-notes-5.0.0.md` **§9 发布登记** | 现行包（5005 / 11 568 920 / 8 702 888 / `a976ab37…7cc8476b`）、作废包三行、补丁登记、挂起原因与放行条件 |
+| 主线合并说明 | `docs/release/mainline-merge-note-5.0.0.md` | **补丁路径**：`release-5.0.0/0001-release-5.0.0-readiness.patch`；**适用基线**：`ca6e745f8267f20dc52777cfa2fecdf6e4ace91c`（tree `7d1512e1…20434e`）；应用命令、冲突预期、合并后复验读数、tag 归属待决、两项待清理项 |
+| 挂起状态 | 两份文档顶部 + 本报告 | **继续挂起**：不发布、不打 tag、不推远端，等 M6 质检签字 |
+
+合并口径（供主线直接执行）：
+
+```bash
+git switch -c merge/5.0.0-readiness ca6e745f8267f20dc52777cfa2fecdf6e4ace91c
+git am release-5.0.0/0001-release-5.0.0-readiness.patch
+python3 tools/package.py --out /tmp/post-merge
+# 期望 5005 文件 / 11 568 920 字节 / zip 8 702 888 字节 / sha256 a976ab37…7cc8476b
+```
+
+该流程已在干净克隆上实测：`git am` 无冲突，重打包哈希与登记值一致。
 
 ### 9.4 交付物
 
@@ -377,7 +404,7 @@ bash runner/gates.sh /tmp/gate-out /tmp/hgd-rel   # 末行应为 总体 rc=0
 | [HuaGuDuo-5.0.0.zip.sha256](computer:///workspace/HuaGuDuo-43n3epau/release-5.0.0/HuaGuDuo-5.0.0.zip.sha256) | 包自身哈希 |
 | [SHA256SUMS](computer:///workspace/HuaGuDuo-43n3epau/release-5.0.0/HuaGuDuo-5.0.0-SHA256SUMS.txt) / [MD5SUMS](computer:///workspace/HuaGuDuo-43n3epau/release-5.0.0/HuaGuDuo-5.0.0-MD5SUMS.txt) / [MANIFEST](computer:///workspace/HuaGuDuo-43n3epau/release-5.0.0/HuaGuDuo-5.0.0-MANIFEST.txt) | 5005 行逐文件清单，`sha256sum -c` 可直接校验 |
 | [整改补丁](computer:///workspace/HuaGuDuo-43n3epau/release-5.0.0/0001-release-5.0.0-readiness.patch) | `git am` 可应用到 `ca6e745` |
-| [矩阵](computer:///workspace/HuaGuDuo-43n3epau/release-5.0.0/docs/release/compatibility-matrix.md) / [回滚演练](computer:///workspace/HuaGuDuo-43n3epau/release-5.0.0/docs/release/m5-rollback-drill.md) / [发布说明](computer:///workspace/HuaGuDuo-43n3epau/release-5.0.0/docs/release/release-notes-5.0.0.md) | 整改后文档的独立副本（便于直接阅读） |
+| [矩阵](computer:///workspace/HuaGuDuo-43n3epau/release-5.0.0/docs/release/compatibility-matrix.md) / [回滚演练](computer:///workspace/HuaGuDuo-43n3epau/release-5.0.0/docs/release/m5-rollback-drill.md) / [发布说明（含 §9 发布登记）](computer:///workspace/HuaGuDuo-43n3epau/release-5.0.0/docs/release/release-notes-5.0.0.md) / [主线合并说明](computer:///workspace/HuaGuDuo-43n3epau/release-5.0.0/docs/release/mainline-merge-note-5.0.0.md) | 整改后文档的独立副本（便于直接阅读与转交） |
 
 > `release-5.0.0/` 内的 `.zip` 被仓库 `.gitignore` 的 `*.zip` 规则排除，不会进版本库；
-> 三份 `.txt` 清单与补丁是构建产物，未提交（补丁本身已在 `release/5.0.0-readiness` 分支的提交 `ec0675a` 内）。
+> 三份 `.txt` 清单与补丁是构建产物，未提交（补丁本身已在 `release/5.0.0-readiness` 分支的提交 `f86bbe9` 内）。
