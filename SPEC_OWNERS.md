@@ -19,7 +19,7 @@
 
 > 「已实现」只表示代码与循环数据在库内并且注册成功，**不代表每个客户端都已逐专精实测**。法术 ID 复核进度见 [ROADMAP.md](ROADMAP.md)。
 
-## 表格（30 个专精）
+## 表格（泰坦 30 个专精 + 熊猫人追加 4 个）
 
 | 专精 | 当前状态 | 认领人 | 主文件路径 |
 | --- | --- | --- | --- |
@@ -53,17 +53,23 @@
 | 法师 · 奥术 | 已实现 | @kedongwei9-star | `APL_ArcaneMage.lua` |
 | 法师 · 火焰 | 已实现 | @kedongwei9-star | `APL_FireMage.lua` |
 | 法师 · 冰霜 | 已实现 · 冻结 | @kedongwei9-star | `APL_FrostMage.lua` |
+| 德鲁伊 · 守护 | 已实现（仅熊猫人） | @kedongwei9-star | `APL/mop/APL_GuardianDruid.lua` |
+| 武僧 · 酒仙 | 已实现（仅熊猫人） | @kedongwei9-star | `APL/mop/APL_BrewmasterMonk.lua` |
+| 武僧 · 踏风 | 已实现（仅熊猫人） | @kedongwei9-star | `APL/mop/APL_WindwalkerMonk.lua` |
+| 武僧 · 织雾 | 已实现（仅熊猫人） | @kedongwei9-star | `APL/mop/APL_MistweaverMonk.lua` |
 
 ## 数量怎么来的
 
-**30 个**，不是估算：
+**泰坦 30 个**（本表上方 30 行，主文件在 `APL/titan/`），不是估算：
 
 - `git ls-tree -r --name-only main` 里 `APL_*.lua` 共 33 个；
 - 剔除 3 个非专精文件 `APL_Loader.lua`（装载器）、`APL_Importer.lua`（导入执行）、`APL_ImportDecode.lua`（导入解码），剩 **30**；
 - 逐文件核对注册行 `HuaGuDuo.APLs.<CLASS>.<SPEC> = ...`，30 个文件各命中一行、无重复、无缺失（10 职业 × 3 专精）。
 - 专精中文名取自 `APL_Loader.lua` 的 `SPEC_MAP`，冻结名单取自 `contracts/apl_schema.md` §9，无爆发项名单取自 `APL_Loader.lua` 的 `BurstDefs` 空表项。
 
-> 注意：本表描述的是 `main`（泰坦 38002）。`client/mop` / `client/tbc` / `client/vanilla` 三个分支的 APL 集合不同（MoP 另有武僧三系等），**不要拿本表的数量去校对别的分支**。
+> M3（2026-12-29）起四端 APL 已归入同一仓库：`APL/titan`（30）、`APL/mop`（34，含武僧三系与守护德）、
+> `APL/tbc`（27，无 DK/武僧）、`APL/vanilla`（20，无 DK/武僧），由 `APL/APL_Loader.lua` 按 flavor 裁剪。
+> 上表 30 行的文件名均在 `APL/titan/` 下；追加的 4 行只在熊猫人端注册。
 
 ## 本表维护规则
 

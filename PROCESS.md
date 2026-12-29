@@ -90,7 +90,7 @@ Textures: 新增 HGD_Glow 发光切图 — 无逻辑变更
 | `Policy` | `HGD_BurstPolicy.lua`、`HGD_CDTimeline.lua` | 爆发判定、冷却时间线 | 阈值可配置，不硬编码专精判断 |
 | `Executor` | `Executor.lua` | 动作执行、序列推进 | 只消费 Engine/Query 的结果，不回写 APL 数据 |
 | `APL` | `APL_*.lua` | 各专精循环数据（一个专精一个文件） | 每个文件只改本专精；法术 ID 必须核对客户端实际 ID |
-| `APL.Load` | `APL_Loader.lua`、`APL_Importer.lua`、`APL_ImportDecode.lua`、`HGD_StringDecode.lua` | 循环数据装载、导入导出、字符串编解码 | 导入格式变更必须同步 `contracts/apl_schema.md` |
+| `APL.Load` | `APL/APL_Loader.lua`、`APL/APL_Importer.lua`、`APL/APL_ImportDecode.lua`、`HGD_StringDecode.lua` | 循环数据装载、导入导出、字符串编解码 | 导入格式变更必须同步 `contracts/apl_schema.md` |
 | `HUD` | `HGD_HudModules.lua`、`HGD_Glow.lua`、`Shadow.lua` | HUD 模块与高亮表现 | 只做表现，不算循环 |
 | `UI` | `UI.lua`、`HGD_APLEditor.lua`、`HGD_APLUtil.lua` | 主界面、APL 编辑器 | 业务判断不得写进 UI |
 | `Compat` | `HGD_Expansion.lua`、`VFCompat.lua`、`HuaGuDuoIDCheck.lua` | 客户端版本识别与 API 差异适配 | **版本分支只允许写在这里**，禁止散落到业务文件 |

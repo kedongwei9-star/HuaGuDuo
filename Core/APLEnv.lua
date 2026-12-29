@@ -183,6 +183,51 @@ local SHIMS = buildShims()
 HuaGuDuo.APLEnvShims = SHIMS
 
 -- ============================================================
+-- §1.5 旧版 APL 适配门面 HuaGuDuo.Expansion
+-- 熊猫人分支的 APL / HealerCore 是按 HGD_Expansion 的写法调用的
+-- (HuaGuDuo.Expansion.GetSpellCharges / ParseSpellcastArgs / GetAuraList)。
+-- 该模块本身已被 Core/Compat.lua 取代, 这里只提供同名只读门面、全部转发 Compat,
+-- 不再引入第二份跨端垫片; 已有 HuaGuDuo.Expansion 时不覆盖(分支自带时以自带为准)。
+-- ============================================================
+local function buildExpansionFacade()
+	if not Compat then return nil end
+	local F = {}
+	function F.GetSpellInfo(q) return Compat.SpellInfo(q) end
+	function F.GetSpellName(q) return Compat.SpellName(q) end
+	function F.GetSpellIcon(q) return Compat.SpellIcon(q) end
+	function F.GetSpellTexture(q) return Compat.SpellTexture(q) end
+	function F.GetCastTime(q) return Compat.SpellCastTime(q) end
+	function F.GetSpellCooldown(q) return Compat.SpellCooldown(q) end
+	function F.GetSpellCharges(q) return Compat.SpellCharges(q) end
+	function F.GetItemCooldown(itemID) return Compat.ItemCooldown(itemID) end
+	function F.GetInventoryItemCooldown(unit, slot) return Compat.InventoryCooldown(unit, slot) end
+	function F.HasDispellableDebuff(unit, types) return Compat.AuraHasDispellable(unit, types) end
+	-- 施法事件参数解析: 旧 APL 只取 spellID, Compat 返回 (spellID, token)
+	function F.ParseSpellcastArgs(a1, a2, a3, a4, a5)
+		local id = Compat.ParseSpellcast(a1, a2, a3, a4, a5)
+		return id
+	end
+	-- 光环列表(旧 APL 按名字匹配, 例如武僧"醉拳"分级): 记录字段与 C_UnitAuras 的命名对齐
+	function F.GetAuraList(unit, isDebuff)
+		local out = {}
+		for i = 1, 40 do
+			local name, icon, count, dtype, dur, exp, src, steal, npp, sid = Compat.AuraScan(unit, i, isDebuff)
+			if not name then break end
+			out[#out + 1] = {
+				name = name, icon = icon, count = count, applications = count,
+				dispelName = dtype, duration = dur, expirationTime = exp,
+				sourceUnit = src, isStealable = steal, nameplateShowPersonal = npp,
+				spellId = sid, spellID = sid,
+			}
+		end
+		return out
+	end
+	return F
+end
+
+HuaGuDuo.Expansion = HuaGuDuo.Expansion or buildExpansionFacade()
+
+-- ============================================================
 -- §2 环境
 -- ============================================================
 -- 常用只读库直接放进环境, 省掉每次全局读取都走 __index:

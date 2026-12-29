@@ -2,24 +2,28 @@
 
 | 项目 | 内容 |
 | --- | --- |
-| 契约版本 | a1.0 |
+| 契约版本 | a1.1 |
 | 状态 | 生效 |
 | 适用版本 | HuaGuDuo 4.9.0+，Interface 38002 |
 | Owner | 系统架构师（@architect） |
 | 实现方 | 引擎工程师（@engine）、专精开发 |
 | 消费方 | 专精开发、QA、数据采集（只读） |
-| 最后更新 | 2026-12-07 |
+| 最后更新 | 2026-12-29 |
 
 ## 0. 范围与文件形态
 
 | 形态 | 路径 | 说明 |
 | --- | --- | --- |
-| 内置 APL | `APL_<Class><Spec>.lua` | 加载期注册到 `HuaGuDuo.APLs[CLASS][SPEC]` |
+| 内置 APL | `APL/<titan|mop|tbc|vanilla>/APL_<Class><Spec>.lua` | 加载期注册到本 flavor 的池 `HuaGuDuo.APLPool[SET][CLASS][SPEC]`，由装载器挂到 `HuaGuDuo.APLs` |
 | 导入 APL | `HuaGuDuoDB.importedAPLs[key]` | 文本/序列化体，经沙箱解码 |
 | 运行时唯一形态 | `{ ActionList, Callback, key, ... }` | 引擎只消费该形态 |
 
-- 内置 APL 为 Lua 文件，文件尾部写入 `HuaGuDuo.APLs`，见 [APL_FrostMage.lua](../APL_FrostMage.lua) 末尾。
-- 导入 APL 由 [APL_ImportDecode.lua](../APL_ImportDecode.lua) 解码、[APL_Importer.lua](../APL_Importer.lua) 沙箱执行，禁止直接访问真实 `_G`。
+- 内置 APL 为 Lua 文件，**文件头 2 行**固定为注释 + `setfenv(1, HuaGuDuo.APLEnv.<SET>)`，
+  文件尾部写入 `HuaGuDuo.APLs`（环境里的 `HuaGuDuo` 是门面，写入落到本端池），
+  见 [APL_FrostMage.lua](../APL/titan/APL_FrostMage.lua) 首尾。
+- 文件头注入是**契约**：缺这一行的 APL 在缺旧全局的客户端（熊猫人）会在加载期报错；
+  新增专精时复制同目录任一文件改内容即可，不要手写注册代码。
+- 导入 APL 由 [APL_ImportDecode.lua](../APL/APL_ImportDecode.lua) 解码、[APL_Importer.lua](../APL/APL_Importer.lua) 沙箱执行，禁止直接访问真实 `_G`。
 - 声明式节点（§2.3）是导入/导出中间格式，加载器负责编译为 `Callback` 或位置数组。
 
 ## 1. 顶层对象
@@ -140,11 +144,12 @@ HuaGuDuo.APL_FrostMage = {
 ## 5. 专精标识
 
 - 格式：`CLASS:SPEC`，大写英文 token，如 `PALADIN:RETRIBUTION`、`DRUID:BALANCE`。
-- 识别顺序（见 [APL_Loader.lua](../APL_Loader.lua)）：
+- 识别顺序（见 [APL_Loader.lua](../APL/APL_Loader.lua)）：
   1. 专精独占特征技能命中 → `specConfidence = spell`；
   2. 天赋页名称回退 → `specConfidence = talent`；
   3. 职业默认专精 → `specConfidence = default`。
-- 文件命名：`APL_<Class><Spec>.lua`，文件内 `key` 必须与注册位置一致，否则拒绝装载。
+- 文件命名：`APL/<flavor>/APL_<Class><Spec>.lua`，文件内 `key` 必须与注册位置一致，否则拒绝装载。
+- 专精是否存在按客户端能力矩阵裁剪（`APL_Loader.SpecAvail`）：无 DK/武僧的端不注册对应专精，不报错。
 - 导入 APL：`spec` 必填；未知 `CLASS:SPEC` 直接拒绝，不猜测。
 
 ## 6. 版本字段与向后兼容
@@ -176,8 +181,9 @@ ID 兼容：
 ## 7. 装载时序
 
 ```text
-TOC 按序加载 APL_<Spec>.lua
-  → 文件尾部注册 HuaGuDuo.APL_<Spec> 与 HuaGuDuo.APLs[CLASS][SPEC]
+TOC 按序加载 APL/<flavor>/APL_<Spec>.lua（文件头 setfenv 到 HuaGuDuo.APLEnv.<SET>）
+  → 文件尾部注册 HuaGuDuo.APL_<Spec> 与本端池 HuaGuDuo.APLPool[SET][CLASS][SPEC]
+  → APL_Loader 按 Compat.Flavor 选池 + 能力矩阵裁剪, 挂到 HuaGuDuo.APLs
   → APL_Loader 校验 key/Name/Callback|Nodes/ActionList
   → 当前专精匹配 → HuaGuDuo.APL = 目标对象
   → Executor 非战斗注入 ActionList（安全池帧）
@@ -216,3 +222,4 @@ TOC 按序加载 APL_<Spec>.lua
 | 版本 | 日期 | 变更 | 作者 |
 | --- | --- | --- | --- |
 | a1.0 | 2026-12-07 | 首版，冻结节点、条件白名单、版本与兼容规则 | 系统架构师 |
+| a1.1 | 2026-12-29 | M3：内置 APL 归入 `APL/<flavor>/`、文件头强制 `setfenv` 到 `APLEnv`、注册改为按 flavor 分池、装载器按能力矩阵裁剪 | 开发工程师 |

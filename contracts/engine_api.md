@@ -19,7 +19,7 @@
 | 状态读取与缓存 | `Engine.lua` |
 | 求值、推荐快照、队列 | `Executor.lua` |
 | 光环索引与查询 | `AuraQuery.lua` |
-| APL 装载与专精切换 | `APL_Loader.lua` |
+| APL 装载与专精切换 | `APL/APL_Loader.lua` |
 | 爆发策略 | `HGD_BurstPolicy.lua` |
 | 首领 / 机制数据 | `HGD_BossLibrary.lua`、`HGD_Mechanism.lua` |
 | 对外命名空间 | `HuaGuDuo.Engine`、`HuaGuDuo.Executor`、`HuaGuDuo.APL` |

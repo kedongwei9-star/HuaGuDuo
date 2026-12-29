@@ -153,10 +153,16 @@ HuaGuDuo.APLs.WARRIOR.ARMS = HuaGuDuo.APL_ArmsWarrior
 
 需要同时改四处，缺一处就会加载失败或永远识别不到：
 
-1. 新建 `APL_<Class><Spec>.lua`（照 §4 的骨架）。
-2. `HuaGuDuo.toc`：在 `APL_Loader.lua` **之前**加一行。
-3. `APL_Loader.lua`：`SPEC_MAP`（中文专精名 → 大写 token）、`SPEC_SPELLS`（专精独占特征技能 ID）、`SPEC_IDX_ORDER`（天赋页顺序）三张表都要补。
+1. 在对应端的目录新建 `APL/<titan|mop|tbc|vanilla>/APL_<Class><Spec>.lua`（照 §4 的骨架），
+   **文件头两行必须是注释 + `setfenv(1, HuaGuDuo.APLEnv.<SET>)`**（SET 与目录一致：
+   titan→TITAN、mop→MOP、tbc→TBC、vanilla→VANILLA），否则缺旧全局的客户端会加载报错。
+2. `HuaGuDuo.toc`：在 `APL\APL_Loader.lua` **之前**、对应 flavor 那一段里加一行。
+3. `APL/APL_Loader.lua`：`SPEC_MAP`（中文专精名 → 大写 token）、`SPEC_SPELLS`（专精独占特征技能 ID）、
+   `SPEC_IDX_ORDER`（天赋页顺序）三张表都要补；若该专精只在某一端存在，再在 `SPEC_AVAIL`
+   的对应 flavor 里放开（否则会被裁剪掉）。
 4. `SPEC_OWNERS.md`：加一行并写明主文件路径。
+
+改完跑 `tools/apl_ticks.lua`（§6.4）确认 0 报错，并确认 `@REG` 里出现新专精。
 
 ### 5.6 改施放、目标、冷却判定
 
@@ -212,6 +218,31 @@ ENGINE_IMPL=unified COMPAT_PROFILE=mop lua tools/core_ticks.lua
 
 - 无 `lua` 二进制时可用任意 Lua 5.1/5.4 解释器执行；本机用 Python ctypes 调 `liblua5.4` 的脚本替代（等价于 `lua <脚本>`）。
 - `core_ticks.lua` 的桩布局必须与真实客户端一致（泰坦的 `GetSpellInfo` 带 rank 位、光环为 retail 10 值元组），改桩等于改结论，改动须在 PR 说明里写清依据。
+
+### 6.4 APL 逐专精逐拍对拍（M3 起）
+
+改 APL 数据或 `Core/APLEnv.lua` 前后都必须跑这一项：它把某个 flavor 的一整套 APL
+用同一串 18 拍（稳态/冷却/资源/多目标/斩杀/光环清空/移动/读条/引导/首领开战结束/
+法术命中/换目标/进出战斗/冷却转好/目标死亡）逐专精调用 `APL.Callback`，比对推荐序列。
+
+```bash
+# 统一版（按端只跑自己那一套）
+COMPAT_PROFILE=titan APL_DIR=APL/titan lua tools/apl_ticks.lua > /tmp/new-titan.txt
+
+# 基线（改动前的 APL 数据目录；老布局没有 setfenv 头时用 APL_ENV 让桩代加）
+COMPAT_PROFILE=titan APL_DIR=/tmp/apl-base/titan APL_ENV=TITAN APL_LOADER=0 \
+  lua tools/apl_ticks.lua > /tmp/base-titan.txt
+
+diff /tmp/base-titan.txt /tmp/new-titan.txt   # 必须为空
+```
+
+- 输出只有三类有效行：`@REG <专精>`（注册结果）、`@TICK <专精> <拍号> <推荐>`、
+  `@ERR/@LOADFAIL`（有则退出码 1，等同失败）。
+- `APL_ALL=1` 会把四套数据按 TOC 顺序全部加载，用来验证"单包装在某一端时，
+  别的端的 APL 加载不会报错"，装载结果应与只加载本端那一套完全一致。
+- `APL_ONLY=MAGE:FROST` 可只跑一个专精；`APL_DEBUG=1` 额外打印每个专精的 ActionList 行数。
+- 桩里的 `GetSpellInfo` 取位、光环元组布局与 `core_ticks.lua` 同口径；改桩等于改结论。
+- Lua 5.4 没有 `setfenv`，脚本内置了 `debug.setupvalue` 等价实现，仅为离线对拍服务。
 
 ## 7. 木桩测试流程（必须实机）
 
