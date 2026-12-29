@@ -774,7 +774,9 @@ local SCENARIOS = {
 	{ name = "target-lowhp", apply = function() S.targetHp = 12 end },
 	{ name = "auras", apply = function(apl) seedAuras(apl) end },
 	{ name = "no-spells", apply = function() S.spellKnownAll = false S.usableAll = false end },
-	{ name = "out-of-range", apply = function() S.rangeResult = nil end },
+	--[2026-12-30: 超距场景改用真实语义 0(客户端超距返回 0, 不是 nil). nil 表示"查不到射程",
+	-- 那是"放行"口径, 用它测射程门会得到假阴性]
+	{ name = "out-of-range", apply = function() S.rangeResult = 0 end },
 	{ name = "group", apply = function() S.groupSize = 5 end },
 	{ name = "raid", apply = function() S.groupSize = 10 S.inRaid = true end },
 	{ name = "no-combat", apply = function() S.combat = false S.resting = true end },
@@ -794,12 +796,32 @@ local function isMapped(apl, id)
 	return false
 end
 
+--[近战专精清单: 用于"超距不得推荐按不出来的技能"断言. R1 冻结的惩戒骑不参与(只记录不改)]
+local MELEE = {
+	mop = {
+		["WARRIOR:ARMS"] = true, ["WARRIOR:FURY"] = true, ["WARRIOR:PROTECTION"] = true,
+		["DEATHKNIGHT:BLOOD"] = true, ["DEATHKNIGHT:FROST"] = true, ["DEATHKNIGHT:UNHOLY"] = true,
+		["ROGUE:COMBAT"] = true, ["ROGUE:ASSASSINATION"] = true, ["ROGUE:SUBTLETY"] = true,
+		["SHAMAN:ENHANCEMENT"] = true, ["DRUID:FERAL"] = true, ["DRUID:GUARDIAN"] = true,
+		["MONK:BREWMASTER"] = true, ["MONK:WINDWALKER"] = true, ["PALADIN:PROTECTION"] = true,
+	},
+	tbc = {
+		["WARRIOR:ARMS"] = true, ["WARRIOR:FURY"] = true, ["WARRIOR:PROTECTION"] = true,
+		["ROGUE:COMBAT"] = true, ["ROGUE:ASSASSINATION"] = true, ["ROGUE:SUBTLETY"] = true,
+		["SHAMAN:ENHANCEMENT"] = true, ["DRUID:FERAL"] = true, ["PALADIN:PROTECTION"] = true,
+	},
+}
+
 local totalScen, totalErr, totalUnmapped = 0, 0, 0
 for _, s in ipairs(specs) do
 	checkStruct(s)
+	if os.getenv("APL_AUDIT_ROWS") == "1" then
+		print(string.format("@ROWS %s %d", s.key, #(s.apl.ActionList or {})))
+	end
 	local seenRet = {}
 	local nRet = 0
 	local retNoSpells
+	local retOOR
 	for _, sc in ipairs(SCENARIOS) do
 		resetState()
 		sc.apply(s.apl)
@@ -823,6 +845,7 @@ for _, s in ipairs(specs) do
 				seenRet[id] = (seenRet[id] or 0) + 1
 				if seenRet[id] == 1 then nRet = nRet + 1 end
 				if sc.name == "no-spells" then retNoSpells = id end
+				if sc.name == "out-of-range" then retOOR = id end
 				if not isMapped(s.apl, id) then
 					totalUnmapped = totalUnmapped + 1
 					fail(string.format("@UNMAPPED %s %s id=%s (ActionList 无此行 → 推荐被清空)", s.key, sc.name, tostring(id)))
@@ -840,6 +863,9 @@ for _, s in ipairs(specs) do
 	if retNoSpells and retNoSpells >= 8000000 and not HEALER[s.key] then
 		print(string.format("@WARN %s 全部法术未学会时仍推荐合成行 %d(缺 known 门或条件恒真, 需人工裁决)",
 			s.key, retNoSpells))
+	end
+	if MELEE[profile] and MELEE[profile][s.key] and retOOR and retOOR ~= 6603 then
+		fail(string.format("@RANGE %s 超距仍推荐 id=%s (近战专精应降级 6603)", s.key, tostring(retOOR)))
 	end
 	if nRet <= 1 then
 		print(string.format("@INFO %s 全部场景只返回 %d 种结果", s.key, nRet))

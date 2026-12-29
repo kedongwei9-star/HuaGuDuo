@@ -1,6 +1,8 @@
 --[M3 2026-12-29: APL 运行在 HuaGuDuo.APLEnv 中(缺失 API 走 Compat 桥接, 不写 _G, 不产生 taint)]
 setfenv(1, HuaGuDuo.APLEnv.MOP)
 local Engine = HuaGuDuo.Engine  -- 引擎引用(防加载期/函数内裸引用nil)
+local rangeGuard = (HuaGuDuo.APLUtil and HuaGuDuo.APLUtil.rangeGuard) or function(f) return f end
+--[2026-12-30 射程门: 目标超距时不推荐按不出来的技能(降级 6603), 见 APL/HGD_APLUtil.lua rangeGuard]
 local U = HuaGuDuo.APLUtil     -- 公共判定层(HGD_APLUtil.lua, TOC 已先加载)
 --[[
   冰霜死亡骑士 APL (MoP 5.5.4 / 社区模板 正版 mists 数据 + 社区 5.4 标准循环)
@@ -220,7 +222,7 @@ end
 HuaGuDuo.APL_FrostDK = {
     enabled = true,
     ActionList = ActionList,
-    Callback = APLCallback_FrostDK,
+    Callback = rangeGuard(APLCallback_FrostDK),
     Name = "冰霜死亡骑士",
     config = config,
     Specials = {

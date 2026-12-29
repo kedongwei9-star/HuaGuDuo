@@ -3,6 +3,8 @@ setfenv(1, HuaGuDuo.APLEnv.MOP)
 HuaGuDuo = HuaGuDuo or {}
 local HuaGuDuo = HuaGuDuo
 local Engine = HuaGuDuo.Engine
+local rangeGuard = (HuaGuDuo.APLUtil and HuaGuDuo.APLUtil.rangeGuard) or function(f) return f end
+--[2026-12-30 射程门: 目标超距时不推荐按不出来的技能(降级 6603), 见 APL/HGD_APLUtil.lua rangeGuard]
 local Expansion = HuaGuDuo.Expansion
 local U = HuaGuDuo.APLUtil
 if HuaGuDuo.APL_BrewmasterMonk then return HuaGuDuo.APL_BrewmasterMonk end
@@ -198,7 +200,7 @@ end
 HuaGuDuo.APL_BrewmasterMonk = {
   enabled = true,
   ActionList = actionList,
-  Callback = APLCallback_BrewmasterMonk,
+  Callback = rangeGuard(APLCallback_BrewmasterMonk),
   Name = "酒仙武僧",
   config = config,
   Specials = {

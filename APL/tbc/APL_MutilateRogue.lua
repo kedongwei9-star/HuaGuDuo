@@ -12,6 +12,8 @@ local HuaGuDuo = HuaGuDuo
 if HuaGuDuo.APL_Ass then return HuaGuDuo.APL_Ass end
 
 local Engine = HuaGuDuo.Engine
+local rangeGuard = (HuaGuDuo.APLUtil and HuaGuDuo.APLUtil.rangeGuard) or function(f) return f end
+--[2026-12-30 射程门: 目标超距时不推荐按不出来的技能(降级 6603), 见 APL/HGD_APLUtil.lua rangeGuard]
 
 local config = {
     autoBurst = true,   -- 冷血爆发总开关
@@ -129,7 +131,7 @@ end
 HuaGuDuo.APL_Ass = {
     enabled = true,
     ActionList = ActionList,
-    Callback = APLCallback_Ass,
+    Callback = rangeGuard(APLCallback_Ass),
     Name = "wowsims/tbc 刺杀标准",
     config = config,
     Specials = {

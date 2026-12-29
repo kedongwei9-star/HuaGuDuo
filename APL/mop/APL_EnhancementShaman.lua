@@ -13,6 +13,8 @@ local HuaGuDuo = HuaGuDuo
 if HuaGuDuo.APL_Enh then return HuaGuDuo.APL_Enh end
 
 local Engine = HuaGuDuo.Engine
+local rangeGuard = (HuaGuDuo.APLUtil and HuaGuDuo.APLUtil.rangeGuard) or function(f) return f end
+--[2026-12-30 射程门: 目标超距时不推荐按不出来的技能(降级 6603), 见 APL/HGD_APLUtil.lua rangeGuard]
 local U = HuaGuDuo.APLUtil
 
 local config = {
@@ -194,7 +196,7 @@ end
 HuaGuDuo.APL_Enh = {
     enabled = true,
     ActionList = ActionList,
-    Callback = APLCallback_Enh,
+    Callback = rangeGuard(APLCallback_Enh),
     Name = "增强萨满",
     config = config,
     Specials = {

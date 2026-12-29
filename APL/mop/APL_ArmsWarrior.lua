@@ -1,6 +1,8 @@
 --[M3 2026-12-29: APL 运行在 HuaGuDuo.APLEnv 中(缺失 API 走 Compat 桥接, 不写 _G, 不产生 taint)]
 setfenv(1, HuaGuDuo.APLEnv.MOP)
 local Engine = HuaGuDuo.Engine
+local rangeGuard = (HuaGuDuo.APLUtil and HuaGuDuo.APLUtil.rangeGuard) or function(f) return f end
+--[2026-12-30 射程门: 目标超距时不推荐按不出来的技能(降级 6603), 见 APL/HGD_APLUtil.lua rangeGuard]
 local U = HuaGuDuo.APLUtil     -- 公共判定层(HGD_APLUtil.lua, TOC 已先加载)
 --[[
   武器战 Arms APL（MoP 5.5.4 / 社区5.4 + 社区循环模板）
@@ -179,7 +181,7 @@ end
 HuaGuDuo.APL_Arms = {
     enabled = true,
     ActionList = ActionList,
-    Callback = APLCallback_Arms,
+    Callback = rangeGuard(APLCallback_Arms),
     Name = "武器战士",
     config = config,
     Specials = {

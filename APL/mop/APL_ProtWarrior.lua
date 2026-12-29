@@ -3,6 +3,8 @@ setfenv(1, HuaGuDuo.APLEnv.MOP)
 HuaGuDuo = HuaGuDuo or {}
 local HuaGuDuo = HuaGuDuo
 local Engine = HuaGuDuo.Engine
+local rangeGuard = (HuaGuDuo.APLUtil and HuaGuDuo.APLUtil.rangeGuard) or function(f) return f end
+--[2026-12-30 射程门: 目标超距时不推荐按不出来的技能(降级 6603), 见 APL/HGD_APLUtil.lua rangeGuard]
 local U = HuaGuDuo.APLUtil     -- 公共判定层(HGD_APLUtil.lua, TOC 已先加载)
 if HuaGuDuo.APL_ProtWarrior then return HuaGuDuo.APL_ProtWarrior end
 
@@ -178,7 +180,7 @@ end
 HuaGuDuo.APL_ProtWarrior = {
   enabled = true,
   ActionList = actionList,
-  Callback = APLCallback_ProtWarrior,
+  Callback = rangeGuard(APLCallback_ProtWarrior),
   Name = "防护战士",
   config = config,
   Specials = {},
