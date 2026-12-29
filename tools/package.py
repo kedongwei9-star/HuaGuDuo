@@ -4,8 +4,12 @@
 白名单（方案 §5/§9，包里只有运行必需的东西）：
   HuaGuDuo.toc + HuaGuDuo_Vanilla/_TBC/_Wrath/_Mists.toc
   Core/ APL/ UI/ Data/ Media/ Libs/            （递归全量）
-黑名单（一律不进包，出现即判失败）：
-  docs/ tools/ contracts/ .git/ .github/ dist/ verification/ 以及任意 *.md / *.ps1 / *.json
+黑白名单（发布整改 readiness）：
+  白名单：上述 5 个 TOC + Core/ APL/ UI/ Data/ Media/ Libs/ + 根级合规物 LICENSE / THIRD_PARTY_NOTICES.md
+          （[2026-12-30 readiness] 合规物此前只留在仓库与发布页，M5-R4 登记为遗留项；发行包应自带）
+  黑名单（一律不进包，出现即判失败）：
+          docs/ tools/ contracts/ .git/ .github/ dist/ verification/ 以及任意 *.md / *.ps1 / *.json
+          （ROOT_COMPLIANCE 是唯一例外：按文件名精确放行，不做后缀通配）
 
 产物（默认落 <root>/dist/，该目录已被 .gitignore 忽略）：
   HuaGuDuo-<ver>.zip                安装包（顶层目录 HuaGuDuo/，固定时间戳，可复算）
@@ -43,6 +47,9 @@ MAX_ZIP_BYTES = 12 * 1024 * 1024
 TOCS = ['HuaGuDuo.toc', 'HuaGuDuo_Vanilla.toc', 'HuaGuDuo_TBC.toc',
         'HuaGuDuo_Wrath.toc', 'HuaGuDuo_Mists.toc']
 RUNTIME_DIRS = ['Core', 'APL', 'UI', 'Data', 'Media', 'Libs']
+# [2026-12-30 readiness] 根级合规物：发行包自带的许可证与第三方声明。
+# 按文件名精确放行（不吃 FORBIDDEN_SUFFIX 的 *.md 通配），LICENSE 缺失即判失败。
+ROOT_COMPLIANCE = ('LICENSE', 'THIRD_PARTY_NOTICES.md')
 FORBIDDEN_DIRS = ('docs', 'tools', 'contracts', '.git', '.github', 'dist', 'verification')
 FORBIDDEN_SUFFIX = ('.md', '.ps1', '.json', '.zip', '.txt', '.yml', '.yaml')
 FIXED_DATE = (1980, 1, 1, 0, 0, 0)
@@ -90,11 +97,20 @@ def collect(root):
                 full = os.path.join(dirpath, name)
                 rel = os.path.relpath(full, root).replace(os.sep, '/')
                 files.append(rel)
+    # [2026-12-30 readiness] 根级合规物：精确文件名放行（LICENSE 必带，第三方声明有则带）
+    for name in ROOT_COMPLIANCE:
+        p = os.path.join(root, name)
+        if os.path.isfile(p):
+            files.append(name)
+        elif name == ROOT_COMPLIANCE[0]:
+            problems.append('缺合规物: %s（发行包必须自带许可证）' % name)
     # 黑名单兜底（即使有人误把 docs 放进 Core/ 也会被抓）
     for rel in files:
         top = rel.split('/')[0]
         if top in FORBIDDEN_DIRS:
             problems.append('黑名单目录混入: %s' % rel)
+        if rel in ROOT_COMPLIANCE:
+            continue  # 合规物按全名放行，不参与后缀黑名单
         if rel.lower().endswith(FORBIDDEN_SUFFIX):
             problems.append('非运行文件混入: %s' % rel)
     return sorted(set(files)), problems
@@ -171,12 +187,12 @@ def build(root, out_dir, version, label, toc_check=True):
     write(name + '-SHA256SUMS.txt', '\n'.join(sha_lines) + '\n')
     write(name + '-MD5SUMS.txt', '\n'.join(md5_lines) + '\n')
     write(name + '-MANIFEST.txt',
-          '# HuaGuDuo %s 安装包文件清单（白名单：5 个 TOC + %s）\n'
+          '# HuaGuDuo %s 安装包文件清单（白名单：5 个 TOC + %s + 合规物 %s）\n'
           '# 结构：zip 顶层目录 %s/ → 解压到 Interface/AddOns/ 即安装完成\n'
           '# 文件数 %d，原始字节 %d，zip 字节 %d，zip SHA256 %s\n'
           '# 列：size  md5  sha256  path\n%s\n'
-          % (version, '/'.join(d + '/' for d in RUNTIME_DIRS), ADDON_DIR,
-             len(files), total, os.path.getsize(zip_path), sha256_file(zip_path),
+          % (version, '/'.join(d + '/' for d in RUNTIME_DIRS), '/'.join(ROOT_COMPLIANCE),
+             ADDON_DIR, len(files), total, os.path.getsize(zip_path), sha256_file(zip_path),
              '\n'.join(manifest)))
     write(name + '.zip.sha256', '%s  %s\n' % (sha256_file(zip_path), os.path.basename(zip_path)))
 
@@ -185,6 +201,7 @@ def build(root, out_dir, version, label, toc_check=True):
           % (version, len(files), total, os.path.getsize(zip_path), sha256_file(zip_path)))
     print('  随包音频 %d 个 / %.2f MB（红线 8MB；整包红线 12MB，实际 %.2f MB）'
           % (len(audio), audio_bytes / 1048576.0, os.path.getsize(zip_path) / 1048576.0))
+    print('  合规物 %s' % '/'.join([c for c in ROOT_COMPLIANCE if c in files]))
     print('  清单：%s-{SHA256SUMS,MD5SUMS,MANIFEST}.txt' % name)
     return verify(zip_path, out_dir)
 
@@ -243,9 +260,13 @@ def verify(zip_path, out_dir):
         if diff:
             problems.append('哈希不符: %s' % diff[:5])
         for rel in got:
+            if rel in ROOT_COMPLIANCE:
+                continue  # [2026-12-30 readiness] 合规物按全名放行
             top_dir = rel.split('/')[0]
             if top_dir in FORBIDDEN_DIRS or rel.lower().endswith(FORBIDDEN_SUFFIX):
                 problems.append('包内出现非运行文件: %s' % rel)
+        if ROOT_COMPLIANCE[0] not in got:
+            problems.append('包内缺合规物: %s' % ROOT_COMPLIANCE[0])
         if any(rel.startswith('.git/') for rel in got):
             problems.append('包内出现 .git')
         # [2026-12-29 技能朗读] 包内音频体积/后缀复算（解压后逐文件）
