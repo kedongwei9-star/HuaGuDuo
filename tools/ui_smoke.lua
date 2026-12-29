@@ -1046,6 +1046,49 @@ if band then
 	ok(math.abs(band.slotAlpha(band.mid - 1) - band.alphaAt(band.mid - 1)) < 0.001,
 		"有内容才按距离公式: 两侧槽 alpha = alphaAt(d)")
 	ok(band.slots[band.mid - 1].tex:IsShown() == true, "有内容后贴图重新显示")
+
+	--[2026-12-30 QA 71b7d67: 历史槽三种状态都必须干净——hist=1 但 id=nil / hist=0 / 有内容,
+	-- 且"清历史"入口必须同拍重绘, 不能等下一次 updateDisplay(隐藏/停帧时就是 0.54 残影来源)]
+	local function slotTex(i) local s = band.slots[i]; return s and s.tex end
+	band.current()[band.mid - 1] = { id = nil, tex = "Interface\\Icons\\Spell_Fire_FlameBolt" }
+	band.apply()
+	ok(band.slotAlpha(band.mid - 1) == 0, "hist=1 id=nil: 整槽 alpha=0")
+	ok(slotTex(band.mid - 1) and slotTex(band.mid - 1)._tex == nil
+		and slotTex(band.mid - 1):IsShown() == false, "hist=1 id=nil: 贴图清空并隐藏")
+	band.current()[band.mid - 1] = nil
+	band.apply()
+	ok(band.slotAlpha(band.mid - 1) == 0 and slotTex(band.mid - 1)._tex == nil,
+		"hist=0: 空历史槽 alpha=0 且无贴图")
+	band.current()[band.mid - 1] = { id = 116, tex = "Interface\\Icons\\Spell_Frost_FrostBolt02" }
+	band.apply()
+	ok(math.abs(band.slotAlpha(band.mid - 1) - band.alphaAt(band.mid - 1)) < 0.001
+		and slotTex(band.mid - 1)._tex ~= nil and slotTex(band.mid - 1):IsShown(),
+		"有内容: 历史槽按距离公式 alpha 且贴图可见")
+	-- 清历史入口: 同拍清零, 不依赖下一拍
+	band.resetHistory()
+	ex2.lastSpellID, ex2.lastMacro = 133, nil
+	ui.refreshNow()
+	ex2.lastSpellID = 116
+	ui.refreshNow()
+	ok(band.historyCount() >= 1, "推进后历史槽有内容(hist>=1)")
+	ok(band.slotAlpha(band.mid - 1) > 0, "有历史时左槽 alpha>0(基线)")
+	band.resetHistory()
+	ok(band.historyCount() == 0 and band.chainCount() == 0, "resetHistory 清空历史与后继链")
+	local allClean = true
+	for di = 1, band.total do
+		if band.slotAlpha(di) ~= 0 then allClean = false end
+		local st = slotTex(di)
+		if st and (st:IsShown() or st._tex ~= nil) then allClean = false end
+	end
+	ok(allClean, "resetHistory 同拍把所有槽 alpha=0、贴图清空隐藏(不等下一拍)")
+	-- 隐藏态: 面板不可见时不得保留任何槽 alpha
+	_G.HuaGuDuoPanel:Hide()
+	band.current()[band.mid - 1] = { id = 116, tex = "Interface\\Icons\\Spell_Frost_FrostBolt02" }
+	band.apply()
+	ok(band.slotAlpha(band.mid - 1) == 0, "面板隐藏时 band.apply 不保留槽 alpha(无 0.54 残影)")
+	_G.HuaGuDuoPanel:Show()
+	band.current()[band.mid - 1] = nil
+	band.apply()
 	-- GCD 圈锚在中心槽(创建时 SetPoint 到 mid), 这里断言锚点未被本次修复改动
 	ok(_G.HuaGuDuoCooldown ~= nil and band.mid == 2, "GCD 圈仍在中心槽锚点(中心槽序号不变)")
 end

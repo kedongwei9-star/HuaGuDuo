@@ -758,8 +758,8 @@ resTicker:SetScript("OnUpdate", function(self, dt)
 end)
 resTicker:Show()
 --[2026-11-13 性能: 面板隐藏时停掉资源条ticker, 不再空转OnUpdate; 显示时恢复]
-panel:HookScript("OnShow", function() resTicker:Show() end)
-panel:HookScript("OnHide", function() resTicker:Hide() end)
+panel:HookScript("OnShow", function() resTicker:Show(); if bandRepaint then bandRepaint() end end)
+panel:HookScript("OnHide", function() resTicker:Hide(); if bandHideSlots then bandHideSlots() end end)
 
 --[2026-11-01 高清图标包支持: 客户端自带图标只有64×64, 放大必然模糊; 若本地装了第三方高清图标包
 --(把 Interface\Icons\xxx 同名的 128/256px 贴图放在插件目录), 这里把路径自动映射到高清版本。
@@ -806,6 +806,8 @@ if probeFile(cand) then hdCache[tex] = cand return cand end
 end
 return tex
 end
+--[2026-12-30 信息带重绘/清屏入口: panel 显隐钩子与 bandApply 共用(在 band 段落后回填)]
+local bandRepaint, bandHideSlots
 --[2026-12-29 hideHud: 信息带可见性统一入口. 关闭总开关/关闭技能带/开启 hideHud 三者都只是
 -- 不显示信息带(不占视觉), 推荐计算与按键施放照旧; 用 Hide 而非 alpha 0, 避免残留鼠标命中区]
 local function applyHudVisibility()
@@ -1465,9 +1467,31 @@ end
 return apl._fbHide
 end
 
+--[2026-12-30 QA 71b7d67 修复: 空槽统一清理入口. id/tex 任一为空(含 hist=1 但 id=nil 的
+-- 历史槽)时整槽 alpha=0、贴图置 nil 并隐藏、文本(若有)隐藏, 同时清掉 _id/_target/_alpha,
+-- 不再可能"只清了 id/贴图, frame 的 0.54 alpha 还留着"]
+local function bandClearSlot(f)
+if not f then return end
+f._id = nil
+f._target = nil
+f._alpha = nil
+f:SetAlpha(0)
+if f.tex then
+f.tex:SetAlpha(0)
+f.tex:SetTexture(nil)
+f.tex:Hide()
+end
+end
+bandHideSlots = function()
+for i = 1, HUD_SLOTS do bandClearSlot(slotFrames[i]) end
+end
+
 --[2026-12-29 HUD最小化 信息带刷新: 只在推荐序列变化时重建 band 并逐槽写贴图;
 -- 槽位 frame 恒定, 一次调用内把所有槽位改完(不会出现"中心已换、左右还是空"的中间帧)]
 local function bandApply()
+--[面板不可见时一律清空槽位: 隐藏期间 ticker 停转, 若只在重建时改 alpha, 隐藏/重显之间
+--会保留上一拍的 0.54 残影(QA 读数 BAND hist=1 1:-:0.54)]
+if not panel:IsShown() then bandHideSlots() return end
 for i = 1, HUD_SLOTS do
 local f = slotFrames[i]
 local e = band[i]
@@ -1484,19 +1508,22 @@ f:SetAlpha(f._target)
 f.tex:SetAlpha(1)
 f.tex:Show()
 else
-f._id = nil
-f._target = nil
-f._alpha = nil
---[2026-12-30 修复(51eba78 泰坦实测): 历史槽可能带 tex 但 id=nil(后继链/占位项只给图标不给ID),
--- 原判定只要求 e.tex → 这种空槽会走"有内容"分支拿到 0.54 的整槽 alpha, 视觉上留一块半透明残影.
--- 现在"id+icon 都存在"才算有内容, 否则按空槽处理: 整槽 alpha=0 并清掉上一拍的贴图/文本]
-f:SetAlpha(0)
-if f.tex then
-f.tex:SetTexture(nil)
-f.tex:Hide()
+--[2026-12-30 判定: "id+icon 都存在"才算有内容; 空槽走统一清理(整槽 alpha=0 + 清贴图)]
+bandClearSlot(f)
 end
 end
 end
+bandRepaint = function() bandApply() end
+--[清历史/后继链并同拍重绘: 脱战/换目标/切专精共用. 原来只清表、等下一拍 updateDisplay,
+-- 面板隐藏或停帧时左槽会一直保持上一拍的 0.54 alpha——QA 现场残留就出在这条路径]
+local function bandResetHistory()
+hist = {}
+chain = {}
+chainAt = 0
+lastDisp.id = -1
+lastDisp.tex = nil
+for i = 1, HUD_SLOTS do band[i] = nil end
+bandApply()
 end
 --[对外只读导出: 冒烟门禁据此校验槽位顺序/中心alpha=1/两侧递减/最外接近0]
 UI.hudBand = {
@@ -1507,6 +1534,7 @@ apply = bandApply,
 --[整槽 alpha 现值(读框架本身), 冒烟据此断言"中心1.0/两侧递减/最外接近0"]
 slotAlpha = function(i) return slotFrames[i] and slotFrames[i]:GetAlpha() or nil end,
 current = function() return band end,
+resetHistory = bandResetHistory,
 historyCount = function() return #hist end,
 chainCount = function() return #chain end,
 }
@@ -1560,13 +1588,9 @@ end,
 -- 并强制下一拍按新场景整条重建, 不把上一目标的技能当成"已释放"继续显示
 HM.onScene(function(kinds)
 if kinds.combat or kinds.target then
-hist = {}
-chain = {}
-chainAt = 0
---[同时把上一拍的显示缓存作废(tex 置空): 只置 id=-1 会让下一拍把"已作废的上一技能"
--- 当成已释放推进历史槽, 等于把旧目标的技能留在左槽, 与"不留残余"相反]
-lastDisp.id = -1
-lastDisp.tex = nil
+--[2026-12-30 统一走 bandResetHistory: 清历史/后继链的同时同拍重绘, 左槽立刻 alpha=0,
+-- 不再依赖下一拍 updateDisplay(隐藏/停帧时那正是残留 0.54 的来源)]
+bandResetHistory()
 end
 end)
 end
@@ -1589,9 +1613,8 @@ local aplCur = HuaGuDuo.APL
 local aplKey = aplCur and aplCur.key or nil
 if lastDisp.aplKey ~= aplKey then
 lastDisp.aplKey = aplKey
-hist = {}
-chain = {}
-lastDisp.id = -1
+--[2026-12-30 切专精同样同拍清理, 避免旧专精历史槽残留半透明 alpha]
+bandResetHistory()
 end
 local spellID, macro = Executor.getLastSpell()
 --[2026-11-04 隐藏普攻兜底: 推荐为6603或猎人NOOP(9999990, /stopmacro)时
