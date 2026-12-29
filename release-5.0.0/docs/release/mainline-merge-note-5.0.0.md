@@ -47,17 +47,23 @@ sha256sum /tmp/post-merge/HuaGuDuo-5.0.0.zip   # 仍须是 e417c5de…bf39509c
 > 若主线后续重写了 `m5-rollback-drill.md` 的 §2.4/§4，补丁可能冲突；冲突时保留主线措辞，
 > 只把"三端无回滚包"这一节与哈希沿革表并进去即可——这两项是**用户可感知**的对外口径，不能丢。
 
-## 4. Tag 现状（发布前必须解决）
+## 4. Ref 现状（已按 refs-only bundle 核对，无需补建 tag）
 
-| 事实 | 值 |
-| --- | --- |
-| 正式包代码基线 | `ff58b02` |
-| 现 `v5.0.0`（annotated） | tag 对象 `6e82ed4` → commit `51eba78`（`ff58b02` 的祖先，早于 M6 HUD 修复） |
-| 口述的 `c857f2b` | **在 bundle / 交接件中不存在**（`git cat-file -t c857f2b` 报 Not a valid object） |
-| 结论 | **目前没有任何 tag 指向正式包** |
+refs bundle：`huaguduo-5.0.0-refs.bundle`，13 261 522 字节，
+SHA256 `5087518003c5b0f068423fb333684514058c19fd9d89591d4565d5b880e17732`，`git bundle verify` 通过。
 
-发布前需要在有凭据的环境里建立指向 `ff58b02` 的 tag（新打或移动 `v5.0.0`），否则包与 tag 无法互证。
-本任务按指示**未创建、未移动任何 tag**。
+| ref | 指向 | 说明 |
+| --- | --- | --- |
+| `refs/heads/main` | `ff58b02` | 与正式包同点（91 提交） |
+| `refs/heads/refactor/unified` | `ff58b02` | 与 `main` 同点 |
+| `refs/tags/v5.0.0` | annotated `c857f2b` ➜ `ff58b02` | `cat-file -t` = `tag`，`v5.0.0^{}` = `ff58b02` |
+
+**更正**：前一轮记录的 `v5.0.0 = 6e82ed4 → 51eba78` 与 `origin/main = 56086c3` 都来自**定版前的旧 bundle**
+（前者是旧 tag，后者是未推送的远端跟踪引用），登记已更正，结论不影响正式包 —— 从 `ff58b02` 重打包
+仍为 `e417c5de…bf39509c`。
+
+发布动作因此只剩**推送三个 ref**（`main`、`refactor/unified`、`v5.0.0`），不需要新打或移动 tag。
+推送需远端凭据，本任务无凭据，未执行，已记账于 HANDOFF 发布台账。
 
 ## 5. 交给主线清理的两项（发布运维不改）
 
@@ -69,5 +75,5 @@ sha256sum /tmp/post-merge/HuaGuDuo-5.0.0.zip   # 仍须是 e417c5de…bf39509c
 ## 6. 边界
 
 - 合并不等于发布：仍需三端实机 + 战斗面签字。
-- 发布运维不改业务代码、不打 tag、不推远端（无凭据）。
+- 发布运维不改业务代码、不推送 refs（无凭据）；tag 已就位，不需要重打。
 - 合规红线不变：**`LICENSE` 必须随包**，不接受外置方案。

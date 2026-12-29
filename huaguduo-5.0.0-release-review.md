@@ -429,16 +429,26 @@ python3 tools/package.py --out /tmp/post-merge
 | 音频 | 4851 | 4851 个 mp3 | 通过 |
 | **可复现性** | 由 `ff58b02` 产出 | 从 `ff58b02` 重打包，得到**同尺寸同 sha256** | **通过（包确由该提交产出）** |
 
-### 10.2 代码与 tag（两处与口述不一致，未擅自改动）
+### 10.2 代码与 tag（已按 refs-only bundle 复核，登记已更正）
 
-| 项 | 口述 | 实测（bundle `HuaGuDuo-refactor-unified-integrated.bundle` + 交接 `HEAD.txt`） | 判定 |
-| --- | --- | --- | --- |
-| `refactor/unified` | `ff58b02`，91 提交 | `ff58b0211c3aabd2fcdc9646c80738221ff08d12`，`git rev-list --count` = **91** | 一致 |
-| `main` | = `refactor/unified` = `ff58b02` | `origin/main` = **`56086c3`**（4.9.0 骨架提交），本地无 `main` 分支 | **不一致** |
-| annotated `v5.0.0` | `c857f2b` → `ff58b02` | tag 对象 **`6e82ed4`** → commit **`51eba78`**（`ff58b02` 的祖先）；**`c857f2b` 不存在**（`git cat-file -t` 报 Not a valid object）；交接件原文亦为"`v5.0.0` 标签仍为 `6e82ed4`，未移动" | **不一致** |
+前一轮用的是**定版前的旧 bundle**，据此写下的两处"不一致"已作废，现按新 refs bundle 登记：
 
-**影响**：正式包确实由 `ff58b02` 产出，但**当前没有任何 tag 指向 `ff58b02`**，"包 ↔ tag"无法互证。
-已写入 `release-notes-5.0.0.md` §3.1 与 §8 检查项；按指示未创建、未移动任何 tag，需在有凭据的环境里补建。
+| ref | 指向 | 核对方式 |
+| --- | --- | --- |
+| `refs/heads/main` | `ff58b02` | `git bundle list-heads` |
+| `refs/heads/refactor/unified` | `ff58b02` | 同上，与 `main` 同点 |
+| `refs/tags/v5.0.0` | annotated **`c857f2b`** ➜ `ff58b02` | `cat-file -t` = `tag`；`v5.0.0^{}` = `ff58b02` |
+| 提交数 | 91 | `git rev-list --count ff58b02` |
+| 可复现性 | 从该树重打包 = `e417c5de…bf39509c` | 与正式包逐字节同哈希 |
+
+refs bundle：**13 261 522 字节**，SHA256 `5087518003c5b0f068423fb333684514058c19fd9d89591d4565d5b880e17732`，`git bundle verify` 通过。
+
+| 前一轮记录 | 更正 |
+| --- | --- |
+| `origin/main = 56086c3`，"main 不等于 ff58b02" | `56086c3` 是**未推送的远端跟踪引用**，非本地 `main`；现 `main` = `ff58b02` |
+| `v5.0.0 = 6e82ed4 → 51eba78`，"c857f2b 不存在" | `6e82ed4 → 51eba78` 是**定版前旧 tag**；定版后已重打为 `c857f2b` ➜ `ff58b02` |
+
+**结论：tag 已指向正式包基线，包与 tag 可互证，发布前不需要补建或移动 tag；发布动作只剩推送三个 ref。**
 
 ### 10.3 补丁状态变更
 
@@ -465,7 +475,7 @@ python3 tools/package.py --out /tmp/post-merge
 | 项 | 内容 |
 | --- | --- |
 | 放行条件 | **熊猫人 / 燃烧远征 / 经典旧世三端实机** + **战斗面**签字（泰坦端已由 QA 验收） |
-| 待办（本任务无凭据） | 建立指向 `ff58b02` 的 tag；推送分支与 tag（已记入 HANDOFF，不尝试推送） |
+| 待办（本任务无凭据） | 推送三个 ref：`main`、`refactor/unified`、`v5.0.0`（tag 已就位，不需重打）；已记入 HANDOFF 发布台账，未尝试推送 |
 | 禁止动作 | 发布、打/移动 tag、分发任一作废包 |
 | 门禁 | 离线 12 组 `rc=0`；门禁 #8（Node 静态 API）仍是**跳过不是通过** |
 

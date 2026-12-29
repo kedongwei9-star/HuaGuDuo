@@ -1,4 +1,4 @@
-From 1aaa09b6747d700e8f2bceb2decf797c35bd5a70 Mon Sep 17 00:00:00 2001
+From 7b253f0b408086fe49fdcc504cfaab01fb2032c7 Mon Sep 17 00:00:00 2001
 From: =?UTF-8?q?=E5=8F=91=E5=B8=83=E8=BF=90=E7=BB=B4?=
  <release@huaguduo.local>
 Date: Wed, 30 Dec 2026 05:40:46 +0800
@@ -10,22 +10,26 @@ MIME-Version: 1.0
 Content-Type: text/plain; charset=UTF-8
 Content-Transfer-Encoding: 8bit
 
-- 新增 docs/release/release-notes-5.0.0.md：正式包 5005 文件 / 8 717 112 字节 /
-  sha256 e417c5de…bf39509c，基线 ff58b02（91 提交），与 QA 签字件同包未重打；
-  §9 发布登记含作废登记（a976ab37 / f780d779 / 5d670ee4 / 64ed5cf5）与挂起口径。
-- 新增 docs/release/mainline-merge-note-5.0.0.md：说明 0001 补丁（基线 ca6e745）
-  已被主线等价实现吸收、不再应用；0002（基线 ff58b02）承载登记与三端回滚。
-- m5-rollback-drill.md：§2.5 补包哈希沿革（旧引用 5d670ee4… 已过期）；
-  §3.3 新增 Vanilla/TBC/Mists 回滚方案（无旧版可退，只能删 flavor TOC 或卸载，
-  禁止使用 4.9.0 单端回滚包）；§4 结论补一行。
+- 新增 docs/release/release-notes-5.0.0.md：正式包 5005 文件 / 11 602 326 字节原始 /
+  8 717 112 字节 zip / sha256 e417c5de…bf39509c，基线 ff58b02（91 提交），
+  与 QA 签字件同包未重打；§3 按 refs-only bundle 登记 main=refactor/unified=ff58b02、
+  v5.0.0=annotated c857f2b→ff58b02；§9 发布登记含作废登记与挂起口径。
+- 新增 docs/release/mainline-merge-note-5.0.0.md：0001（基线 ca6e745）已被主线等价实现
+  吸收、不再应用；0002（基线 ff58b02）承载登记与三端回滚；§4 记录 ref 现状与更正。
+- m5-rollback-drill.md：§2.5 包哈希沿革（旧引用 5d670ee4… 过期）；§3.3 新增
+  Vanilla/TBC/Mists 回滚方案（无旧版可退，只能删 flavor TOC 或卸载，禁装 4.9.0 单端包）；
+  §4 结论补一行。
+
+更正前一轮基于旧 bundle 的两条判断：v5.0.0=6e82ed4→51eba78 为定版前旧 tag，
+origin/main=56086c3 为未推送的远端跟踪引用。现 tag 已指向 ff58b02，发布只需推送三个 ref。
 
 文档不进安装包，业务代码零改动；重打包 sha256 仍为 e417c5de…bf39509c。
-未发布、未打/移动 tag。
+未发布、未推送。
 ---
- docs/release/m5-rollback-drill.md         |  37 +++++-
- docs/release/mainline-merge-note-5.0.0.md |  73 +++++++++++
- docs/release/release-notes-5.0.0.md       | 152 ++++++++++++++++++++++
- 3 files changed, 260 insertions(+), 2 deletions(-)
+ docs/release/m5-rollback-drill.md         |  37 ++++-
+ docs/release/mainline-merge-note-5.0.0.md |  79 +++++++++++
+ docs/release/release-notes-5.0.0.md       | 158 ++++++++++++++++++++++
+ 3 files changed, 272 insertions(+), 2 deletions(-)
  create mode 100644 docs/release/mainline-merge-note-5.0.0.md
  create mode 100644 docs/release/release-notes-5.0.0.md
 
@@ -96,10 +100,10 @@ index 59bfce3..6f41a88 100644
  
 diff --git a/docs/release/mainline-merge-note-5.0.0.md b/docs/release/mainline-merge-note-5.0.0.md
 new file mode 100644
-index 0000000..5a4c0f8
+index 0000000..2d52824
 --- /dev/null
 +++ b/docs/release/mainline-merge-note-5.0.0.md
-@@ -0,0 +1,73 @@
+@@ -0,0 +1,79 @@
 +# 主线合并说明：5.0.0 发布登记与三端回滚（基线 `ff58b02`）
 +
 +> 收件人：主线开发 / 架构师
@@ -149,17 +153,23 @@ index 0000000..5a4c0f8
 +> 若主线后续重写了 `m5-rollback-drill.md` 的 §2.4/§4，补丁可能冲突；冲突时保留主线措辞，
 +> 只把"三端无回滚包"这一节与哈希沿革表并进去即可——这两项是**用户可感知**的对外口径，不能丢。
 +
-+## 4. Tag 现状（发布前必须解决）
++## 4. Ref 现状（已按 refs-only bundle 核对，无需补建 tag）
 +
-+| 事实 | 值 |
-+| --- | --- |
-+| 正式包代码基线 | `ff58b02` |
-+| 现 `v5.0.0`（annotated） | tag 对象 `6e82ed4` → commit `51eba78`（`ff58b02` 的祖先，早于 M6 HUD 修复） |
-+| 口述的 `c857f2b` | **在 bundle / 交接件中不存在**（`git cat-file -t c857f2b` 报 Not a valid object） |
-+| 结论 | **目前没有任何 tag 指向正式包** |
++refs bundle：`huaguduo-5.0.0-refs.bundle`，13 261 522 字节，
++SHA256 `5087518003c5b0f068423fb333684514058c19fd9d89591d4565d5b880e17732`，`git bundle verify` 通过。
 +
-+发布前需要在有凭据的环境里建立指向 `ff58b02` 的 tag（新打或移动 `v5.0.0`），否则包与 tag 无法互证。
-+本任务按指示**未创建、未移动任何 tag**。
++| ref | 指向 | 说明 |
++| --- | --- | --- |
++| `refs/heads/main` | `ff58b02` | 与正式包同点（91 提交） |
++| `refs/heads/refactor/unified` | `ff58b02` | 与 `main` 同点 |
++| `refs/tags/v5.0.0` | annotated `c857f2b` ➜ `ff58b02` | `cat-file -t` = `tag`，`v5.0.0^{}` = `ff58b02` |
++
++**更正**：前一轮记录的 `v5.0.0 = 6e82ed4 → 51eba78` 与 `origin/main = 56086c3` 都来自**定版前的旧 bundle**
++（前者是旧 tag，后者是未推送的远端跟踪引用），登记已更正，结论不影响正式包 —— 从 `ff58b02` 重打包
++仍为 `e417c5de…bf39509c`。
++
++发布动作因此只剩**推送三个 ref**（`main`、`refactor/unified`、`v5.0.0`），不需要新打或移动 tag。
++推送需远端凭据，本任务无凭据，未执行，已记账于 HANDOFF 发布台账。
 +
 +## 5. 交给主线清理的两项（发布运维不改）
 +
@@ -171,14 +181,14 @@ index 0000000..5a4c0f8
 +## 6. 边界
 +
 +- 合并不等于发布：仍需三端实机 + 战斗面签字。
-+- 发布运维不改业务代码、不打 tag、不推远端（无凭据）。
++- 发布运维不改业务代码、不推送 refs（无凭据）；tag 已就位，不需要重打。
 +- 合规红线不变：**`LICENSE` 必须随包**，不接受外置方案。
 diff --git a/docs/release/release-notes-5.0.0.md b/docs/release/release-notes-5.0.0.md
 new file mode 100644
-index 0000000..b61eb8b
+index 0000000..fa13640
 --- /dev/null
 +++ b/docs/release/release-notes-5.0.0.md
-@@ -0,0 +1,152 @@
+@@ -0,0 +1,158 @@
 +# HuaGuDuo 5.0.0 发布说明与发布登记（发布前版）
 +
 +> 状态：**挂起**。等 **熊猫人 / 燃烧远征 / 经典旧世三端实机** 与 **战斗面**（实战循环）验收签字。
@@ -220,22 +230,28 @@ index 0000000..b61eb8b
 +
 +## 3. Tag 与远端（按实测记录）
 +
-+| 项 | 实测 | 说明 |
++| 项 | 实测（refs-only bundle `huaguduo-5.0.0-refs.bundle`） | 说明 |
 +| --- | --- | --- |
-+| `refactor/unified` | `ff58b02` | 91 提交，与正式包对应 |
-+| `origin/main` | `56086c3` | **不等于** `ff58b02`（见 §3.1） |
-+| `v5.0.0`（annotated） | tag 对象 `6e82ed4` → commit `51eba78` | 是 `ff58b02` 的**祖先**，早于 M6 HUD 修复 |
-+| 远端推送 | 未执行，本机无远端凭据 | 记账见 HANDOFF |
++| `refs/heads/main` | `ff58b02` | 91 提交，与正式包一致 |
++| `refs/heads/refactor/unified` | `ff58b02` | 与 `main` 同点 |
++| `refs/tags/v5.0.0` | annotated **`c857f2b`** ➜ commit **`ff58b02`** | `git cat-file -t v5.0.0` = `tag`，`v5.0.0^{}` = `ff58b02` |
++| 远端推送 | 未执行（本机无远端凭据） | 记账见 HANDOFF 发布台账 |
 +
-+### 3.1 与口述不一致的两处（需确认，不擅自改动）
++refs bundle 身份：**13 261 522 字节**，
++SHA256 `5087518003c5b0f068423fb333684514058c19fd9d89591d4565d5b880e17732`，`git bundle verify` 通过。
 +
-+1. **`main` 并未等于 `refactor/unified`**：bundle 内 `origin/main` = `56086c3`（4.9.0 骨架提交），
-+   `refactor/unified` = `ff58b02`。若两者应一致，需要在有凭据的环境里推平或合并，本任务无权也不做。
-+2. **不存在 `c857f2b`**：bundle 与交接件中均查无此对象；`v5.0.0` 仍是 `6e82ed4 → 51eba78`，
-+   交接件原文亦为"**`v5.0.0` 标签仍为 `6e82ed4`，未移动**"。
++### 3.1 前一轮两处"不一致"已澄清（登记更正）
 +
-+**因此：正式包虽由 `ff58b02` 产出，但当前没有任何 tag 指向 `ff58b02`。** 发布前必须显式建立该指向
-+（新打或移动 `v5.0.0`），否则"包 ↔ tag"无法互证。本任务按指示**不创建、不移动任何 tag**。
++前一轮依据的是定版前的旧 bundle（`HuaGuDuo-refactor-unified-integrated.bundle`），结论作废：
++
++| 前一轮记录 | 实际 | 处置 |
++| --- | --- | --- |
++| "`origin/main` = `56086c3`，`main` 不等于 `ff58b02`" | `56086c3` 是**定版前未推送的远端跟踪引用**，不是本地 `main`；现 `refs/heads/main` = `ff58b02` | 登记更正为 `main = ff58b02` |
++| "`v5.0.0` = `6e82ed4 → 51eba78`，`c857f2b` 不存在" | `6e82ed4 → 51eba78` 是**定版前的旧 tag**；定版后已重打为 annotated `c857f2b` ➜ `ff58b02` | 登记更正为 `v5.0.0 = c857f2b → ff58b02` |
++
++**结论：tag 已指向正式包基线 `ff58b02`，"包 ↔ tag"可互证，发布前不需要补建或移动 tag。**
++发布动作只剩推送三个 ref：`main`、`refactor/unified`、`v5.0.0`（待三端 + 战斗面签字后执行）。
++
 +
 +## 4. 门禁与签字口径（诚实表述）
 +
@@ -287,8 +303,8 @@ index 0000000..b61eb8b
 +- [ ] 重打包 `sha256sum` = `e417c5de…bf39509c`（或直接发 QA 签字件，不重打）
 +- [ ] `python3 tools/package.py --verify` / `check_toc` / `check_voice` 通过
 +- [ ] 包内有 `LICENSE`、`THIRD_PARTY_NOTICES.md`、`Libs/LibCustomGlow-1.0/LICENSE`
-+- [ ] **建立指向 `ff58b02` 的 tag**（当前无 tag 指向正式包，见 §3.1）
-+- [ ] 推送分支与 tag（需远端凭据；当前无）
++- [ ] 核对 refs：`refs/heads/main` = `refs/heads/refactor/unified` = `ff58b02`，`v5.0.0` = annotated `c857f2b` ➜ `ff58b02`
++- [ ] 推送三个 ref：`main`、`refactor/unified`、`v5.0.0`（tag 已就位，**不需要重打**；需远端凭据，当前无）
 +- [ ] 发布文案如实标注：门禁 #8 未执行、三端无回滚包
 +- [ ] 回滚值班就绪（§6）
 +
@@ -328,9 +344,9 @@ index 0000000..b61eb8b
 +| 项 | 内容 |
 +| --- | --- |
 +| 挂起原因 | 熊猫人 / 远征 / 经典旧世三端实机未签；战斗面未签 |
-+| 放行条件 | 三端 + 战斗面签字 → §8 清单全绿 → 建立指向 `ff58b02` 的 tag → 有凭据后推送 → 公示 §9.1 哈希 |
++| 放行条件 | 三端 + 战斗面签字 → §8 清单全绿 → 核对 refs（`main`=`refactor/unified`=`ff58b02`、`v5.0.0`=`c857f2b`）→ 有凭据后推送这三个 ref → 公示 §9.1 哈希 |
 +| 挂起期间允许 | 合并补丁到主线、继续修业务、跑离线门禁 |
-+| 挂起期间禁止 | 对外分发任一包、建/移动 tag、引用作废包哈希 |
++| 挂起期间禁止 | 对外分发任一包、推送 refs、引用作废包哈希 |
 -- 
 2.47.3
 

@@ -39,22 +39,28 @@ sha256sum dist/HuaGuDuo-5.0.0.zip        # 必须是 e417c5de…bf39509c
 
 ## 3. Tag 与远端（按实测记录）
 
-| 项 | 实测 | 说明 |
+| 项 | 实测（refs-only bundle `huaguduo-5.0.0-refs.bundle`） | 说明 |
 | --- | --- | --- |
-| `refactor/unified` | `ff58b02` | 91 提交，与正式包对应 |
-| `origin/main` | `56086c3` | **不等于** `ff58b02`（见 §3.1） |
-| `v5.0.0`（annotated） | tag 对象 `6e82ed4` → commit `51eba78` | 是 `ff58b02` 的**祖先**，早于 M6 HUD 修复 |
-| 远端推送 | 未执行，本机无远端凭据 | 记账见 HANDOFF |
+| `refs/heads/main` | `ff58b02` | 91 提交，与正式包一致 |
+| `refs/heads/refactor/unified` | `ff58b02` | 与 `main` 同点 |
+| `refs/tags/v5.0.0` | annotated **`c857f2b`** ➜ commit **`ff58b02`** | `git cat-file -t v5.0.0` = `tag`，`v5.0.0^{}` = `ff58b02` |
+| 远端推送 | 未执行（本机无远端凭据） | 记账见 HANDOFF 发布台账 |
 
-### 3.1 与口述不一致的两处（需确认，不擅自改动）
+refs bundle 身份：**13 261 522 字节**，
+SHA256 `5087518003c5b0f068423fb333684514058c19fd9d89591d4565d5b880e17732`，`git bundle verify` 通过。
 
-1. **`main` 并未等于 `refactor/unified`**：bundle 内 `origin/main` = `56086c3`（4.9.0 骨架提交），
-   `refactor/unified` = `ff58b02`。若两者应一致，需要在有凭据的环境里推平或合并，本任务无权也不做。
-2. **不存在 `c857f2b`**：bundle 与交接件中均查无此对象；`v5.0.0` 仍是 `6e82ed4 → 51eba78`，
-   交接件原文亦为"**`v5.0.0` 标签仍为 `6e82ed4`，未移动**"。
+### 3.1 前一轮两处"不一致"已澄清（登记更正）
 
-**因此：正式包虽由 `ff58b02` 产出，但当前没有任何 tag 指向 `ff58b02`。** 发布前必须显式建立该指向
-（新打或移动 `v5.0.0`），否则"包 ↔ tag"无法互证。本任务按指示**不创建、不移动任何 tag**。
+前一轮依据的是定版前的旧 bundle（`HuaGuDuo-refactor-unified-integrated.bundle`），结论作废：
+
+| 前一轮记录 | 实际 | 处置 |
+| --- | --- | --- |
+| "`origin/main` = `56086c3`，`main` 不等于 `ff58b02`" | `56086c3` 是**定版前未推送的远端跟踪引用**，不是本地 `main`；现 `refs/heads/main` = `ff58b02` | 登记更正为 `main = ff58b02` |
+| "`v5.0.0` = `6e82ed4 → 51eba78`，`c857f2b` 不存在" | `6e82ed4 → 51eba78` 是**定版前的旧 tag**；定版后已重打为 annotated `c857f2b` ➜ `ff58b02` | 登记更正为 `v5.0.0 = c857f2b → ff58b02` |
+
+**结论：tag 已指向正式包基线 `ff58b02`，"包 ↔ tag"可互证，发布前不需要补建或移动 tag。**
+发布动作只剩推送三个 ref：`main`、`refactor/unified`、`v5.0.0`（待三端 + 战斗面签字后执行）。
+
 
 ## 4. 门禁与签字口径（诚实表述）
 
@@ -106,8 +112,8 @@ sha256sum dist/HuaGuDuo-5.0.0.zip        # 必须是 e417c5de…bf39509c
 - [ ] 重打包 `sha256sum` = `e417c5de…bf39509c`（或直接发 QA 签字件，不重打）
 - [ ] `python3 tools/package.py --verify` / `check_toc` / `check_voice` 通过
 - [ ] 包内有 `LICENSE`、`THIRD_PARTY_NOTICES.md`、`Libs/LibCustomGlow-1.0/LICENSE`
-- [ ] **建立指向 `ff58b02` 的 tag**（当前无 tag 指向正式包，见 §3.1）
-- [ ] 推送分支与 tag（需远端凭据；当前无）
+- [ ] 核对 refs：`refs/heads/main` = `refs/heads/refactor/unified` = `ff58b02`，`v5.0.0` = annotated `c857f2b` ➜ `ff58b02`
+- [ ] 推送三个 ref：`main`、`refactor/unified`、`v5.0.0`（tag 已就位，**不需要重打**；需远端凭据，当前无）
 - [ ] 发布文案如实标注：门禁 #8 未执行、三端无回滚包
 - [ ] 回滚值班就绪（§6）
 
@@ -147,6 +153,6 @@ sha256sum dist/HuaGuDuo-5.0.0.zip        # 必须是 e417c5de…bf39509c
 | 项 | 内容 |
 | --- | --- |
 | 挂起原因 | 熊猫人 / 远征 / 经典旧世三端实机未签；战斗面未签 |
-| 放行条件 | 三端 + 战斗面签字 → §8 清单全绿 → 建立指向 `ff58b02` 的 tag → 有凭据后推送 → 公示 §9.1 哈希 |
+| 放行条件 | 三端 + 战斗面签字 → §8 清单全绿 → 核对 refs（`main`=`refactor/unified`=`ff58b02`、`v5.0.0`=`c857f2b`）→ 有凭据后推送这三个 ref → 公示 §9.1 哈希 |
 | 挂起期间允许 | 合并补丁到主线、继续修业务、跑离线门禁 |
-| 挂起期间禁止 | 对外分发任一包、建/移动 tag、引用作废包哈希 |
+| 挂起期间禁止 | 对外分发任一包、推送 refs、引用作废包哈希 |
