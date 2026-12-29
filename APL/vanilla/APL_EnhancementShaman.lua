@@ -100,7 +100,13 @@ local function APLCallback_Enh()
 
     for i = 1, 1 do
         -- 1. 爆发：嗜血 CD 就绪（团队开怪/爆发窗口）
-        if config.autoBurst and cd(SpellId.Bloodlust) <= win then
+        --[2026-12-30 APL审计: 嗜血2825 在香草标准 Era 客户端不存在(文件头也写明"仅作展示行"),
+        -- 未学法术的 GetSpellCooldown 恒返回 0 → 原条件恒真 → 每拍都返 9000001;
+        -- 而 Executor.macroCastable 见 /cqs 首行就判"必定可施放", 整条增强循环被这个放不出的宏顶死
+        -- (审计 trace: 18 场景里 17 拍返 9000001). 补 isSpellKnown 门: SoD 等确有嗜血的客户端保持原行为,
+        -- 标准 Era 自动跳过, 回到正常循环.]
+        if config.autoBurst and Engine.isSpellKnown(SpellId.Bloodlust)
+            and cd(SpellId.Bloodlust) <= win then
             NextSpellID = 9000001
             break
         end

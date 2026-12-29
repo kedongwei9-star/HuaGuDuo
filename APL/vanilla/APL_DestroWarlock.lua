@@ -109,7 +109,10 @@ local function APLCallback_Destro()
 
     for i = 1, 1 do
         -- 爆发窗：灵魂之火 CD 就绪 -> 走爆发宏(灵魂之火+种族/药水/饰品)
-        if config.autoBurst and cd(SpellId.SoulFire) <= win then
+        --[2026-12-30 APL审计: 灵魂之火为48级训练师技能, 低等级/未学时 GetSpellCooldown 恒 0
+        -- → 条件恒真 → 每拍返 9000001 顶死循环. 补 isSpellKnown 门(满级角色行为不变).]
+        if config.autoBurst and Engine.isSpellKnown(SpellId.SoulFire)
+            and cd(SpellId.SoulFire) <= win then
             NextSpellID = 9000001
             break
         end

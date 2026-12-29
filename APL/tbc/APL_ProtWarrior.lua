@@ -12,6 +12,8 @@ local HuaGuDuo = HuaGuDuo
 if HuaGuDuo.APL_ProtWarrior then return HuaGuDuo.APL_ProtWarrior end
 
 local Engine = HuaGuDuo.Engine
+local rangeGuard = (HuaGuDuo.APLUtil and HuaGuDuo.APLUtil.rangeGuard) or function(f) return f end
+--[2026-12-30 射程门: 目标超距时不推荐按不出来的技能(降级 6603), 见 APL/HGD_APLUtil.lua rangeGuard]
 
 local config = {
 	autoBurst = true,
@@ -169,7 +171,7 @@ end
 HuaGuDuo.APL_ProtWarrior = {
 	enabled = true,
 	ActionList = ActionList,
-	Callback = APLCallback,
+	Callback = rangeGuard(APLCallback),
 	Name = "防护战士(TBC威胁循环)",
 	config = config,
 	Specials = { { 9000001, "防护爆发(饰品/药水)", "auto" } },

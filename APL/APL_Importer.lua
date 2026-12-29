@@ -395,6 +395,15 @@ local function buildSandbox(vfMode)
 		return fake
 	end
 	env.CreateFrame = fakeCreateFrame
+	--[2026-12-30 APL导入修复: 111/111 内置 APL 第 2 行都是 setfenv(1, HuaGuDuo.APLEnv.X),
+	-- 而 SANDBOX_DENY 把 setfenv/getfenv 屏蔽成 nil → 把内置 APL 原文当自定义导入必报
+	-- "attempt to call a nil value (global 'setfenv')". 这里给 no-op 版本: 保持沙箱环境
+	-- (切到真 _G/APLEnv 会丢隔离), 返回口径与真 API 一致]
+	env.setfenv = function(target, newenv)
+		if type(target) == "function" then return target end
+		return nil
+	end
+	env.getfenv = function() return env end
 	--[2026-10-14 外部APL导入: 导入APL沙箱内Engine.getRange替换为VF兼容口径, 其余方法透传真实Engine.
 	-- 2026-10-16: getSpellCD/getItemCD同样覆盖为VF口径垫片——部分世代/解码器导出的APL直接调用
 	-- Engine.getSpellCD/Engine.getItemCD(语料tools/out分支f054-f100即此形态, 如f054暗牧爆发块、
@@ -593,8 +602,238 @@ local function isVFStyleText(code)
 	return false
 end
 
+-- ============================================================
+-- [契约 §1 / §2.2 / §3 / §6] 声明式 Nodes + 条件表达式 + 版本字段（导入链路）
+-- 兼容读取原则（为什么这样做）:
+--   1) 现行导入格式是"命令式 Callback + 位置数组 ActionList"，也是 111 个内置 APL 与
+--      全部存量导入数据的形态，优先级最高：只要导入体同时给出 Callback 与 ActionList，
+--      就完全走原路径，不读 Nodes（保证存量导入行为零变化）。
+--   2) 只在缺 Callback 或 ActionList 时，才按契约把 Nodes 编译成"运行时唯一形态"
+--      (ActionList 位置数组 + 合成 Callback)，产物与内置 APL 完全等价。
+--   3) §2.2 命名表节点 → §2.1 位置数组：id/kind/name/icon 落位，condition 编译成闭包
+--      单独保存（位置数组第 5 位留给 Executor 未来扩展，不塞函数）。
+--   4) §6 版本字段：schemaVersion 主版本 ≠ 1 拒绝（APL_ERR_VERSION）；minAddonVersion
+--      高于当前插件版本拒绝；gameVersion 不匹配只记警告；未知节点字段忽略并警告。
+-- ============================================================
+local SCHEMA_MAJOR = 1
+-- §3.2 白名单：引擎查询（Engine.<name>）
+local COND_ENGINE_FN = {
+	getSpellCD = true, getBuff = true, getDebuff = true, targetHpPct = true, manaPct = true,
+	powerRegen = true, getRange = true, isMoving = true, inEncounter = true, inBossFight = true,
+	getHastePercent = true, getGearScore = true, isKnownSpell = true,
+}
+-- §3.2 白名单：本地包装（裸调用）
+local COND_WRAPPER = {
+	hasBuff = true, hasDebuff = true, buffRemain = true, debuffRemain = true, cd = true, stacks = true,
+}
+-- §3.2 白名单：只读常量 + Lua 关键字
+local COND_CONST = { MAX_COMBO_POINTS = true, MAX_POWER = true }
+local COND_KEYWORD = {
+	["and"] = true, ["or"] = true, ["not"] = true, ["nil"] = true, ["true"] = true, ["false"] = true,
+}
+
+local function engineRef()
+	return HuaGuDuo.Engine or {}
+end
+
+-- 条件表达式求值环境：只放白名单，其他任何名字在编译期被判为未知符号，运行期访问也直接报错
+local function condEnv()
+	local E = engineRef()
+	local env = {
+		Engine = E,
+		MAX_COMBO_POINTS = MAX_COMBO_POINTS or 5,
+		MAX_POWER = MAX_POWER,
+		hasBuff = function(id) return (tonumber(E.getBuff and E.getBuff("player", id)) or 0) > 0 end,
+		hasDebuff = function(id) return (tonumber(E.getDebuff and E.getDebuff("target", id)) or 0) > 0 end,
+		buffRemain = function(id) return tonumber(E.getBuff and E.getBuff("player", id)) or 0 end,
+		debuffRemain = function(id) return tonumber(E.getDebuff and E.getDebuff("target", id)) or 0 end,
+		cd = function(id) return tonumber(E.getSpellCD and E.getSpellCD(id)) or 0 end,
+		stacks = function(id)
+			local _, n = E.getBuff and E.getBuff("player", id)
+			return tonumber(n) or 0
+		end,
+	}
+	return setmetatable(env, { __index = function(_, k)
+		error("APL_ERR_UNKNOWN_SYMBOL: " .. tostring(k), 0)
+	end })
+end
+
+-- 白名单静态校验：返回 nil 表示通过，否则返回错误串(契约 §8 错误码)
+local function checkCondSymbols(expr)
+	-- 字符串字面量里的内容不是标识符，先剥离，避免 "target" 里的 target 被误判
+	local scan = expr:gsub('"[^"]*"', '""'):gsub("'[^']*'", "''")
+	-- Engine.<fn> 逐个校验
+	for fn in scan:gmatch("Engine%.([%a_][%w_]*)") do
+		if not COND_ENGINE_FN[fn] then
+			return "APL_ERR_UNKNOWN_SYMBOL: Engine." .. fn
+		end
+	end
+	local rest = scan:gsub("Engine%.[%a_][%w_]*", " ")
+	for tok in rest:gmatch("[%a_][%w_]*") do
+		if not (COND_WRAPPER[tok] or COND_CONST[tok] or COND_KEYWORD[tok]) then
+			return "APL_ERR_UNKNOWN_SYMBOL: " .. tok
+		end
+	end
+	return nil
+end
+
+-- 编译单条条件：nil/空串 = 恒真（契约 §6）
+local function compileCondition(expr)
+	if expr == nil then return true end
+	if type(expr) ~= "string" then return nil, "APL_ERR_COND_SYNTAX: condition 不是字符串" end
+	if expr == "" then return true end
+	if #expr > 2048 then return nil, "APL_ERR_COND_SYNTAX: condition 超过 2KB" end
+	local bad = checkCondSymbols(expr)
+	if bad then return nil, bad end
+	local fn, err = loadstring("return (" .. expr .. ")")
+	if not fn then return nil, "APL_ERR_COND_SYNTAX: " .. tostring(err) end
+	setfenv(fn, condEnv())
+	return fn
+end
+
+-- §2.2 命名表节点 → §2.1 位置数组行 + 条件闭包
+local function normalizeNode(node, seen)
+	if type(node) ~= "table" then return nil, nil, "APL_ERR_SHAPE: Nodes 中存在非表节点" end
+	if node.enabled == false then return nil, nil end          -- 契约: 缺省 true, false 跳过
+	local id = tonumber(node.id)
+	if not id then return nil, nil, "APL_ERR_SHAPE: 节点缺 id" end
+	local kind = node.kind or "spell"                          -- 契约 §6: 缺省 spell
+	if kind ~= "spell" and kind ~= "macro" and kind ~= "item" then
+		return nil, nil, "APL_ERR_KIND: 未知 kind=" .. tostring(node.kind)
+	end
+	local name = node.name
+	if type(name) ~= "string" or name == "" then return nil, nil, "APL_ERR_SHAPE: 节点缺 name" end
+	if #name > 64 then return nil, nil, "APL_ERR_SHAPE: 节点 name 超过 64 字符" end
+	if seen[id] then return nil, nil, "APL_ERR_DUP_ID" end      -- 契约 §2.3: 后者忽略
+	seen[id] = true
+	-- §6 icon 回退链: 显式 icon → GetSpellTexture(name) → GetSpellTexture(id) → 问号
+	local icon = node.icon
+	if type(icon) ~= "string" or icon == "" then
+		icon = nil
+		if GetSpellTexture then
+			local ok, tex = pcall(GetSpellTexture, name)
+			if ok and type(tex) == "string" and tex ~= "" then icon = tex end
+			if not icon then
+				ok, tex = pcall(GetSpellTexture, id)
+				if ok and type(tex) == "string" and tex ~= "" then icon = tex end
+			end
+		end
+		icon = icon or "Interface\\Icons\\INV_Misc_QuestionMark"
+	end
+	local cond, cerr = compileCondition(node.condition)
+	if cerr then return nil, nil, cerr end
+	return { id, kind, name, icon }, cond
+end
+
+-- Nodes → (ActionList, Callback)
+local function compileNodes(nodes)
+	local rows, conds, seen = {}, {}, {}
+	local errs = {}
+	for i = 1, #nodes do
+		local row, cond, err = normalizeNode(nodes[i], seen)
+		if err == "APL_ERR_DUP_ID" then
+			errs[#errs + 1] = string.format("APL_WARN_DUP_ID: 第 %d 行 id=%s 重复, 已忽略", i, tostring(nodes[i].id))
+		elseif err then
+			return nil, err
+		end
+		if row then
+			rows[#rows + 1] = row
+			conds[#conds + 1] = cond
+		end
+	end
+	if #rows == 0 then return nil, "APL_ERR_SHAPE: Nodes 为空" end
+	if #rows > 64 then
+		--[契约 §2.3 上限 64: 与内置治疗 APL 现状冲突(189~517 行), 导入侧不拒绝, 只记警告,
+		-- 否则等于把存量导入数据一并判死]
+		errs[#errs + 1] = string.format("APL_WARN_ROWS: ActionList %d 行, 超过契约上限 64", #rows)
+	end
+	-- 契约 §2.3: 6603 必须是最后一行; Nodes 未给出时补一条, 不改变语义(全部未命中才用到)
+	if rows[#rows][1] ~= 6603 then
+		rows[#rows + 1] = { 6603, "macro", "/startattack" }
+	end
+	local function nodeCallback()
+		local errCount = 0
+		for i = 1, #conds do
+			local cond = conds[i]
+			local hit = true
+			if cond ~= true then
+				local ok, v = pcall(cond)
+				if not ok then
+					errCount = errCount + 1
+					if errCount > 3 then return 6603 end      -- 契约 §3.3: >3 次回退兜底
+					hit = false
+				else
+					hit = v and true or false
+				end
+			end
+			if hit then return rows[i][1] end
+		end
+		return 6603
+	end
+	return rows, nodeCallback, errs
+end
+
+-- 版本比较: 只比数字段, 非数字部分忽略(避免把 "5.0.0-beta" 判死)
+local function versionCompare(a, b)
+	local ai, bi = {}, {}
+	for n in tostring(a):gmatch("%d+") do ai[#ai + 1] = tonumber(n) end
+	for n in tostring(b):gmatch("%d+") do bi[#bi + 1] = tonumber(n) end
+	for i = 1, math.max(#ai, #bi) do
+		local x, y = ai[i] or 0, bi[i] or 0
+		if x ~= y then return x < y and -1 or 1 end
+	end
+	return 0
+end
+
+local function addonVersion()
+	if type(HuaGuDuo.VERSION) == "string" and HuaGuDuo.VERSION ~= "" then return HuaGuDuo.VERSION end
+	local f = (C_AddOns and C_AddOns.GetAddOnMetadata) or GetAddOnMetadata
+	if f then
+		local ok, s = pcall(f, "HuaGuDuo", "Version")
+		if ok and type(s) == "string" and s ~= "" then return s end
+	end
+	return nil
+end
+
+-- 契约 §6 版本字段: 返回 nil 通过 / 错误串拒绝; 警告写进 warns
+local function checkVersionFields(apl, warns)
+	local sv = apl.schemaVersion
+	if sv ~= nil then
+		local n = tonumber(sv)
+		if not n then return "APL_ERR_VERSION: schemaVersion 非法(" .. tostring(sv) .. ")" end
+		if math.floor(n) ~= SCHEMA_MAJOR then
+			return string.format("APL_ERR_VERSION: schemaVersion=%s 主版本不支持(当前 %d)",
+				tostring(sv), SCHEMA_MAJOR)
+		end
+	end
+	local minv = apl.minAddonVersion
+	if type(minv) == "string" and minv ~= "" then
+		local cur = addonVersion()
+		if cur and versionCompare(cur, minv) < 0 then
+			return string.format("APL_ERR_VERSION: 需要插件版本 >= %s, 当前 %s", minv, cur)
+		end
+	end
+	if apl.gameVersion ~= nil then
+		local gv = tonumber(apl.gameVersion)
+		-- GetBuildInfo 第 4 位是 Interface 号(如 38002); 客户端缺失该接口时跳过校验
+		-- 注意: 不能写 select(4, GetBuildInfo and GetBuildInfo() or 0) —— and/or 会把多返回值截断成 1 个
+		local cur
+		if GetBuildInfo then cur = select(4, GetBuildInfo()) end
+		if gv and tonumber(cur) and gv ~= tonumber(cur) then
+			warns[#warns + 1] = string.format("APL_WARN_GAMEVERSION: 目标 Interface %s, 当前 %s(仅警告)",
+				tostring(gv), tostring(cur))
+		end
+	end
+	return nil
+end
+
+--[契约 §1: 装载器(APL_Loader)也要能把声明式 Nodes 编成运行时形态, 这里把编译器导出.
+-- 只在缺 Callback/ActionList 时启用, 命令式对象完全不受影响]
+Importer.compileNodes = compileNodes
+Importer.checkVersionFields = checkVersionFields
+
 local function buildFromBody(key, body)
-		body = normalizeBody(body)
+	body = normalizeBody(body)
 		if type(body) ~= "string" or body == "" then return nil, "内容为空" end
 		local APLDecode = HuaGuDuo.APLDecode
 		local isWA = APLDecode and APLDecode.isImportString(body)
@@ -699,6 +938,17 @@ local function buildFromBody(key, body)
 		return cb, al
 	end
 	local cb, al = coerceAPL(apl)
+	--[契约 §1/§2.2: 声明式 Nodes 只在缺 Callback/ActionList 时启用(兼容读取: 现行命令式导入
+	-- 格式优先, 存量导入与内置 APL 行为零变化)]
+	local nodeWarns = {}
+	if apl and type(apl.Nodes) == "table" and #apl.Nodes > 0 and not (cb and al) then
+		local rows, nodeCb, errs = compileNodes(apl.Nodes)
+		if not rows then return nil, nodeCb end
+		al, cb = rows, nodeCb
+		if type(errs) == "table" then
+			for _, w in ipairs(errs) do nodeWarns[#nodeWarns + 1] = w end
+		end
+	end
 	if not (cb and al) then
 		local ae = env.aura_env
 		if type(ae) == "table" then
@@ -737,6 +987,9 @@ local function buildFromBody(key, body)
 		end
 	end
 	if type(apl) ~= "table" then return nil, "内容未返回APL对象且沙箱内无APL数据" end
+	--[契约 §6: 版本字段(主版本不符/minAddonVersion 不足拒绝; gameVersion 仅告警)]
+	local verr = checkVersionFields(apl, nodeWarns)
+	if verr then return nil, verr end
 	if type(cb) ~= "function" then return nil, "缺少Callback函数" end
 	if type(al) ~= "table" or #al == 0 then return nil, "缺少ActionList" end
 	apl.Callback = cb
@@ -751,6 +1004,12 @@ local function buildFromBody(key, body)
 	end
 	--[2026-10-15 沙箱加固: 挂载解码段文本, 供 Executor 在 Callback 报错时打印具体源码行]
 	if segKeep then apl._wasegs = segKeep end
+	--[契约 §8: 警告类错误码(重复 id/超 64 行/Interface 不符)不阻断装载, 记录到 apl._warns,
+	-- 导入时打印一次, 供设置页/诊断读取]
+	if #nodeWarns > 0 then
+		apl._warns = nodeWarns
+		for _, w in ipairs(nodeWarns) do print("[HuaGuDuo] " .. w) end
+	end
 	return apl
 end
 
@@ -778,6 +1037,10 @@ function Importer.registerImported(key, entry)
 	-- 若该导入项正是当前选中, 重建后需重指指针保持生效
 	if Importer.getSelectedId(key) == entry.id then
 		applySelection(key)
+		--[2026-12-30 APL导入修复: 只重指 APLs 指针不够 —— 运行期 HuaGuDuo.APL 仍是旧对象,
+		-- APLLoader.Check 因 key 相同早返, 同 id 重新导入后实机继续跑旧代码(改内容不生效).
+		-- 补 activateIfCurrent: 当前专精立即走 Executor.setAPL(战斗中由 setAPL 内部排队)]
+		activateIfCurrent(key)
 	end
 	return true, prof
 end

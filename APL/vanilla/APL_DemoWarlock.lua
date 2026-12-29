@@ -112,7 +112,10 @@ local function APLCallback_Demo()
 
     for i = 1, 1 do
         -- 爆发窗：恶魔牺牲暗影之拥未激活且 autoBurst 开启 -> 走爆发宏(恶魔牺牲+种族/药水/饰品)
-        if config.autoBurst and config.useDemonicSacrifice and not buffUp(AuraId.TouchOfShadow) then
+        --[2026-12-30 APL审计: 恶魔牺牲是恶魔学识31点天赋(可选), 没点天赋时"暗影之拥"永远不会出现,
+        -- 原条件(not buffUp)恒真 → 每拍返 9000001. 补 isSpellKnown 门.]
+        if config.autoBurst and config.useDemonicSacrifice and Engine.isSpellKnown(SpellId.DemonicSacrifice)
+            and not buffUp(AuraId.TouchOfShadow) then
             NextSpellID = 9000001
             break
         end

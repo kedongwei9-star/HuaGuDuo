@@ -117,6 +117,26 @@ function U.runes()
     return { blood = 0, frost = 0, unholy = 0, death = 0, total = 0 }
 end
 
+-- ---------- 射程 ----------
+--[2026-12-30 APL审计: 近战专精的 Callback 出口统一加"射程门".
+-- 现象: 目标超出技能射程时 APL 仍推荐该技能, HUD 指向一个按不出来的键(Executor.spellIDCastable
+-- 会用 Compat.SpellInRange==0 判不可施放, 但推荐本身已经显示出来了).
+-- 口径: 只拦"确定超距"(SpellInRange 返回 0); 返回 nil(无射程/未知)一律放行, 与 Executor 同口径.
+-- 降级目标为 6603(/startattack), 玩家按键后自动跑向目标, 不会丢按键节奏.
+-- 只用于近战专精: 远程专精超距时提示法术本身是想要的行为, 不能被拦.
+function U.rangeGuard(fn)
+    if type(fn) ~= "function" then return fn end
+    return function(self)
+        local id = fn(self)
+        if type(id) ~= "number" or id <= 0 or id == 6603 then return id end
+        if not UnitExists("target") or UnitIsDead("target") then return id end
+        local Compat = HuaGuDuo.Compat
+        local r = Compat and Compat.SpellInRange and Compat.SpellInRange(id, "target") or nil
+        if r == 0 then return 6603 end
+        return id
+    end
+end
+
 -- ---------- 读条 ----------
 -- 返回: 当前施法 spellID, 剩余秒数, 是否引导
 function U.casting()

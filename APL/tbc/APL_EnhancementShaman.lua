@@ -15,6 +15,8 @@ local HuaGuDuo = HuaGuDuo
 if HuaGuDuo.APL_Enhancement then return HuaGuDuo.APL_Enhancement end
 
 local Engine = HuaGuDuo.Engine
+local rangeGuard = (HuaGuDuo.APLUtil and HuaGuDuo.APLUtil.rangeGuard) or function(f) return f end
+--[2026-12-30 射程门: 目标超距时不推荐按不出来的技能(降级 6603), 见 APL/HGD_APLUtil.lua rangeGuard]
 
 local config = {
     autoBurst = true,
@@ -219,7 +221,7 @@ end
 HuaGuDuo.APL_Enhancement = {
     enabled = true,
     ActionList = ActionList,
-    Callback = APLCallback_Enhancement,
+    Callback = rangeGuard(APLCallback_Enhancement),
     Name = "wowsims/tbc 增强标准(风暴打击+地震术)",
     config = config,
     Specials = {

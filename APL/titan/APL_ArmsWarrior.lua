@@ -87,6 +87,9 @@ local ActionList = {
 { S.SweepingStrikes, "spell", "横扫攻击" },
 { S.ThunderClap, "macro", "/cast [stance:2/3] !战斗姿态\\n/cast 雷霆一击", GetSpellTexture("雷霆一击") },
 { S.Bloodrage, "spell", "血性狂暴" },
+--[2026-12-30 APL审计: Callback 恐惧时返回 S.BerserkerRage(18499), 但 ActionList 无此行,
+-- Executor.mapSpellToIndex 落空会清空推荐 → 破恐惧功能整场失效. 补行(与 FuryWarrior 同口径)]
+{ S.BerserkerRage, "spell", "狂暴之怒" },
 --[2026-11-21 校准: 武器战维持战斗怒吼, 花咕朵此前无任何怒吼行]
 { 47436, "macro", "/cast 战斗怒吼", GetSpellTexture("战斗怒吼") },
 { -112, "item", 10 },

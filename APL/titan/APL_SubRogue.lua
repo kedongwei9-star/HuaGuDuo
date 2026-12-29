@@ -152,8 +152,17 @@ local ActionList = {
 local function IsMainHandDagger()
 local itemID = GetInventoryItemID("player", INVSLOT_MAINHAND)
 if not itemID then return false end
+--[2026-12-30 APL审计: 同 CombatRogue —— GetItemInfoInstant 是 5.x API, 3.3.5 无此全局,
+-- 直调每拍抛错 → 推荐被 pcall 兜底清空. 特性探测 + GetItemInfo 字符串回退.]
+if type(GetItemInfoInstant) == "function" then
 local _, _, _, _, _, classID, subclassID = GetItemInfoInstant(itemID)
 return classID == 2 and subclassID == 15
+end
+if type(GetItemInfo) == "function" then
+local _, _, _, _, _, class, subclass = GetItemInfo(itemID)
+return class == "武器" and subclass == "匕首"
+end
+return false
 end
 
 local function getEnemyCount(dist)

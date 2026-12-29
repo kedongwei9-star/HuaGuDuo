@@ -117,7 +117,10 @@ local function APLCallback_Aff()
 
     for i = 1, 1 do
         -- 爆发窗：诅咒增幅 CD 就绪 -> 走爆发宏(诅咒增幅+种族/药水/饰品)
-        if config.autoBurst and cd(SpellId.AmplifyCurse) <= win then
+        --[2026-12-30 APL审计: 诅咒增幅是痛苦天赋(可选), 未点该天赋时 GetSpellCooldown 恒 0
+        -- → 条件恒真 → 每拍返 9000001 顶死循环. 补 isSpellKnown 门.]
+        if config.autoBurst and Engine.isSpellKnown(SpellId.AmplifyCurse)
+            and cd(SpellId.AmplifyCurse) <= win then
             NextSpellID = 9000001
             break
         end

@@ -3,6 +3,8 @@ setfenv(1, HuaGuDuo.APLEnv.MOP)
 HuaGuDuo = HuaGuDuo or {}
 local HuaGuDuo = HuaGuDuo
 local Engine = HuaGuDuo.Engine
+local rangeGuard = (HuaGuDuo.APLUtil and HuaGuDuo.APLUtil.rangeGuard) or function(f) return f end
+--[2026-12-30 射程门: 目标超距时不推荐按不出来的技能(降级 6603), 见 APL/HGD_APLUtil.lua rangeGuard]
 local U = HuaGuDuo.APLUtil     -- 公共判定层(HGD_APLUtil.lua, TOC 已先加载)
 if HuaGuDuo.APL_ProtWarrior then return HuaGuDuo.APL_ProtWarrior end
 
@@ -53,6 +55,9 @@ local A = {
   LastStand      = 12975,
   Demoralizing   = 1160,
   Commanding     = 469,
+  --[2026-12-30 APL审计: 雷霆一击在 MoP 施加的是"弱化打击"(Weakened Blows 115798, 物理伤害-10%),
+  -- 不是挫志怒吼(1160). 原实现用 A.Demoralizing 判雷霆, 单体目标永远"没这个debuff" → 每拍重推雷霆.
+  ThunderClap    = 115798,
 }
 
 local actionList = {
@@ -145,7 +150,7 @@ local function APLCallback_ProtWarrior()
   if U.ready(S.Revenge) and U.usable(S.Revenge) then return S.Revenge end
 
   -- 9) 雷霆一击: 维持减攻速debuff; 3+目标群体仇恨
-  local tcDebuff = U.debuff(A.Demoralizing)
+  local tcDebuff = U.debuff(A.ThunderClap)
   if (tcDebuff <= 0 or aoe >= AOE_CLEAVE) and U.ready(S.ThunderClap) then return S.ThunderClap end
 
   -- 10) 多目标 3+: 冲击波(天赋) -> 顺劈斩
@@ -175,7 +180,7 @@ end
 HuaGuDuo.APL_ProtWarrior = {
   enabled = true,
   ActionList = actionList,
-  Callback = APLCallback_ProtWarrior,
+  Callback = rangeGuard(APLCallback_ProtWarrior),
   Name = "防护战士",
   config = config,
   Specials = {},

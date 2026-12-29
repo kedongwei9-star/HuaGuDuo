@@ -606,6 +606,26 @@ end
 return nil, nil
 end
 
+--[契约 §1: 装载器侧同样支持声明式 Nodes.
+-- Executor.setAPL 只认 ActionList(Core/Executor.lua:3751), 只有 Nodes 的对象会被直接拒绝,
+-- 于是"契约允许的声明式 APL"在装载器上永远激活不了. 这里复用导入链路的同一套编译器
+-- (HuaGuDuo.APLImporter.compileNodes), 保证装载器与导入器口径一致; 命令式对象原样返回.]
+local function normalizeDeclarative(apl)
+	if type(apl) ~= "table" then return apl end
+	if type(apl.ActionList) == "table" and type(apl.Callback) == "function" then return apl end
+	if type(apl.Nodes) ~= "table" or #apl.Nodes == 0 then return apl end
+	local imp = HuaGuDuo.APLImporter
+	if not (imp and imp.compileNodes) then return apl end
+	local rows, cb = imp.compileNodes(apl.Nodes)
+	if not rows then
+		print("[HuaGuDuo] APL " .. tostring(apl.key or apl.Name) .. " 的 Nodes 编译失败: " .. tostring(cb))
+		return apl
+	end
+	apl.ActionList = apl.ActionList or rows
+	apl.Callback = apl.Callback or cb
+	return apl
+end
+
 function APLLoader.Check()
 if InCombatLockdown() then return end
 
@@ -619,6 +639,7 @@ local class, token = key:match("^(.-):(.*)$")
 local apl = class and token and HuaGuDuo.APLs and HuaGuDuo.APLs[class]
 and HuaGuDuo.APLs[class][token] or nil
 if not apl then return end
+apl = normalizeDeclarative(apl)
 local curKey = HuaGuDuo.APL and HuaGuDuo.APL.key
 if HuaGuDuo.APL == apl or curKey == key then return end
 if HuaGuDuo.Executor and HuaGuDuo.Executor.setAPL then

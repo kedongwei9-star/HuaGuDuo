@@ -12,6 +12,8 @@ local HuaGuDuo = HuaGuDuo
 if HuaGuDuo.APL_Arms then return HuaGuDuo.APL_Arms end
 
 local Engine = HuaGuDuo.Engine
+local rangeGuard = (HuaGuDuo.APLUtil and HuaGuDuo.APLUtil.rangeGuard) or function(f) return f end
+--[2026-12-30 射程门: 目标超距时不推荐按不出来的技能(降级 6603), 见 APL/HGD_APLUtil.lua rangeGuard]
 
 local config = {
 	autoBurst = true,     -- 专精爆发总开关（必含，与 Loader BurstDefs 绑定）
@@ -158,7 +160,7 @@ end
 HuaGuDuo.APL_Arms = {
 	enabled = true,
 	ActionList = ActionList,
-	Callback = APLCallback_Arms,
+	Callback = rangeGuard(APLCallback_Arms),
 	Name = "wowsims/tbc 标准",
 	config = config,
 	Specials = {

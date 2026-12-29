@@ -98,7 +98,9 @@ local function APLCallback_Destro()
     local backdraftStacks = select(2, U.buff(AuraId.Backdraft))
 
     -- 1) 爆发: 不稳 CD 就绪 -> 爆发宏(种族/药水/饰品)
-    if config.autoBurst and inCombat and U.ready(SpellId.DarkSoulInstability) then
+    --[2026-12-30 APL审计: 补 known 门 —— 未学"黑暗灵魂:不稳"时 CD 恒 0, 条件恒真顶死循环]
+    if config.autoBurst and inCombat and U.known(SpellId.DarkSoulInstability)
+        and U.ready(SpellId.DarkSoulInstability) then
         return burstMacroOn and 9000001 or SpellId.DarkSoulInstability
     end
 

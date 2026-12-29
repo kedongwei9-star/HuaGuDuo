@@ -59,7 +59,6 @@ BurstBody = BurstBody .. Engine.getBurstDynamicPart() .. ""
 
 local ActionList = {
 	{ 9000001, "macro", BurstBody, GetSpellTexture("元素掌握") },
-	{ 9000002, "macro", "", GetSpellTexture("火元素图腾") },
 	{ SpellId.ChainLightning,  "spell", "闪电链" },
 	{ SpellId.LightningBolt,   "spell", "闪电箭" },
 	{ SpellId.FlameShock,      "spell", "烈焰震击" },

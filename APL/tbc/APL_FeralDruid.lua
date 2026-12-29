@@ -15,6 +15,8 @@ local HuaGuDuo = HuaGuDuo
 if HuaGuDuo.APL_Feral then return HuaGuDuo.APL_Feral end
 
 local Engine = HuaGuDuo.Engine
+local rangeGuard = (HuaGuDuo.APLUtil and HuaGuDuo.APLUtil.rangeGuard) or function(f) return f end
+--[2026-12-30 射程门: 目标超距时不推荐按不出来的技能(降级 6603), 见 APL/HGD_APLUtil.lua rangeGuard]
 
 local config = {
     autoBurst = true,          -- 爆发总开关 (猫/熊均无专属爆发, 仅挂饰品/种族动态部分)
@@ -243,7 +245,7 @@ end
 HuaGuDuo.APL_Feral = {
     enabled = true,
     ActionList = ActionList,
-    Callback = APLCallback_Feral,
+    Callback = rangeGuard(APLCallback_Feral),
     Name = "wowsims/tbc 野性(猫/熊坦)标准",
     config = config,
     Specials = {
