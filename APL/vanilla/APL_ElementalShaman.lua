@@ -105,7 +105,11 @@ local function APLCallback_Elem()
 
     for i = 1, 1 do
         -- 1. 爆发：元素掌握 CD 就绪 -> 走爆发宏（100%暴击+急速窗口）
-        if config.autoBurst and cd(SpellId.ElementalMastery) <= win then
+        --[2026-12-30 APL审计: 元素掌握是元素31点天赋, 30/0/21 等常见元素PVE加点并没有它;
+        -- 未学法术的 GetSpellCooldown 恒返回 0 → 条件恒真 → 每拍返 9000001, 循环被爆发宏顶死.
+        -- 补 isSpellKnown 门, 未点该天赋时回到正常优先级.]
+        if config.autoBurst and Engine.isSpellKnown(SpellId.ElementalMastery)
+            and cd(SpellId.ElementalMastery) <= win then
             NextSpellID = 9000001
             break
         end

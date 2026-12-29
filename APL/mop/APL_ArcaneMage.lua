@@ -99,7 +99,10 @@ local function APLCallback_Arcane()
 
     for i = 1, 1 do
         -- 1) 奥术强化爆发宏(含种族/饰品/药水动态段); CD/GCD 未好不重复推荐
-        if config.autoBurst and apRemain <= 0 and U.ready(SpellId.ArcanePower) then
+        --[2026-12-30 APL审计: 补 known 门 —— 未学奥术强化(低等级/非奥术)时 GetSpellCooldown 恒 0,
+        -- 条件恒真会把循环锁在爆发宏上(/cqs 首行被 Executor 判为必定可施放)]
+        if config.autoBurst and apRemain <= 0 and U.known(SpellId.ArcanePower)
+           and U.ready(SpellId.ArcanePower) then
             NextSpellID = burstMacroOn and 9000001 or SpellId.ArcanePower
             break
         end

@@ -101,7 +101,11 @@ local function APLCallback_Shadow()
 
     for i = 1, 1 do
         -- 1. 爆发：能量灌注 CD 就绪 -> 走爆发宏（急速窗口打满鞭笞）
-        if config.autoBurst and cd(SpellId.PowerInfusion) <= win then
+        --[2026-12-30 APL审计: 能量灌注是戒律31点天赋, 暗牧常态没有. 未学法术的 GetSpellCooldown
+        -- 恒为 0 → 原条件恒真 → 每拍都返 9000001, 而 Executor.macroCastable 见 /cqs 首行即判
+        -- "必定可施放", 整条循环被爆发宏顶死. 补 isSpellKnown 门控(与吞噬瘟疫同口径).]
+        if config.autoBurst and Engine.isSpellKnown(SpellId.PowerInfusion)
+            and cd(SpellId.PowerInfusion) <= win then
             NextSpellID = 9000001
             break
         end

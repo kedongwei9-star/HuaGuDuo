@@ -119,7 +119,9 @@ local function APLCallback_FrostDK()
     end
 
     -- 2) 爆发窗口: 冰霜之柱CD就绪且自身无buff时开爆发宏(含种族/饰品/药水动态段)
-    if config.autoBurst and pillarRem <= 0 and U.ready(SpellId.PillarOfFrost) then
+    --[2026-12-30 APL审计: 补 known 门 —— 未学冰霜之柱时 CD 恒 0, 条件恒真顶死循环]
+    if config.autoBurst and pillarRem <= 0 and U.known(SpellId.PillarOfFrost)
+        and U.ready(SpellId.PillarOfFrost) then
         return SpellId.BurstPlaceholder
     end
 
