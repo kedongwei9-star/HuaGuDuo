@@ -14,11 +14,13 @@
  *      之间的行不计违规（只打印、不参与业务分支），数量单独统计；
  *   4. 已知例外按文件登记（FRAMEWORK_EXCEPTIONS），必须写明原因。
  *   5. [M2 Step 0] 直调原生 API 清单：14 个跨版本敏感 API 的逐处计数，
- *      与 docs/design/m2-api-convergence.md §1 的冻结快照对拍，默认 warning 级；
- *      加 --core-zero 时核心层（Engine/AuraQuery/Executor）非 0 即失败。
+ *      与 docs/design/m2-api-convergence.md §1 的冻结快照对拍。
+ *      [2026-12-29 M5 / m2 §3 Step 6] 由 warning 升 error：APL 数据池走 Core/APLEnv 环境注入，
+ *      保留为白名单；其余文件只允许下面 API_RESIDUAL_ALLOWLIST 里登记过的残留项，
+ *      新增/超量即判失败（--api-warn 可临时退回旧口径，仅供诊断）。
  *
- * 用法：node tools/check_flavor_discipline.js [--core-zero]
- * 退出码：0 通过；1 有违规（或有 --core-zero 且核心层未清零）；2 环境/结构问题（缺文件等）。
+ * 用法：node tools/check_flavor_discipline.js [--core-zero] [--api-warn]
+ * 退出码：0 通过；1 有违规（或有 --core-zero 且核心层未清零；或直调 API 越界）；2 环境/结构问题（缺文件等）。
  */
 'use strict';
 
@@ -85,6 +87,14 @@ const SENSITIVE_APIS = [
 // 核心层三件套：M2 内必须清零（方案 §3 Step 1/2）
 // [2026-12-29 M4 目录归位] 路径随文件迁入 Core/，判定口径不变
 const CORE_ZERO_FILES = ['Core/Engine.lua', 'Core/AuraQuery.lua', 'Core/Executor.lua'];
+
+// [2026-12-29 M5 / m2-api-convergence.md §3 Step 6] 直调原生 API 升 error 后的白名单。
+// 口径：APL 数据池（APL/<flavor>/APL_*.lua）走 Core/APLEnv 的环境注入，属既定方案（m2 方案 C），
+// 不计入本白名单；这里只登记"非 APL 池"的已知残留，且必须是**精确处数**（多一处即失败）。
+const API_RESIDUAL_ALLOWLIST = {
+  'APL/APL_Importer.lua': { n: 1, why: '导入沙箱解码边界（FRAMEWORK_EXCEPTIONS 同款例外）' },
+  'APL/HGD_APLUtil.lua': { n: 5, why: '熊猫人治疗公共层，按 m3 设计文档 §9 R4 单专精推进' },
+};
 
 const API_BASELINE = {
   total: 551,
@@ -158,7 +168,20 @@ function reportSensitiveApis(files) {
     console.log(`  核心层残留 ${coreHits.length} 处：`);
     for (const r of coreHits) console.log(`    ${r.file}:${r.line}  ${r.api}()`);
   }
-  return coreHits.length;
+  // [2026-12-29 M5] 直调 API 升 error：非 APL 池文件只允许白名单里的精确残留。
+  const overLimit = [];
+  for (const [f, n] of Object.entries(byFile)) {
+    if (isApl(f) || CORE_ZERO_FILES.includes(f)) continue;
+    const allow = API_RESIDUAL_ALLOWLIST[f];
+    if (!allow) { overLimit.push({ file: f, n, want: 0, why: '未登记（应改走 Compat）' }); continue; }
+    if (n > allow.n) overLimit.push({ file: f, n, want: allow.n, why: allow.why });
+  }
+  for (const [f, allow] of Object.entries(API_RESIDUAL_ALLOWLIST)) {
+    if ((byFile[f] || 0) < allow.n) {
+      console.log(`  白名单可收紧：${f} 由 ${allow.n} 降到 ${byFile[f] || 0}（改 API_RESIDUAL_ALLOWLIST 同步）`);
+    }
+  }
+  return { coreLeft: coreHits.length, other: otherRecs.length, overLimit };
 }
 
 function fmtDelta(n) {
@@ -181,22 +204,43 @@ function collectLua(dir, out) {
 
 function check() {
   // 1. 文件与加载顺序
+  // [2026-12-29 M5 多 TOC] 方案 §6 要求每个 TOC 的第一项都是兼容层，逐 TOC 判定而不是只看兜底。
   const compatAbs = path.join(ROOT, COMPAT_FILE);
   if (!fs.existsSync(compatAbs)) {
     console.error(`${COMPAT_FILE} 不存在：兼容层是 M1 的前置条件`);
     process.exit(2);
   }
+  const tocFiles = fs.readdirSync(ROOT)
+    .filter((f) => /^HuaGuDuo(_[A-Za-z]+)?\.toc$/.test(f))
+    .sort();
+  if (!tocFiles.includes(TOC)) {
+    console.error(`缺少兜底 TOC ${TOC}`);
+    process.exit(2);
+  }
+  for (const fn of tocFiles) {
+    const tocLines = fs.readFileSync(path.join(ROOT, fn), 'utf8').split(/\r?\n/);
+    const entries = tocLines.filter((l) => {
+      const s = l.trim();
+      return s && !s.startsWith('#');
+    });
+    const idxCompat = tocLines.findIndex((l) => /^Core\\Compat\.lua\s*$/.test(l));
+    const idxEngine = tocLines.findIndex((l) => /^(Core\\)?Engine\.lua\s*$/.test(l));
+    if (idxCompat < 0) {
+      console.error(`${fn} 未加载 ${COMPAT_FILE}`);
+      process.exit(2);
+    }
+    if (idxEngine >= 0 && idxCompat > idxEngine) {
+      console.error(`${fn} 中 ${COMPAT_FILE} 必须排在 Engine.lua 之前`);
+      process.exit(2);
+    }
+    if (!/^Core\\Compat\.lua$/.test(entries[0])) {
+      console.error(`${fn} 的第一个加载项必须是 Core\\Compat.lua，实际是 ${entries[0]}`);
+      process.exit(2);
+    }
+  }
   const tocLines = fs.readFileSync(path.join(ROOT, TOC), 'utf8').split(/\r?\n/);
   const idxCompat = tocLines.findIndex((l) => /^Core\\Compat\.lua\s*$/.test(l));
   const idxEngine = tocLines.findIndex((l) => /^(Core\\)?Engine\.lua\s*$/.test(l));
-  if (idxCompat < 0) {
-    console.error(`${TOC} 未加载 ${COMPAT_FILE}`);
-    process.exit(2);
-  }
-  if (idxEngine >= 0 && idxCompat > idxEngine) {
-    console.error(`${TOC} 中 ${COMPAT_FILE} 必须排在 Engine.lua 之前`);
-    process.exit(2);
-  }
 
   // 2. 逐文件扫描
   const files = collectLua(ROOT, []).filter((f) => f !== COMPAT_FILE);
@@ -231,11 +275,22 @@ function check() {
       console.log(`    - ${f}: ${why}`);
     }
   }
-  console.log(`  APL 数据文件越界项：${aplFiles.length} 处（M1 不改，登记为 M2 收敛范围）`);
+  console.log(`  APL 数据文件越界项：${aplFiles.length} 处（APL 池走 Core/APLEnv 环境注入，保留白名单）`);
+  const apiWarn = process.argv.includes('--api-warn');
   const coreZero = process.argv.includes('--core-zero');
-  const coreLeft = reportSensitiveApis(files);
-  if (coreZero && coreLeft > 0) {
-    console.log(`  核心层未清零：${coreLeft} 处（--core-zero 下判失败）`);
+  const apiReport = reportSensitiveApis(files);
+  let apiFailed = false;
+  if (apiReport.overLimit.length) {
+    console.log(`  直调 API 越界：${apiReport.overLimit.length} 个文件（${apiWarn ? '--api-warn：仅警告' : '判失败'}）`);
+    for (const o of apiReport.overLimit) {
+      console.log(`    ${o.file}: ${o.n} 处（允许 ${o.want}）— ${o.why}`);
+    }
+    apiFailed = !apiWarn;
+  } else {
+    console.log(`  直调 API：除白名单 ${Object.keys(API_RESIDUAL_ALLOWLIST).length} 个文件外均为 0 处 — 通过`);
+  }
+  if (coreZero && apiReport.coreLeft > 0) {
+    console.log(`  核心层未清零：${apiReport.coreLeft} 处（--core-zero 下判失败）`);
     return 1;
   }
   if (violations.length) {
@@ -245,6 +300,7 @@ function check() {
     }
     return 1;
   }
+  if (apiFailed) return 1;
   console.log('  违规：0 处 — 通过');
   return 0;
 }
