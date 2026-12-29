@@ -93,8 +93,22 @@ local function targetReady()
     return hp > 0
 end
 
--- 连击点：UnitPower("target", 4) = COMBO_POINTS（旧式全局API，pcall保护）
+-- 连击点：香草端连击点挂在目标身上，用 GetComboPoints() 读取
+--[2026-12-30 APL审计: 原实现读 UnitPower("target",4)（COMBO_POINTS），经典客户端对目标单位恒返回 0
+-- → 5 星割裂/凶猛撕咬永不推荐、斜掠永远优先。改为 GetComboPoints（新旧签名都试，pcall 兜底），
+-- 最后才退回 UnitPower，避免在老/新客户端任一侧抛错。]
 local function comboPoints()
+    if GetComboPoints then
+        local ok, cp = pcall(GetComboPoints, "player", "target")
+        if not ok or type(cp) ~= "number" then
+            ok, cp = pcall(GetComboPoints)
+        end
+        if ok and type(cp) == "number" then
+            if cp < 0 then cp = 0 end
+            if cp > 5 then cp = 5 end
+            return cp
+        end
+    end
     local ok, cp = pcall(UnitPower, "target", 4)
     if ok and type(cp) == "number" then
         if cp < 0 then cp = 0 end
@@ -114,7 +128,10 @@ local function APLCallback_Feral()
 
     for i = 1, 1 do
         -- 1. 爆发：猛虎之怒 CD 就绪 -> 走爆发宏（6秒物理伤害窗口）
-        if config.autoBurst and cd(SpellId.TigersFury) <= win then
+        --[2026-12-30 APL审计: 与其它端同口径补 known 门, 避免未学/低等级角色把循环锁在爆发宏上
+        -- (未学法术的 GetSpellCooldown 恒 0, 而 /cqs 宏首行会被 Executor 判为必定可施放).]
+        if config.autoBurst and Engine.isSpellKnown(SpellId.TigersFury)
+            and cd(SpellId.TigersFury) <= win then
             NextSpellID = 9000001
             break
         end
@@ -169,7 +186,8 @@ HuaGuDuo.APL_Feral = {
             debuffRemains(AuraId.RipDot),
             debuffRemains(AuraId.FaerieFire),
             cd(SpellId.TigersFury),
-            Engine.getEnergy() or 0)
+            --[2026-12-30 APL审计: Engine 没有 getEnergy(), /hgd 诊断走 pcall-less 的 APL.debug() 会报错]
+            tonumber(UnitPower("player", 3)) or 0)
     end,
 }
 HuaGuDuo.APL_Feral.key = "DRUID:FERAL"

@@ -61,6 +61,13 @@ local function buffRemain(id)
 end
 local function comboPoints()
     if not UnitExists("target") then return 0 end
+    --[2026-12-30 APL审计: 香草端连击点挂在目标上, 原读 UnitPower("player",4) 恒为 0
+    -- → 切割/5星终结技永不被推荐. 改用 GetComboPoints(新旧签名均试, pcall 兜底).]
+    if GetComboPoints then
+        local ok, cp = pcall(GetComboPoints, "player", "target")
+        if not ok or type(cp) ~= "number" then ok, cp = pcall(GetComboPoints) end
+        if ok and type(cp) == "number" then return cp end
+    end
     return tonumber(UnitPower("player", 4)) or 0
 end
 local function aoeCount()
