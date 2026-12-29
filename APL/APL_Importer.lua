@@ -827,8 +827,13 @@ local function checkVersionFields(apl, warns)
 	return nil
 end
 
+--[契约 §1: 装载器(APL_Loader)也要能把声明式 Nodes 编成运行时形态, 这里把编译器导出.
+-- 只在缺 Callback/ActionList 时启用, 命令式对象完全不受影响]
+Importer.compileNodes = compileNodes
+Importer.checkVersionFields = checkVersionFields
+
 local function buildFromBody(key, body)
-		body = normalizeBody(body)
+	body = normalizeBody(body)
 		if type(body) ~= "string" or body == "" then return nil, "内容为空" end
 		local APLDecode = HuaGuDuo.APLDecode
 		local isWA = APLDecode and APLDecode.isImportString(body)
