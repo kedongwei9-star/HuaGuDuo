@@ -4,8 +4,9 @@
 | --- | --- |
 | 分支 | `refactor/unified` |
 | 起点 | `24158ee`（M1 交接 HEAD，12 提交前史保留） |
-| 终点 HEAD | `518560e8bb1eadc36978a3ccd35990f76f11da2b` |
-| 提交数 | 8（含 M1 尾部 `ea64cc8` Compat v2 前置件） |
+| 代码改动终点 | `518560e`（核心层清零）；其后只有文档提交 |
+| 交付 HEAD | 以 `/home/trae/huaguduo-m2-handoff/HEAD.txt` 为准 |
+| 提交数 | 代码 7（`ea64cc8` … `518560e`）+ 文档 2（本报告与一次更正） |
 | 范围 | 方案 §3 的 Step 0 / Step 1 / Step 2（批次②-1/②-2/②-3） |
 | 结论 | 核心层 14 个跨版本敏感 API 直调 **81 → 0**；四道验证门全过；Executor 逐拍对拍缺席已登记为工具缺口 |
 
@@ -106,6 +107,6 @@
 
 ## 7. 交接
 
-- HEAD：`518560e8bb1eadc36978a3ccd35990f76f11da2b`（`refactor/unified`）
+- HEAD：以交接包的 `HEAD.txt` 为准（代码改动终点 `518560e`，其后只有本文档提交）
 - 交接包：`/home/trae/huaguduo-m2-handoff/`（`huaguduo-m2.bundle` + `SHA256SUMS.txt` + `HEAD.txt` + `HANDOFF.md`），含 `refactor/unified`、`main`、`client/mop|tbc|vanilla` 与 4 枚 `m0-baseline-*` tag。
-- 远端推送：本环境无远端凭据，未推送；推送方式见交接包 `HANDOFF.md`。
+- 远端推送：本环境无远端凭据，未推送（`ls-remote` 只读可用，远端 `refactor/unified` 落后）；推送方式见交接包 `HANDOFF.md`。
