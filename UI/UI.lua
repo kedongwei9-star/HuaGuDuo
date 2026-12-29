@@ -153,8 +153,10 @@ if t.ttsScope ~= "current" and t.ttsScope ~= "next" and t.ttsScope ~= "both" the
 if t.dispelEnabled == nil then t.dispelEnabled = false end
 t.x = t.x or -200
 t.y = t.y or 100
---[2026-12-29 HUD最小化: 角标默认贴右下角; 拖动松手吸附最近角落并写回本键, 旧存档无此键时补默认]
-if not HUD_CORNERS[t.hudCorner] then t.hudCorner = "BOTTOMRIGHT" end
+--[2026-12-29 HUD最小化: 角标贴屏幕四角之一; 拖动松手吸附最近角落并写回本键, 旧存档无此键时补默认]
+--[2026-12-30 修复(c029de1 泰坦实测): 默认角从右下改为左上 —— 右下与 ElvUI 小地图热区重叠,
+-- 悬停/点击会被小地图吃掉. 已有存档里的合法角名(含 TOPRIGHT)不强制改写, 只在非法/缺失时回落左上]
+if not HUD_CORNERS[t.hudCorner] then t.hudCorner = "TOPLEFT" end
 t.burstFlags = t.burstFlags or {}
 t.healFlags = t.healFlags or {}
 t.decisionFlags = t.decisionFlags or {}
@@ -871,7 +873,12 @@ end
 
 local badge = CreateFrame("Button", "HuaGuDuoCornerBadge", UIParent)
 badge:SetSize(BADGE_SIZE, BADGE_SIZE)
-badge:SetFrameStrata("LOW")
+--[2026-12-30 修复(c029de1 泰坦实测): 原 LOW 层级会被 ElvUI 小地图等第三方框体盖住,
+-- 表现为 IsMouseOver()=true 但 OnEnter/OnClick 不触发(鼠标事件被上层 frame 吃掉).
+-- 角标是"必须可悬停可点"的交互入口, 提到 TOOLTIP 层(与提示同级, 高于 HIGH/DIALOG 的常规UI);
+-- 菜单与 catcher 同步提到 TOOLTIP, 用 frameLevel 维持"菜单 > catcher"的先后关系]
+badge:SetFrameStrata("TOOLTIP")
+badge:SetFrameLevel(100)
 badge:SetMovable(true)
 badge:EnableMouse(true)
 badge:RegisterForDrag("LeftButton")
@@ -904,7 +911,7 @@ refreshBadgeColor()
 --[角标锚点: 贴屏幕四角之一, 整块压在屏幕边缘内侧; (sx,sy) 是"朝屏幕内侧"的单位方向.
 -- 模式字符朝外侧让位, 箭头(连同 apex)指向内侧——默认右下角时箭头指左上, 其余三角按 sx/sy 镜像]
 local function applyBadgeCorner()
-local corner = HUD_CORNERS[db.hudCorner] and db.hudCorner or "BOTTOMRIGHT"
+local corner = HUD_CORNERS[db.hudCorner] and db.hudCorner or "TOPLEFT"
 db.hudCorner = corner
 local onRight = corner:find("RIGHT") ~= nil
 local onTop = corner:find("TOP") ~= nil
@@ -1097,8 +1104,9 @@ applyBadgeAlpha()
 
 --[2026-12-29 角标菜单(用户新增): 左键弹出简洁菜单(普通 Frame/Button, 无贴图装饰, 不碰受保护函数);
 -- 五项: 切换APL / 自定义技能 / 切换模式 / 打开主界面 / 设置 —— 前三项复用现有面板/编辑入口.
--- 关闭: 点菜单外部(全屏透明 catcher) 或 Esc(与 APL 导入弹窗同一套 EnableKeyboard+OnKeyDown 写法,
--- 不写 UISpecialFrames, 避免本客户端 ESC 安全链路被污染); 右键仍是直接开主界面; 不新增第二个常驻按钮]
+-- 关闭: 点菜单外部(全屏透明 catcher) 或 Esc(登记 UISpecialFrames, 由 FrameXML 的
+-- CloseSpecialWindows 在游戏菜单之前关掉它, 不再双弹; 见 buildBadgeMenu 内注释);
+-- 右键仍是直接开主界面; 不新增第二个常驻按钮]
 local BADGE_MENU_ROW = 20
 local BADGE_MENU_W = 150
 local badgeMenu
@@ -1140,7 +1148,8 @@ local function buildBadgeMenu()
 if badgeMenu then return badgeMenu end
 local menu = CreateFrame("Frame", "HuaGuDuoBadgeMenu", UIParent)
 menu:SetSize(BADGE_MENU_W, #BADGE_MENU_ITEMS * BADGE_MENU_ROW + 6)
-menu:SetFrameStrata("DIALOG")
+menu:SetFrameStrata("TOOLTIP")
+menu:SetFrameLevel(120)
 menu:EnableMouse(true)
 menu:SetClampedToScreen(true)
 -- 纯色底: 只为可读性, 无边框/雕花/贴图装饰
@@ -1164,11 +1173,27 @@ fs:SetTextColor(cv(C.textHi))
 b:SetScript("OnClick", function() closeBadgeMenu(); it[2]() end)
 end
 menu:SetScript("OnShow", function() badgeMenuShown = true end)
-menu:SetScript("OnHide", function() badgeMenuShown = false end)
-deferKeyboardEnable(menu, true)
-menu:SetScript("OnKeyDown", function(self, key)
-if key == "ESCAPE" then closeBadgeMenu() end
+menu:SetScript("OnHide", function()
+badgeMenuShown = false
+--[标准 Hide 路径(含 FrameXML 的 CloseSpecialWindows 关特殊窗口)也要把 catcher 收掉,
+--否则透明全屏 catcher 会残留, 变成"点哪都先关一次菜单"的鬼影]
+if UI.badgeMenuCatcher then UI.badgeMenuCatcher:Hide() end
+if refreshBadgeHover then refreshBadgeHover() end
 end)
+--[2026-12-30 修复(c029de1 泰坦实测): 按 Esc 关菜单会同时弹出游戏菜单(双弹).
+--原因: 原实现用 EnableKeyboard+SetFocus+OnKeyDown 抢先关菜单, 这一下消费了按键但
+--ESC 的绑定仍会继续走到 ToggleGameMenu; 此时没有"特殊窗口"可关, 于是打开游戏菜单.
+--改为标准机制: 把菜单名登记进 UISpecialFrames, 由 FrameXML 的 CloseSpecialWindows
+--在 ToggleGameMenu 之前把它关掉并返回 1, 游戏菜单因此不会弹出.
+--菜单是普通 Frame(无受保护属性/无安全模板), 只往普通全局数组插一个名字, 不写受保护帧,
+--不产生 taint; 同时删掉 ToggleGameMenu 后置钩子, 从根上避免"关一次又开一次".
+if type(UISpecialFrames) == "table" then
+local listed = false
+for _, v in ipairs(UISpecialFrames) do
+if v == "HuaGuDuoBadgeMenu" then listed = true; break end
+end
+if not listed then table.insert(UISpecialFrames, "HuaGuDuoBadgeMenu") end
+end
 menu:Hide()
 badgeMenu = menu
 return menu
@@ -1176,8 +1201,8 @@ end
 --[全屏透明 catcher: 接住菜单外的任何点击 → 关闭菜单(不拦截其它键, 不改变镜头/输入)]
 local catcher = CreateFrame("Frame", "HuaGuDuoBadgeMenuCatcher", UIParent)
 catcher:SetAllPoints(UIParent)
-catcher:SetFrameStrata("DIALOG")
-catcher:SetFrameLevel(1)
+catcher:SetFrameStrata("TOOLTIP")
+catcher:SetFrameLevel(110)
 catcher:EnableMouse(true)
 catcher:SetScript("OnMouseDown", function() closeBadgeMenu() end)
 catcher:Hide()
@@ -1188,7 +1213,7 @@ if menu:IsShown() then closeBadgeMenu(); return end
 catcher:Show()
 menu:SetFrameLevel((catcher:GetFrameLevel() or 1) + 5)
 menu:ClearAllPoints()
-local corner = HUD_CORNERS[db.hudCorner] and db.hudCorner or "BOTTOMRIGHT"
+local corner = HUD_CORNERS[db.hudCorner] and db.hudCorner or "TOPLEFT"
 local right = corner:find("RIGHT") ~= nil
 local top = corner:find("TOP") ~= nil
 if top then
@@ -1207,24 +1232,15 @@ end
 badgeMenuShown = true
 menu:Show()
 if menu.Raise then menu:Raise() end
---[ESC 关闭: 3.3.5 里 EnableKeyboard 的普通 Frame 要先拿到键盘焦点才收得到按键,
--- 这里直接 SetFocus(存在才调); 另有 ToggleGameMenu 后置钩子兜底(ESC 的默认路径).
--- 两条都是安全 API, 不写 UISpecialFrames, 不污染 ESC 安全链路]
-if menu.SetFocus then pcall(menu.SetFocus, menu) end
 end
---[审计口: 冒烟据此断言"五项菜单/无空菜单/开合状态"]
---[ESC 兜底: ESC 走到 ToggleGameMenu 时先把菜单关掉(安全后置钩子, 不改原函数行为)]
-if type(hooksecurefunc) == "function" then
-hooksecurefunc("ToggleGameMenu", function()
-if badgeMenuShown then closeBadgeMenu() end
-end)
-end
+--[审计口: 冒烟据此断言"五项菜单/无空菜单/开合状态/ESC 走 UISpecialFrames"]
 UI.badgeMenu = {
 count = #BADGE_MENU_ITEMS,
 labels = (function() local o = {} for i, it in ipairs(BADGE_MENU_ITEMS) do o[i] = it[1] end return o end)(),
 open = function() UI.openBadgeMenu() end,
 close = closeBadgeMenu,
 isOpen = function() return badgeMenu and badgeMenu:IsShown() and true or false end,
+escVia = "UISpecialFrames",
 }
 
 local noopLabel = panel:CreateFontString(nil, "OVERLAY", "GameFontNormal")
@@ -1409,7 +1425,7 @@ local function bandApply()
 for i = 1, HUD_SLOTS do
 local f = slotFrames[i]
 local e = band[i]
-if e and e.tex then
+if e and e.id and e.id ~= 0 and e.tex then
 if f._id ~= e.id then
 f.tex:SetTexture(HuaGuDuo.hdIcon(e.tex))
 f._id = e.id
@@ -1425,9 +1441,14 @@ else
 f._id = nil
 f._target = nil
 f._alpha = nil
---[空槽没有内容: 整槽 alpha 归 0(不可见), 不残留上一拍值]
+--[2026-12-30 修复(51eba78 泰坦实测): 历史槽可能带 tex 但 id=nil(后继链/占位项只给图标不给ID),
+-- 原判定只要求 e.tex → 这种空槽会走"有内容"分支拿到 0.54 的整槽 alpha, 视觉上留一块半透明残影.
+-- 现在"id+icon 都存在"才算有内容, 否则按空槽处理: 整槽 alpha=0 并清掉上一拍的贴图/文本]
 f:SetAlpha(0)
+if f.tex then
+f.tex:SetTexture(nil)
 f.tex:Hide()
+end
 end
 end
 end
@@ -1435,6 +1456,8 @@ end
 UI.hudBand = {
 slots = slotFrames, mid = HUD_MID, total = HUD_SLOTS,
 alphaAt = bandAlpha,
+--[仅供冒烟: 注入脏数据(半空槽/空槽)后立刻重绘, 断言空槽 alpha=0 与贴图清理]
+apply = bandApply,
 --[整槽 alpha 现值(读框架本身), 冒烟据此断言"中心1.0/两侧递减/最外接近0"]
 slotAlpha = function(i) return slotFrames[i] and slotFrames[i]:GetAlpha() or nil end,
 current = function() return band end,
@@ -4753,8 +4776,8 @@ elseif msg == "help" or msg == "?" then
 print("花咕朵: /hgd 打开配置面板")
 print("花咕朵: /hgd diag 专精诊断 /hgd detect 施放对比 /hgd data 数据诊断 /hgd status 实时状态 /hgd rec 推荐刷新记录 /hgd mech 机制诊断 /hgd ab on|off|report 真机A/B /hgd cd 冷却圈判定")
 print("花咕朵: /hgd test 查看APL状态 /hgd test w 监控推荐10秒 /hgd export 导出设置 /hgd import <串> 导入设置 /hgd evalfloor <ms> 空闲求值下限")
---[2026-12-30 M6 阶段1: HUD 调度层性能/场景读数(方案 §9 建议记录项)]
-print("花咕朵: /hgd hudstats HUD 调度统计(密度/场景/刷新/活跃模块/Frame/错误)")
+--[2026-12-30 M6 阶段1: HUD 调度层性能/场景读数(方案 §9 建议记录项); perf 为 QA 习惯叫法的别名]
+print("花咕朵: /hgd hudstats(/hgd perf) HUD 调度统计(密度/场景/刷新/活跃模块/Frame/错误)")
 --[2026-12-30 M6 一键驱散: 开关/本端法术表/动作行/当前选择]
 print("花咕朵: /hgd dispel 一键驱散状态(开关/本端驱散法术/动作行/当前选择)")
 --[2026-10-14 外部APL导入: help补充apl命令组说明]
@@ -4834,7 +4857,7 @@ print(string.format("   转圈(GCD): 最近=%.2f/%.2f 剩余=%.2f | 当前探针
 lcd.s or 0, lcd.d or 0, rem(lcd.s, lcd.d), gs or 0, gd or 0, rem(gs, gd)))
 print(string.format("   技能自身CD=%.2f/%.2f 剩余=%.2f (仅用于暗化) | 暗化=%s",
 s0 or 0, d0 or 0, rem(s0, d0), lcd.dim and "是" or "否"))
-elseif msg == "hudstats" then
+elseif msg == "hudstats" or msg == "perf" then
 --[2026-12-30 M6 阶段1: HUD 调度层只读读数(更新次数/活跃模块/Frame/布局/采样/错误/场景).
 -- 先手动触发一拍采样, 让"多目标/移动/危险"这几个没有事件的量在本条命令里也是当下的]
 local hm = HuaGuDuo.HudManager

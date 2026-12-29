@@ -1,8 +1,8 @@
-技能名数: 473
-音频文件数: 4257
-音频总字节: 6716772 (6.41 MB)
-音色 female_calm(女声沉稳): 2.29 MB
-音色 female_bright(女声明亮): 1.83 MB
-音色 male_calm(男声沉稳): 2.29 MB
+技能名数: 539
+音频文件数: 4851
+音频总字节: 7670088 (7.31 MB)
+音色 female_calm(女声沉稳): 2.61 MB
+音色 female_bright(女声明亮): 2.09 MB
+音色 male_calm(男声沉稳): 2.61 MB
 音量档: low(低,-9dB), mid(中,-3dB), high(高,0dB)
 编码: mp3 mono 16000Hz 8kbps(去首尾静音)

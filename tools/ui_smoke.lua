@@ -118,8 +118,11 @@ local function newWidget(kind, name)
 	methods.GetBottom = function(self) return -29 end
 	methods.GetPoint = function(self) return "CENTER", nil, "CENTER", 0, 0 end
 	methods.GetNumPoints = ret(1)
-	methods.GetFrameLevel = ret(1)
-	methods.GetFrameStrata = ret("MEDIUM")
+	methods.GetFrameLevel = function(self) return self._level or 1 end
+	methods.SetFrameLevel = function(self, l) self._level = l end
+	--[2026-12-30 修复项1: 层级要能读回, 才能断言"角标/菜单提到 TOOLTIP 不被小地图热区盖住"]
+	methods.SetFrameStrata = function(self, s) self._strata = s end
+	methods.GetFrameStrata = function(self) return self._strata or "MEDIUM" end
 	methods.GetEffectiveScale = ret(1)
 	methods.GetScale = function(self) return self._scale end
 	methods.GetAlpha = function(self) return self._alpha end
@@ -561,7 +564,7 @@ for name, fn in pairs(SlashCmdList or {}) do
 	if type(fn) == "function" and not seen[fn] then
 		seen[fn] = true
 		slashFn = slashFn or fn
-		for _, sub in ipairs({ "", "diag", "status", "test", "cd", "hudstats", "dispel" }) do
+		for _, sub in ipairs({ "", "diag", "status", "test", "cd", "hudstats", "perf", "dispel" }) do
 			local okc, e = pcall(fn, sub)
 			if not okc then err("斜杠命令 " .. tostring(name) .. " [" .. sub .. "] 报错: " .. tostring(e)) end
 			cmds = cmds + 1
@@ -626,7 +629,7 @@ if _G.HuaGuDuo.UI and type(_G.HuaGuDuo.UI.applyDefaults) == "function" then
 	ok(legacy.showBorder == nil, "applyDefaults 清理旧装饰开关 showBorder")
 	ok(legacy.scale == 1.5 and legacy.lockPos == true, "清理残留不影响其它设置(scale/lockPos)")
 	ok(u.showName == nil and u.showBorder == nil, "applyDefaults 不再写入 showName/showBorder")
-	ok(u.hudCorner == "BOTTOMRIGHT", "applyDefaults 补角标默认角落=右下")
+	ok(u.hudCorner == "TOPLEFT", "applyDefaults 补角标默认角落=左上(避开 ElvUI 小地图热区)")
 	--[2026-12-29 新增设置项: hideHud / hudSideScale / 朗读四键]
 	ok(u.hideHud == false, "applyDefaults 补 hideHud 默认 false")
 	ok(u.hudSideScale == 0.75, "applyDefaults 补 hudSideScale 默认 0.75")
@@ -658,7 +661,7 @@ if not seeded then
 	ok(gdb.lockPos == false, "加载后默认值 lockPos = false")
 	ok(type(gdb.sounds) == "table" and gdb.sounds.enabled == false, "加载后默认值 sounds.enabled = false")
 	ok(gdb.showName == nil and gdb.showBorder == nil, "加载后不写入 showName/showBorder(装饰性开关)")
-	ok(gdb.hudCorner == "BOTTOMRIGHT", "加载后角标默认角落=右下")
+	ok(gdb.hudCorner == "TOPLEFT", "加载后角标默认角落=左上")
 	ok(gdb.hideHud == false, "加载后默认值 hideHud = false(只影响信息带显示)")
 	ok(gdb.hudSideScale == 0.75, "加载后默认值 hudSideScale = 0.75")
 	ok(gdb.ttsEnabled == false and gdb.ttsScope == "both", "加载后朗读默认关闭/范围两者")
@@ -678,7 +681,7 @@ if seeded then
 	ok(gdb.hudFade == true, "旧档缺 hudFade 按 true 兜底(默认开启渐隐)")
 	ok(gdb.hud == nil, "旧存档 hud 模块开关表(含已删模块 id)已清理")
 	ok(gdb.showName == nil and gdb.showBorder == nil, "旧存档装饰性开关 showName/showBorder 已清理")
-	ok(gdb.hudCorner == "BOTTOMRIGHT", "旧存档非法角名回落默认右下角")
+	ok(gdb.hudCorner == "TOPLEFT", "旧存档非法角名回落默认左上角")
 	ok(gdb.skin == nil and gdb.skinCustom == nil, "旧存档皮肤键 skin/skinCustom 已清理")
 	ok(gdb.hideHud == false, "旧档缺 hideHud 按 false 兜底")
 	ok(gdb.hudSideScale == 0.75, "旧档缺 hudSideScale 按 0.75 兜底")
@@ -854,12 +857,20 @@ if badge then
 		local menuF = _G.HuaGuDuoBadgeMenu
 		ok(menuF ~= nil and menuF:IsShown(), "菜单 frame HuaGuDuoBadgeMenu 已显示")
 		if menuF then
+			--[2026-12-30 修复(c029de1): Esc 不再靠 OnKeyDown 抢键(会与 ESC 绑定双弹),
+			--改为登记 UISpecialFrames, 由 FrameXML CloseSpecialWindows 在游戏菜单之前关掉]
 			local kd = menuF:GetScript("OnKeyDown")
-			ok(type(kd) == "function", "菜单注册了 Esc 关闭(OnKeyDown)")
-			if type(kd) == "function" then
-				kd(menuF, "ESCAPE")
-				ok(not bmenu.isOpen(), "Esc → 关闭菜单")
+			ok(kd == nil, "菜单不再自建 OnKeyDown(避免 Esc 双弹)")
+			local listed = false
+			for _, v in ipairs(_G.UISpecialFrames or {}) do
+				if v == "HuaGuDuoBadgeMenu" then listed = true end
 			end
+			ok(listed, "Esc 关闭走 UISpecialFrames 标准路径")
+			-- 模拟 CloseSpecialWindows 的标准动作: 直接 Hide + 触发 OnHide
+			menuF:Hide()
+			local onHide = menuF:GetScript("OnHide")
+			if type(onHide) == "function" then onHide(menuF) end
+			ok(not bmenu.isOpen(), "Esc(标准关窗) → 关闭菜单")
 		end
 		-- 菜单"切换模式": single→aoe→smart 循环, 与设置页同一份 db.targetMode
 		gdb.targetMode = "smart"
@@ -903,7 +914,43 @@ if badge then
 	ok(okc, "角标锚点按记忆角落重算无报错" .. (okc and "" or (": " .. tostring(e))))
 end
 
--- 7.1.1 角标朝向: 箭头必须指向屏幕内侧, 四个角落逐一镜像
+-- 7.1.2 角标层级 / 菜单 ESC / 默认角落迁移(c029de1 泰坦实测三项修复)
+local badgeZ = _G.HuaGuDuoCornerBadge
+ok(badgeZ ~= nil, "角标 frame 已创建")
+if badgeZ then
+	ok(badgeZ:GetFrameStrata() == "TOOLTIP", "角标层级=TOOLTIP(不再被 ElvUI 小地图等上层框体吃掉鼠标)")
+end
+ok(ui.badgeMenu ~= nil and ui.badgeMenu.escVia == "UISpecialFrames", "菜单 ESC 走 UISpecialFrames 标准路径")
+local menuZ = _G.HuaGuDuoBadgeMenu
+ok(menuZ ~= nil, "角标菜单 frame 已创建")
+if menuZ then
+	ok(menuZ:GetFrameStrata() == "TOOLTIP", "菜单层级=TOOLTIP(与角标同步)")
+end
+ok(ui.badgeMenuCatcher ~= nil and ui.badgeMenuCatcher:GetFrameStrata() == "TOOLTIP",
+	"菜单 catcher 层级=TOOLTIP")
+local listedZ = false
+for _, v in ipairs(_G.UISpecialFrames or {}) do
+	if v == "HuaGuDuoBadgeMenu" then listedZ = true end
+end
+ok(listedZ, "菜单名已登记 UISpecialFrames(ESC 只关菜单, 不弹游戏菜单)")
+if ui.openBadgeMenu and menuZ then
+	ui.openBadgeMenu()
+	ok(ui.badgeMenu.isOpen() == true and ui.badgeMenuCatcher:IsShown() == true, "左键开菜单: 菜单与 catcher 同时显示")
+	-- 标准关窗路径(FrameXML CloseSpecialWindows 直接 Hide)也要把 catcher 收掉
+	menuZ:Hide()
+	local onHideZ = menuZ:GetScript("OnHide")
+	if type(onHideZ) == "function" then onHideZ(menuZ) end
+	ok(ui.badgeMenu.isOpen() == false and ui.badgeMenuCatcher:IsShown() == false,
+		"标准 Hide 关菜单时 catcher 一起收掉(不留全屏鬼影)")
+end
+local legacyCorner = { hudCorner = "TOPRIGHT" }
+ui.applyDefaults(legacyCorner)
+ok(legacyCorner.hudCorner == "TOPRIGHT", "旧存档 TOPRIGHT 不被强制改写(只改默认值)")
+local missingCorner = {}
+ui.applyDefaults(missingCorner)
+ok(missingCorner.hudCorner == "TOPLEFT", "无存档时补默认左上")
+
+-- 7.1.3 角标朝向: 箭头必须指向屏幕内侧, 四个角落逐一镜像
 local BADGE_DIR = {
 	TOPLEFT = "BOTTOMRIGHT", TOPRIGHT = "BOTTOMLEFT",
 	BOTTOMLEFT = "TOPRIGHT", BOTTOMRIGHT = "TOPLEFT",
@@ -933,9 +980,9 @@ if ui.applyBadgeCorner then
 			ok(shrinking and inward, "角标朝向: " .. c .. " 箭头逐级收窄并沿对角线指向内侧")
 		end
 	end
-	gdb.hudCorner = "BOTTOMRIGHT"
+	gdb.hudCorner = "TOPLEFT"
 	ui.applyBadgeCorner()
-	ok(ui.badgeArrow and ui.badgeArrow.dir == "TOPLEFT", "角标默认右下角时箭头指左上(默认朝向)")
+	ok(ui.badgeArrow and ui.badgeArrow.dir == "BOTTOMRIGHT", "角标默认左上角时箭头指右下(默认朝向)")
 end
 
 -- 7.4 3 槽整槽 alpha + 信息带渐隐 + 角标独立可见性(与渐隐解耦)
@@ -983,6 +1030,24 @@ if band then
 	local allZero = true
 	for di = 1, band.total do if band.slotAlpha(di) ~= 0 then allZero = false end end
 	ok(allZero, "无推荐时所有槽位 alpha = 0")
+
+	--[2026-12-30 修复(51eba78 泰坦实测): 历史槽 id=nil 但带 tex 时曾按"有内容"给 0.54,
+	--留下半透明残影; 现在 id/icon 任一为空即整槽 alpha=0 并清贴图]
+	local curDirty = band.current()
+	curDirty[band.mid - 1] = { tex = "Interface\\Icons\\Spell_Fire_FlameBolt" }
+	curDirty[band.mid] = { id = 133, tex = "Interface\\Icons\\Spell_Fire_FlameBolt" }
+	band.apply()
+	ok(band.slotAlpha(band.mid - 1) == 0, "空槽(只有图标没有ID)整槽 alpha = 0(不再残留 0.54)")
+	ok(band.slots[band.mid - 1] and band.slots[band.mid - 1].tex
+		and band.slots[band.mid - 1].tex:IsShown() == false, "空槽贴图已隐藏(清掉上一拍残影)")
+	ok(band.slotAlpha(band.mid) == 1, "中心槽有内容: 整槽 alpha 仍为 1.0(不受空槽修复影响)")
+	curDirty[band.mid - 1] = { id = 116, tex = "Interface\\Icons\\Spell_Frost_FrostBolt02" }
+	band.apply()
+	ok(math.abs(band.slotAlpha(band.mid - 1) - band.alphaAt(band.mid - 1)) < 0.001,
+		"有内容才按距离公式: 两侧槽 alpha = alphaAt(d)")
+	ok(band.slots[band.mid - 1].tex:IsShown() == true, "有内容后贴图重新显示")
+	-- GCD 圈锚在中心槽(创建时 SetPoint 到 mid), 这里断言锚点未被本次修复改动
+	ok(_G.HuaGuDuoCooldown ~= nil and band.mid == 2, "GCD 圈仍在中心槽锚点(中心槽序号不变)")
 end
 GetTime = realGetTime
 
@@ -1146,6 +1211,28 @@ if V then
 	ok(V.has(nameA), "V.has 命中已生成音频")
 	ok(V.resolveName(nil, nameA) == nameA, "resolveName: APL 名字直接命中")
 	ok(V.resolveName(nil, "绝不存在的技能名") == nil, "resolveName: 缺音频返回 nil(静默跳过)")
+	--[2026-12-30 修复(c029de1 泰坦实测): 之前只判 pcall, 文件缺失(PlaySoundFile 返回 false)
+	--也会被算成"播放成功", missing 恒 0, QA 看到 noindex 但统计为空. 这里四条回归钉住新口径]
+	ok(V.has("圣光之锤"), "索引含手工补充名单里的客户端专有技能名(圣光之锤)")
+	ok(V.has("圣光闪现") and V.has("治疗链"), "索引含治疗系显示名表里的技能(圣光闪现/治疗链)")
+	local realPlayV = _G.PlaySoundFile
+	local miss0 = V.stats.missing
+	_G.PlaySoundFile = function() return true end
+	ok(V.play("绝不存在的技能名") == false and V.stats.missing == miss0 + 1,
+		"未登记名字: 直接计入 missing(索引校验)")
+	local miss1 = V.stats.missing
+	_G.PlaySoundFile = function() return false end
+	ok(V.play("圣光之锤") == false and V.stats.missing == miss1 + 1,
+		"PlaySoundFile 返回 false(文件缺失): 计入 missing, 不抛错不刷屏")
+	local miss2, play0 = V.stats.missing, V.stats.played
+	_G.PlaySoundFile = function() return true end
+	ok(V.play("圣光之锤") == true and V.stats.played == play0 + 1 and V.stats.missing == miss2,
+		"文件存在时正常播放并计入 played")
+	_G.PlaySoundFile = function() error("模拟客户端拒绝") end
+	local miss3 = V.stats.missing
+	local okErrV = pcall(function() return V.play("圣光之锤") end)
+	ok(okErrV and V.stats.missing == miss3 + 1, "PlaySoundFile 抛错: 静默计入 missing, 不向上抛")
+	_G.PlaySoundFile = realPlayV
 	local played = {}
 	_G.PlaySoundFile = function(path, ch)
 		played[#played + 1] = tostring(path) .. "@" .. tostring(ch)
