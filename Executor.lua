@@ -22,6 +22,8 @@ if HuaGuDuo.Executor then return HuaGuDuo.Executor end
 
 local Engine = HuaGuDuo.Engine
 local APL = HuaGuDuo.APL
+--[M1 兼容层: 充能/物品CD等"有没有某接口"的判定统一走 Core/Compat, 本文件不再探测命名空间]
+local Compat = HuaGuDuo.Compat
 
 if not (Engine and Engine.enabled) then
 HuaGuDuo.Executor = { enabled = false }
@@ -1677,10 +1679,9 @@ local function slotCastable(slot)
 slot = tonumber(slot)
 if not slot or slot <= 0 then return false end
 if not GetInventoryItemID or not GetInventoryItemID("player", slot) then return false end
-if GetInventoryItemCooldown then
-local s = GetInventoryItemCooldown("player", slot)
+--[M1: 装备槽冷却选路交给 Compat; 接口缺失返回 nil, 视为可施放]
+local s = Compat and Compat.InventoryCooldown("player", slot)
 if s and s > 0 then return false end
-end
 return true
 end
 
@@ -1690,10 +1691,9 @@ local iid = Engine.USE_ITEM_IDS[name]
 if not iid then return false end
 local ok, n = pcall(GetItemCount, iid, true)
 if not ok or (tonumber(n) or 0) <= 0 then return false end
-if GetItemCooldown then
-local s = GetItemCooldown(iid)
+--[M1: 物品冷却选路交给 Compat; 接口缺失返回 nil, 视为可施放]
+local s = Compat and Compat.ItemCooldown(iid)
 if s and s > 0 then return false end
-end
 return true
 end
 
@@ -1783,7 +1783,7 @@ end
 end
 end
 if cd and cd > 0.2 then
-local charges = GetSpellCharges and select(1, GetSpellCharges(resID))
+local charges = Compat and Compat.SpellCharges(resID)
 if not (charges and charges > 0) then
 if HuaGuDuoDB and HuaGuDuoDB.debugPower and id == 425777 then
 print(string.format("ROWC-CDBLOCK t=%.2f id=%s cd=%.2f charges=%s", GetTime(), tostring(id), cd, tostring(charges)))
@@ -1810,7 +1810,7 @@ end
 if nm then
 local ns, nd = GetSpellCooldown(nm)
 if ns and ns > 0 and nd and nd > 0 and not isGcdPair(ns, nd) and (ns + nd - GetTime()) > 0.2 then
-local charges = GetSpellCharges and select(1, GetSpellCharges(nm))
+local charges = Compat and Compat.SpellCharges(nm)
 if not (charges and charges > 0) then Executor._rcWhy = "cdname:" .. string.format("%.2f", ns + nd - GetTime()) return false end
 end
 end
@@ -2040,7 +2040,7 @@ if rem > 0 then
 -- gcd 内的排队由 APL 自行用 cdOf(rem-lock) 预判, 这里不再二次放宽, 否则会出现
 -- "图标亮着主技能但CD还剩1s、点下去没反应"的显示误导(射击猎爆炸射击/狂暴战嗜血实测).
 if rem > 0.45 then
-local charges = GetSpellCharges and select(1, GetSpellCharges(castID or firstNm))
+local charges = Compat and Compat.SpellCharges(castID or firstNm)
 if not (charges and charges > 0) then
 if HuaGuDuoDB and HuaGuDuoDB.debugPower then
 print(string.format("ROWMAC-PRICD t=%.2f id=%s cast=%s cid=%s rem=%.2f",
@@ -3358,6 +3358,7 @@ local o = {}
 local function fmt(v) return tostring(v) end
 
 --[2026-10-08 v2.0 调试工具: 一键诊断, 一次性输出所有关键信息]
+--@compat-allow 诊断只读探测: 逐接口对拍原始返回值供排查, 不参与推荐/施放分支
 o[#o+1] = "=== 客户端环境 ==="
 o[#o+1] = string.format("客户端=%s 玩家=%s 职业=%s",
 --[2026-10-20 L2修复: toversion为未定义全局恒nil→版本恒显示"未知", 改用GetBuildInfo(泰坦端已验证存在)]
@@ -3464,6 +3465,7 @@ o[#o+1] = string.format("id=%s name=%s CSpell.start=%s dur=%s | GetSC.start=%s d
 id, tostring(GetSpellInfo(id)), fmt(cStart), fmt(cDur), fmt(oStart), fmt(oDur),
 tostring(Engine and Engine.getSpellCD(id)))
 end
+--@compat-end
 
 o[#o+1] = string.format("=== GCD=%s lastGCDStart=%s GCDlock=%s ===",
 tostring(Engine and Engine.getGCD()), tostring(Executor.lastGCDStart),
