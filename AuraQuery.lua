@@ -14,6 +14,12 @@ if HuaGuDuo.AuraQuery then return HuaGuDuo.AuraQuery end
 local Engine = HuaGuDuo.Engine
 if not Engine then return end
 
+--[M1 兼容层: 光环元组的跨端差异(原生 UnitAura / 仅 UnitBuff-Debuff / C_UnitAuras 合成)
+-- 统一由 Core/Compat.AuraRaw 提供, 本文件只做索引缓存与匹配]
+local Compat = HuaGuDuo.Compat
+if not Compat then return end
+local UnitAura = Compat.AuraRaw
+
 local UnitBuff = UnitBuff
 local UnitDebuff = UnitDebuff
 local UnitExists = UnitExists
@@ -151,17 +157,8 @@ HGD_getGCD = function() return Engine.getGCD() end
 
 --[光环查询核心: 按技能名/ID遍历单位光环, 命中后原样返回该条目完整多返回值
 -- 必须返回多返回值而不能只取name: 下游 HGD_getBuff 依赖 count/duration/expirationTime]
-local UnitAura = UnitAura
-if UnitAura == nil then
--- 新客户端(C_接口)兼容: 旧签名不存在时按索引解包aura数据
-UnitAura = function(unitToken, index, filter)
-local auraData = C_UnitAuras.GetAuraDataByIndex(unitToken, index, filter)
-if not auraData then
-return nil;
-end
-return AuraUtil.UnpackAuraData(auraData)
-end
-end
+--[M1: 原"新客户端(C_接口)兼容"分支(UnitAura 缺失时用 C_UnitAuras + AuraUtil 解包)
+-- 已收敛到 Core/Compat.AuraRaw, 本文件不再持有任何 flavor 分支]
 
 --[2026-11-05 性能修复(周期性卡顿/鼠标顿挫): 原实现对每次查询都从 index=1 线性扫描 UnitAura,
 -- 且命中后再调用一次 UnitAura 取完整元组。各 APL 单帧内调用 HGD_getBuff/HGD_GetUnitBuff 数十次,
