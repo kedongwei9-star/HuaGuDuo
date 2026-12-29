@@ -1,0 +1,211 @@
+# HuaGuDuo 全专精 APL 缺陷审计报告
+
+- 分支：`audit/apl-bugs`（基于 `refactor/unified` 尖端 `51eba78`）
+- 审计范围：四端（titan/mop/tbc/vanilla）共 111 个专精 APL、`APL_Loader`、`APL_Importer`、`Loader→Engine/AuraQuery/Executor` 接口
+- 约束遵守：未改 `UI/`、`HUD`、`Libs/`、任何 `.toc`、任何重构流程产物；未合并 main；契约 §9 R1 冻结的四个专精只记录不改
+- 结论：**修复 12 类缺陷（19 个文件）**，四端审计 0 抛错 / 0 落空 / 0 结构违规；全量门禁 rc=0，1998 拍逐拍基线 diff=0
+
+---
+
+## 1. 基线与基线差异
+
+| 项目 | 结果 |
+| --- | --- |
+| 基线来源 | `/home/trae/huaguduo-m5-handoff/huaguduo-m5.bundle`，恢复分支 `refactor/unified` |
+| 实际 HEAD | `51eba78`（tree `bc25312`），任务书写的目标提交是 `c029de1` |
+| 差异判定 | `git diff --stat c029de1 51eba78 -- APL` **为空** → APL 数据零差异；差异只在 Core/Compat、Core/Executor（12 行）、Dispel/Hud/UI/语音 |
+| 影响 | 本次 APL 审计结论对 `c029de1` 同样成立；不使用 `c029de1` 是因为 bundle 里 `refactor/unified` 尖端已是 `51eba78` |
+
+`audit/apl-bugs` 直接从 `51eba78` 拉出，工作区干净，无 detached HEAD。
+
+---
+
+## 2. 方法与工具
+
+1. **基线门禁**：先跑通 `gates.sh`（多 TOC、语法、flavor 纪律、四档兼容冒烟、核心逐拍、111 专精 1998 拍、UI 冒烟、音频），确认基线干净，避免把既有问题算到本次改动上。
+2. **新增离线审计工具** `tools/apl_audit.lua`（四端 × 专精 × 18 场景 = 1998 场景）：
+   - 结构断言：必填字段、ActionList 行合法性、重复 id、行数上限、6603 兜底、宏体非空
+   - 决策断言：`@ERR`（Callback 抛错）、`@UNMAPPED`（返回值不在 ActionList → Executor 会清空推荐、HUD 熄灭）、`@BADTYPE`
+   - 未学门断言：`@WARN`（"全部法术未学会"场景仍推荐合成爆发宏）
+   - 全局缺失审计：`@GLOBALMISS`（APL 读了环境里不存在的名字）
+   - 每场景重建 `Engine` 别名索引，避免 `resolveID` 缓存把"未学"用例变成假阴性（这一条本身就是通过一次假阴性排查出来的）
+3. **针对性用例** `tools/apl_import_test.lua`（13 条断言）：覆盖导入链路两处缺陷，且已验证"未修复时确实失败"。
+4. 交叉验证：读取 `contracts/apl_schema.md`、`Engine.getSpellCD/getBuff/getDebuff/resolveID/isKnownSpell`、`Executor.mapSpellToIndex/macroCastable`、`Compat.SpellIsKnown` 逐项核对语义，不凭印象判定。
+
+---
+
+## 3. 问题清单（专精 / 现象 / 根因 / 证据）
+
+### P1 泰坦武器战：破恐惧功能整场失效（HUD 熄灭）
+
+- 现象：被恐惧时 HUD 不提示、直接熄灭；恐惧前后推荐正常。
+- 根因：Callback 在 `hasFear()` 时 `return S.BerserkerRage`(18499)，但 ActionList 没有 18499 行。`Executor.mapSpellToIndex` 查不到索引即清空推荐。
+- 证据：`APL/titan/APL_ArmsWarrior.lua` 原 201–202 行 return，原 ActionList（7–40 行）无 18499；同文件 `FuryWarrior` 有 `{ S.BerserkerRage, "spell", "狂暴之怒" }` 可对照。
+- 修复：`APL/titan/APL_ArmsWarrior.lua:92` 补行（与 FuryWarrior 同口径）。提交 `83c76af`。
+
+### P2 熊猫暗牧：宝珠≥2 / 多目标时推荐被清空
+
+- 现象：宝珠攒到 2 层起、或多目标 AOE 时 HUD 熄灭，爆发窗口打不开。
+- 根因：Callback 返回 `S.PowerInfusion`(10060)，ActionList 无 10060 行。
+- 证据：`APL/mop/APL_ShadowPriest.lua` 原 199–201 行 return；原 ActionList（61–112 行）无 10060。
+- 修复：`APL/mop/APL_ShadowPriest.lua:72` 补 `{S.PowerInfusion, "spell", "能量灌注"}`。提交 `83c76af`。
+
+### P3 泰坦猫德：ActionList 重复 id（契约 §2.3 违规）
+
+- 现象：无功能崩溃，但契约规定后一行被忽略，属于数据脏行。
+- 根因：ActionList 第 2 行与第 18 行同为 `{50334, "spell", "狂暴"}`。
+- 证据：`APL/titan/APL_FeralDruid.lua` 原 105 行；审计 `@STRUCT DRUID:FERAL row18 id=50334 与 row2 重复`。
+- 修复：删第 18 行（保留第 2 行）。提交 `83c76af`。
+
+### P4 TBC 元素萨：空宏体死行
+
+- 现象：ActionList 存在一个永远返回不了的宏行，契约要求 `kind=macro` 必须有宏体。
+- 根因：遗留占位 `{9000002, "macro", ""}`，Callback 只返回 9000001。
+- 证据：`APL/tbc/APL_ElementalShaman.lua` 原 62 行；审计 `@STRUCT SHAMAN:ELEMENTAL row2 名称为空`。
+- 修复：删除该行。提交 `83c76af`。
+
+### P5 泰坦战斗贼 / 敏锐贼：每次决策拍抛错，整块推荐落空
+
+- 现象：主手匕首判定相关分支（背刺/出血/毒伤）完全失效；Executor 计入 cbErrors。
+- 根因：`IsMainHandDagger()` 直调 `GetItemInfoInstant` —— 5.0+ API，3.3.5 客户端没有这个全局，每拍 `attempt to call a nil value`。
+- 证据：`APL/titan/APL_CombatRogue.lua` 原 45–50 行、`APL/titan/APL_SubRogue.lua` 原 152–157 行（调用点 293/413/447）；`Core/Compat.lua` 无该 API 包装、`Core/APLEnv.lua` 无对应 shim。
+- 修复：特性探测 —— 有 `GetItemInfoInstant` 用它；否则回退 3.x 的 `GetItemInfo`（第 6/7 位是本地化 class/subclass 字符串，判 `"武器"/"匕首"`）；都不可用返回 false（按非匕首降级），不抛错。`APL/titan/APL_CombatRogue.lua:52-59`、`APL/titan/APL_SubRogue.lua:157-164`。提交 `f993657`。
+
+### P6 熊猫防护战：雷霆一击每拍重推（吃掉盾猛/复仇 GCD）
+
+- 现象：单体目标也一直在提示雷霆一击，减伤/仇恨技能被挤掉。
+- 根因：用 `U.debuff(A.Demoralizing=1160 挫志怒吼)` 判断雷霆一击是否需补，而 MoP 雷霆一击施加的是"弱化打击"(Weakened Blows 115798)；单体目标身上永远没有 1160 → 条件恒真。
+- 证据：`APL/mop/APL_ProtWarrior.lua` 原 147–149 行；同专精泰坦端是按"雷霆一击"自身 debuff 判定的（`APL/titan/APL_ProtWarrior.lua:164`）。
+- 修复：新增 `A.ThunderClap = 115798` 并改判 `U.debuff(A.ThunderClap)`。`APL/mop/APL_ProtWarrior.lua:58`、`:151`。提交 `7473ab1`。
+
+### P7 香草猫德 / 战斗贼 / 敏锐贼 / 毁伤贼：连击点恒 0，5 星终结技永不推荐
+
+- 现象：香草端割裂、凶猛撕咬、切割永远不出现在推荐里，只有攒星技能。
+- 根因：经典客户端连击点挂在**目标**上，原实现读 `UnitPower(unit, 4)`（COMBO_POINTS）恒为 0。
+- 证据：`APL/vanilla/APL_FeralDruid.lua` 原 96–105 行（`UnitPower("target",4)`）、`APL/vanilla/APL_{Combat,Sub,Mutilate}Rogue.lua` 原 62/71/65 行（`UnitPower("player",4)`）；tbc 同名文件早已用 `GetComboPoints` 并写明原因，可对照。
+- 修复：改 `GetComboPoints`（新旧签名各试一次，`pcall` 兜底），拿不到再退回 `UnitPower`。`APL/vanilla/APL_FeralDruid.lua:96-119`、三个盗贼文件同构。提交 `4525857`。
+
+### P8 香草猫德：`/hgd` 诊断报错
+
+- 现象：香草猫德执行诊断时抛错，诊断输出中断。
+- 根因：`debug` 里调 `Engine.getEnergy()`，Engine 无此函数；`Executor.diag` 调用 `APL.debug()` 未加 pcall。
+- 证据：`APL/vanilla/APL_FeralDruid.lua` 原 172 行；`Core/Executor.lua` 诊断路径无 pcall。
+- 修复：改用 `UnitPower("player", 3)`。提交 `4525857`。
+
+### P9 香草暗牧：爆发宏顶死整个循环
+
+- 现象：18 个场景里 17 拍都推荐"爆发"键，正常循环（痛/震爆/鞭笞）完全不出。
+- 根因：爆发条件只有 `cd(能量灌注) <= 窗口`。能量灌注(10060)是戒律 31 点天赋，暗牧常态没有；未学法术的 `GetSpellCooldown` 恒返回 0 → 条件恒真；而 `Executor.macroCastable` 见到宏里的 `/cqs` 首行就判"必定可施放"，于是这个放不出来的宏每拍都被选中。
+- 证据：`APL/vanilla/APL_ShadowPriest.lua` 原 102–107 行；`Core/Executor.lua:1925-1928`（`cqs` 直接 `return true`）；审计 trace 17/18 拍返回 9000001。
+- 修复：补 `Engine.isSpellKnown(10060)` 门（与同文件吞噬瘟疫同口径）。提交 `96061e8`。
+
+### P10 同类型（爆发宏缺 known 门）在其它端共 8 处
+
+同一根因（未学 → CD 恒 0 → 恒真；`/cqs` 宏被判必定可施放），逐专精裁决后补 `isSpellKnown/known` 门：
+
+| 端 | 专精 | 爆发技 | 为何必须加门 | 证据（原行） |
+| --- | --- | --- | --- | --- |
+| vanilla | 增强萨 | 嗜血 2825 | 香草标准 Era 客户端**没有这个法术**（文件头也写明"仅作展示行"），实测 17/18 拍返回爆发宏 → 循环彻底失效 | 原 103 行 |
+| vanilla | 元素萨 | 元素掌握 16166 | 元素 31 点天赋，30/0/21 常见 PVE 加点没有 | 原 108 行 |
+| vanilla | 痛苦术 | 诅咒增幅 18288 | 可选天赋 | 原 120 行 |
+| vanilla | 恶魔术 | 恶魔牺牲 18788 | 可选 31 点天赋；没点则"暗影之拥"永不出现，`not buffUp` 恒真 | 原 115 行 |
+| vanilla | 毁灭术 | 灵魂之火 | 48 级训练师技能，低级角色未学 | 原 112 行 |
+| vanilla | 猫德 | 猛虎之怒 9846 | 40 级训练师技能，低级角色未学 | 原 131 行 |
+| mop | 奥法 | 奥术强化 | 专精技能，低等级未学 | 原 102 行 |
+| mop | 毁灭术 | 黑暗灵魂:不稳 | 专精技能，低等级未学 | 原 101 行 |
+| mop | 冰 DK | 冰霜之柱 | 专精技能，低等级未学 | 原 122 行 |
+
+已学 / 满级角色行为不变（这也是 1998 拍逐拍基线 diff=0 的原因）。提交 `96061e8`。
+
+### P11 导入链路：内置 APL 原文无法导入（`setfenv` 被沙箱屏蔽）
+
+- 现象：把任意内置 APL（或按内置格式写的 APL）文本粘进"导入 APL"，必报 `attempt to call a nil value (global 'setfenv')`。
+- 根因：`SANDBOX_DENY` 把 `setfenv/getfenv` 屏蔽成 nil，而 111/111 内置 APL 第 2 行都是 `setfenv(1, HuaGuDuo.APLEnv.X)`。
+- 证据：`APL/APL_Importer.lua` 原 181–184 行（DENY）；实测暗牧原文导入失败。
+- 修复：沙箱 env 上提供 no-op `setfenv`（保持沙箱环境，不切到真 `_G`/`APLEnv`，不破坏隔离）与返回沙箱 env 的 `getfenv`。`APL/APL_Importer.lua:402-411`。提交 `7f398ab`。
+
+### P12 导入链路：同 id 重新导入后实机仍跑旧代码
+
+- 现象：导入一个 id 后修改内容再导入（同 id），界面显示已更新，运行期推荐行为不变。
+- 根因：`registerImported` 只 `applySelection`（重指 `APLs` 指针），不调 `activateIfCurrent`；`HuaGuDuo.APL` 仍指旧对象，`APLLoader.Check` 因 key 相同早返，无法自愈。
+- 修复：紧随 `applySelection(key)` 后调 `activateIfCurrent(key)`（战斗中由 `Executor.setAPL` 内部排队）。`APL/APL_Importer.lua:793`。提交 `7f398ab`。
+
+> P11/P12 已配用例：`tools/apl_import_test.lua`。**未修复时实测 2 条失败**（A1 `setfenv` nil、B6 未重新激活），修复后 13/13 通过。
+
+---
+
+## 4. 修复提交（`audit/apl-bugs`，基于 `51eba78`）
+
+| 提交 | 内容 |
+| --- | --- |
+| `83c76af` | fix(apl): 回调返回值不在 ActionList 导致推荐清空/结构违规（武器战、暗牧、猫德重复行、元素萨空宏行） |
+| `f993657` | fix(apl): 泰坦盗贼匕首判定改特性探测，不再直调 5.x `GetItemInfoInstant` |
+| `7473ab1` | fix(apl): 熊猫防护战雷霆一击改判自身 debuff（弱化打击 115798） |
+| `4525857` | fix(apl): 香草端连击点改读 `GetComboPoints`；猫德诊断改用 `UnitPower` |
+| `96061e8` | fix(apl): 爆发宏补 known 门（香草 6 处 + 熊猫 3 处 + 香草暗牧） |
+| `7f398ab` | fix(apl-import): 沙箱补 `setfenv/getfenv`、同 id 重导入重新激活，附 13 条离线用例 |
+| `40eebf6` | chore(tools): 新增 `tools/apl_audit.lua`（四端 × 专精 × 18 场景审计） |
+
+改动统计（不含本报告）：23 文件，+1214 / −16，其中审计工具与离线用例占 1089 行。
+
+---
+
+## 5. 回归结果
+
+### 5.1 全量门禁（`gates.sh /tmp/hgd-audit/final .`，总体 rc=0）
+
+| 门 | 结果 |
+| --- | --- |
+| 多 TOC 校验（四端 + 兜底） | 通过 |
+| Lua 语法 | 141 文件 / 0 错误（BOM=1 为既有 `Core/Executor.lua`，与基线相同） |
+| flavor 层级纪律（含 `--core-zero`） | 通过 |
+| 兼容冒烟 4 档 | titan 72/0、mop 74/0、tbc 68/0、vanilla 55/0 |
+| 核心层逐拍（baseline vs unified） | 全部节拍无报错 |
+| APL 逐专精逐拍（主门） | titan 30×18、mop 34×18、tbc 27×18、vanilla 20×18 = **111 专精 1998 拍，diff=0** |
+| 对 M3 基线 & 对兜底 TOC | 四端 `对M3基线diff=0 对兜底TOC diff=0` |
+| 四套数据同端同时加载 | 四端 `与单套diff行=0` |
+| UI 冒烟 | titan 343/0（其余三端见 `after/ui-*.txt`） |
+| 随包音频 | 通过（每个名字 9 个文件齐全、体积达标） |
+
+### 5.2 审计工具（修复后）
+
+| 端 | 场景数 | errors | unmapped | globalmiss | 结构违规 |
+| --- | --- | --- | --- | --- | --- |
+| titan | 540 | 0 | 0 | 0 | 0 |
+| mop | 612 | 0 | 0 | 0 | 0 |
+| tbc | 486 | 0 | 0 | 0 | 0 |
+| vanilla | 360 | 0 | 0 | 0 | 0 |
+
+修复前基线：titan/mop/tbc/vanilla 分别有 `@STRUCT DRUID:FERAL 重复 50334`、`@STRUCT SHAMAN:ELEMENTAL 空宏名`，以及香草 6 个专精的 `@WARN 未学仍推爆发宏`（审计 trace 里增强萨 17/18 拍）。
+
+### 5.3 导入链路用例
+
+`tools/apl_import_test.lua`：13/13 通过；`git stash` 回退 `APL_Importer.lua` 后 2 条失败（A1/B6），证明用例确实能拦住这两个缺陷。
+
+### 5.4 逐拍 diff=0 的说明
+
+逐拍桩里 `IsSpellKnown` 恒真，known 门在"满级全技能"口径下是空操作，因此 P10 的 9 处改动不会改变基线拍；它们影响的是"未学/低级"口径，由 `tools/apl_audit.lua` 的 `no-spells` 场景覆盖。P7 的连击点改动同样不改变基线拍（桩里 `GetComboPoints` 已按 `power[4]` 实现），但真机上把"恒 0"改成"真实点数"是行为变化，需要在香草端实机复验（见第 6 节）。
+
+---
+
+## 6. 未解决项与需裁决
+
+1. **契约 §6 版本字段 / §2.2 声明式 Nodes 在导入链路完全未实现**：`APL_Importer` 只识别 `Callback/ActionList` 及其别名，`Nodes` 形式的声明式 APL 即使能导入也不会被执行。属契约与实现的整体差距，超出本次"缺陷修复"边界，未改。
+2. **治疗 APL 行数超契约**：部分治疗 APL 的 ActionList 达 189–517 行，契约 §2.3 上限 64 行。需要裁决是放宽契约还是裁剪数据（裁剪会影响治疗决策，必须实机验证），本轮未动。
+3. **香草鸟德"飓风"（16914）按普通 spell 行推荐**：它是地面指向技，直接按 spell 行推荐会施放失败。因 `APL_BalanceDruid.lua` 属契约 §9 R1 冻结清单，只记录不改。
+4. **泰坦猫德写用户设置**：`APL/titan/APL_FeralDruid.lua:483/488` 存在 `SetCVar("SpellQueueWindow", 200/400)`，违反"只推荐、不改用户设置"红线，需产品裁决（是否改为只读窗口、或仅在脱战时提示用户）。本轮未改，避免影响既有手感节奏。
+5. **mop/tbc 部分 APL 缺射程判定**：近战/远程技能只靠 Executor 的 `spellIDCastable` 兜底，没有 APL 层的 `IsSpellInRange` 判定；超距时会出现"提示了但放不出"的短窗口，未做数据层补全。
+6. **香草端实机复验项（本轮只能离线证明）**：连击点改 `GetComboPoints` 后，5 星终结技/切割首次会真正进入推荐；建议在香草客户端木桩各测 2 分钟，确认不出现"满星仍推攒星"或"切割重复刷"。
+7. **契约 §9 R1 冻结四专精**（FrostMage / BalanceDruid / RetPaladin / BMHunter，四端共 16 个文件）本轮只记录不改；审计未在其中发现 `@ERR/@UNMAPPED/@STRUCT`，只有若干 `@INFO`（末行非 6603 兜底、单一返回结果），见下条桩限制。
+8. **审计桩的已知限制（不是缺陷结论）**：默认场景无 buff、无宠物，导致部分专精"全部场景只返回 1 种结果"（如暗牧恒推暗影形态、狂暴战恒推战斗怒吼、香草兽王猎恒推平砍）。这些一律不作为缺陷，需实机复核。
+9. **tbc 7 处 `@WARN` 判定为设计行为**：兽王/射击/生存猎、惩戒骑、元素萨、武器战、狂暴战的爆发分支走 `Engine.hasAnyBurstReady()`（种族/饰品/药水任一就绪即推荐统一爆发宏），属"统一爆发"策略，不是缺 known 门，保留不变。
+
+---
+
+## 7. 未触碰范围（自检）
+
+- 未改 `UI/`、`Core/HudData.lua`、HUD 相关文件
+- 未改 `Libs/`（LibStub、LibCustomGlow）
+- 未改任何 `.toc`（无新增运行期文件：新增的两个文件都在 `tools/`，不参与游戏加载）
+- 未改 `tools/api_facts.json` 等重构流程产物，未手写任何生成物
+- 未合并 main，分支为 `audit/apl-bugs`（`git symbolic-ref --short HEAD` 已核对）
