@@ -4,6 +4,11 @@ HuaGuDuo = HuaGuDuo or {}
 local HuaGuDuo = HuaGuDuo
 if HuaGuDuo.Engine then return HuaGuDuo.Engine end
 
+--[M1 兼容层: 跨客户端 API 差异一律经 Core/Compat.lua, 本文件不再出现 C_ 命名空间分支。
+-- 加载顺序由 HuaGuDuo.toc 保证(Core/Compat.lua 在 Engine 之前); 缺失说明 TOC 被改坏]
+local Compat = HuaGuDuo.Compat
+if not Compat then return end
+
 --[2026-11-01 污点修复: 不再向 _G 注入 IsEncounterInProgress 兜底。
 -- 原做法把插件函数挂到正式服同名 API 上, 任何调用该全局的其它插件其执行路径都会被判定为受污染,
 -- 战斗中触发 ADDON_ACTION_BLOCKED ... Frame:SetHeight。改为命名空间函数, 仅本插件与导入沙箱使用]
@@ -12,9 +17,6 @@ local rawInEncounter = IsEncounterInProgress
 local Engine = {}
 
 local UnitBuff = UnitBuff
-local UnitDebuff = UnitDebuff
-local GetSpellCooldown = GetSpellCooldown
-local GetItemCooldown = GetItemCooldown
 local GetTime = GetTime
 local GetSpellInfo = GetSpellInfo
 local UnitExists = UnitExists
@@ -131,26 +133,9 @@ if castOffMasked(spellID) then return 999 end
 local ce = StateCache.cdEpoch[spellID]
 if ce == cacheEpoch then return StateCache.cdVal[spellID] or 0 end
 
-local startTimeCooldown, durationCooldown, enabled
-if C_Spell and C_Spell.GetSpellCooldown then
-local ok, info = pcall(C_Spell.GetSpellCooldown, spellID)
-if ok and info then
-startTimeCooldown = info.startTime
-durationCooldown = info.duration
-enabled = info.isEnabled
-end
-end
-
-if not startTimeCooldown then
---[2026-10-20 L10修复: 旧API路径补捕获第3返回enabled——原丢弃后下方138行"not enabled"恒真,
--- 任何duration≤0.5s的CD(含正常进行中的短CD)都被清空恒报就绪(C_Spell缺失时的fallback路径)]
-startTimeCooldown, durationCooldown, enabled = GetSpellCooldown(spellID)
-end
-
-if not startTimeCooldown then
-local nm = GetSpellInfo(spellID)
-if nm then startTimeCooldown, durationCooldown, enabled = GetSpellCooldown(nm) end
-end
+--[M1: 三级级联(C_Spell → 旧全局按ID → 旧全局按名称)收敛到 Core/Compat.SpellCooldown;
+-- 返回口径不变(start, duration, enabled), 全路径不可用时三值均为 nil]
+local startTimeCooldown, durationCooldown, enabled = Compat.SpellCooldown(spellID)
 
 startTimeCooldown = startTimeCooldown or 0
 durationCooldown = durationCooldown or 0
@@ -225,10 +210,9 @@ function Engine.getSpellQueueWindow()
 local now = GetTime()
 if sqwCache and now - sqwAt < 5 then return sqwCache end
 local v
-if C_Spell and C_Spell.GetSpellQueueWindow then
-local ok, win = pcall(C_Spell.GetSpellQueueWindow)
-if ok and win and win > 0 then v = win / 1000 end
-end
+--[M1: 施法队列窗口的命名空间/旧 CVar 差异由 Core/Compat.SpellQueueWindow 处理]
+local win = Compat.SpellQueueWindow()
+if win and win > 0 then v = win end
 v = v or (tonumber(GetCVar("SpellQueueWindow")) or 400) / 1000
 sqwCache, sqwAt = v, now
 return v
@@ -266,9 +250,9 @@ end
 
 local function hasOnUseSpell(itemID)
 if not itemID then return false end
-local getSpell = (C_Item and C_Item.GetItemSpell) or GetItemSpell
-local ok, name = pcall(getSpell, itemID)
-return ok and name ~= nil and strlen(name) > 0
+--[M1: 物品"使用"法术读取(C_Item / 旧全局, 且现代接口返回表)交给 Compat.ItemSpell]
+local name = Compat.ItemSpell(itemID)
+return name ~= nil and strlen(name) > 0
 end
 
 --[2026-11-01 校准: 物品失败熔断状态 (30秒, 物品使用失败后跳过)]
@@ -327,7 +311,7 @@ if not hasOnUseSpell(slotItemID) then
 -- 返回(start=0, duration=0), 上方d>0不成立→落回86400→HGD_getItemCD(10)<=0永假→独立手套分支
 -- (恶魔术/防骑/邪DK等)CD转好后永不触发. 修复=门闩: 首次观察到槽位进CD时记录当前装备itemID;
 -- 之后duration==0且槽位装备未变即证明CD已转好, 返回0. 换装备后门闩自动失效回到86400保守态]
-local s, d = GetInventoryItemCooldown("player", itemID)
+local s, d = Compat.InventoryCooldown("player", itemID)
 if s and d and d > 0 then
 if not StateCache.gloveLatch then StateCache.gloveLatch = {} end
 StateCache.gloveLatch[itemID] = slotItemID
@@ -349,14 +333,10 @@ end
 itemID = slotItemID
 end
 
-local fn = (C_Container and C_Container.GetItemCooldown) or GetItemCooldown
-if not fn then
-StateCache.itemVal[itemID] = 0
-StateCache.itemEpoch[itemID] = cacheEpoch
-return 0
-end
-local ok, start, duration, enable = pcall(fn, itemID)
-if not ok or not start or not duration or duration <= 0 or (enable ~= nil and enable == 0) then
+--[M1: 物品冷却 API(C_Container / C_Item / 旧全局)由 Core/Compat.ItemCooldown 选路;
+-- 全路径不可用时三值均 nil, 与下方"未进CD即视为就绪"的旧行为一致]
+local start, duration, enable = Compat.ItemCooldown(itemID)
+if not start or not duration or duration <= 0 or (enable ~= nil and enable == 0) then
 StateCache.itemVal[itemID] = 0
 StateCache.itemEpoch[itemID] = cacheEpoch
 return 0
@@ -403,9 +383,10 @@ spellID = Engine.resolveID(spellID) or spellID
 end
 local cc = StateCache.known and StateCache.known[spellID]
 if cc and cc.e == cacheEpoch then return cc.v end
-local ok, knownRaw = pcall(IsSpellKnown, spellID)
-
-local known = ok and (knownRaw == true or knownRaw == 1)
+--[M1: 已学判定的跨端级联(旧全局 → IsPlayerSpell → C_SpellBook)在 Core/Compat.SpellIsKnown;
+-- 旧全局优先是为了保持泰坦端已实机校准的判定口径不变]
+local knownRaw = Compat.SpellIsKnown(spellID)
+local known = knownRaw == true or knownRaw == 1
 if not StateCache.known then StateCache.known = {} end
 StateCache.known[spellID] = { v = known, e = cacheEpoch }
 return known
@@ -426,24 +407,10 @@ end
 
 function Engine.hasDispellableDebuff(unit, types)
 if not unit or not types or #types == 0 then return false end
-for i = 1, 40 do
 --[2026-10-15 光环元组修复: retail布局驱散类型在#4(原#5读到的是duration数值, 恒不等于类型串→本函数恒false);
 -- 列表尾改按#1名称判断, 避免无驱散类型的光环提前截断遍历]
-local dName, _, _, dType = UnitAura(unit, i, "HARMFUL")
-if not dName then break end
-for _, t in ipairs(types) do
-if dType == t then return true end
-end
-end
-return false
-end
-
-local function normalizeFilter(filter)
-if not filter then return "HELPFUL" end
-
-local base = filter:match("^%s*([A-Za-z]+)")
-if base == "HARMFUL" then return "HARMFUL" end
-return "HELPFUL"
+--[M1: 取位与布局识别交给 Core/Compat.AuraHasDispellable, 上限仍为 40 条以保持原遍历成本]
+return Compat.AuraHasDispellable(unit, types, 40)
 end
 
 local function normName(n)
@@ -478,52 +445,22 @@ end
 
 local function findAura(unit, auraID, filter, isDebuff)
 if not UnitExists(unit) or not auraID then return nil end
-local scan = isDebuff and UnitDebuff or UnitBuff
-local baseFilter = normalizeFilter(filter)
 
 local wantPlayer = filter and (filter:find("PLAYER", 1, true) ~= nil)
 
 local targetNorm = getNormNameCached(auraID)
 
---[2026-10-08 v2.0 Bug修复: C_UnitAuras在WotLK行为和正式服不一样, 导致buff/debuff检测错误, 禁用, 只用经典API]
--- if C_UnitAuras and C_UnitAuras.GetAuraDataByIndex then
-if false and C_UnitAuras and C_UnitAuras.GetAuraDataByIndex then
-
-local cf = filter or (isDebuff and "HARMFUL" or "HELPFUL")
-local idx = 1
-while true do
-local ok, info = pcall(C_UnitAuras.GetAuraDataByIndex, unit, idx, cf)
-if not ok or not info then break end
-local sid = info.spellId or 0
-local nm = normName(info.name)
-if (sid and sid == auraID) or (targetNorm ~= "" and nm == targetNorm) then
-
-local srcOK = (not wantPlayer) or (not info.sourceUnit) or UnitIsUnit("player", info.sourceUnit)
-if srcOK then
-
-local cnt = tonumber(info.applications)
-if not cnt or cnt <= 0 then
-cnt = tonumber(info.count) or tonumber(info.stackCount) or 1
-end
-if cnt <= 0 then cnt = 1 end
-local dur = tonumber(info.duration) or 0
-local exp = tonumber(info.expirationTime) or 0
-if dur == 0 or exp <= 0 then return 999, cnt end
-local remain = exp - GetTime()
-return remain > 0 and remain or 0, cnt
-end
-end
-idx = idx + 1
-if idx > 200 then break end
-end
-end
 local index = 1
 while true do
 --[2026-10-15 光环元组修复: 时光服UnitBuff/UnitDebuff为retail 15值布局(AuraUtil.UnpackAuraData):
 -- #1名 #3层数 #4驱散类型 #5时长 #6到期 #7来源 #10技能ID. 原按旧3.3.5布局取位全部错位:
 -- 层数读到#4驱散串(→层数恒1), 到期读到#7来源串(→剩余恒999), 已由离线桩双路径同帧对拍实证;
 -- 新取位与AuraQuery.HGD_getBuff/Executor:1034的正确解包对齐]
-local name, _, count, _, duration, expirationTime, source, _, _, spellID = scan(unit, index)
+--[M1: 取位与跨端布局识别(10 值 flat / 11 值 rank / C_UnitAuras 合成)统一交给
+-- Core/Compat.AuraScan, 本函数只保留"按 ID 或名称匹配 + 玩家来源校验"的业务逻辑。
+-- 原 C_UnitAuras 分支自 2026-10-08 起被 `if false` 关闭(该命名空间在泰坦端语义不一致),
+-- 其降级路径现由 Compat.AuraRaw 在"无原生元组"的客户端上承担]
+local name, _, count, _, duration, expirationTime, source, _, _, spellID = Compat.AuraScan(unit, index, isDebuff)
 if not name then break end
 local hit = (spellID and spellID == auraID)
 or (targetNorm ~= "" and normName(name) == targetNorm)
@@ -591,34 +528,9 @@ local aliasCache = {}   -- 待解析ID -> 可学ID / false(不可解析, 负缓�
 local ALIAS_PET_IDS = { [53401]=true, [53582]=true, [64495]=true, [55499]=true, [52474]=true }
 
 local function aliasRebuild()
-local idx = {}
-local book = BOOKTYPE_SPELL or "spell"
-local numTabs = 0
-if GetNumSpellTabs then
-local okTabs, n = pcall(GetNumSpellTabs)
-if okTabs then numTabs = n or 0 end
-end
-for i = 1, numTabs do
-local okTab, _, _, offset, numSlots = pcall(GetSpellTabInfo, i)
-if okTab and numSlots then
-for j = 1, numSlots do
-local slotIndex = (offset or 0) + j
-local okItem, nm, _, sid = pcall(GetSpellBookItemName, slotIndex, book)
---[API差异兜底: 部分客户端GetSpellBookItemName不返回第3位spellID, 改走GetSpellBookItemInfo]
-if okItem and (type(sid) ~= "number" or sid <= 0) then
-sid = nil
-if GetSpellBookItemInfo then
-local ok2, _, infoID = pcall(GetSpellBookItemInfo, slotIndex, book)
-if ok2 and type(infoID) == "number" and infoID > 0 then sid = infoID end
-end
-end
-if okItem and nm and nm ~= "" and type(sid) == "number" and sid > 0 then
-idx[nm] = sid
-end
-end
-end
-end
-aliasNames = idx
+--[M1: 法术书枚举(C_SpellBook / 旧三件套 / GetSpellBookItemName 缺第3位 spellID 的兜底)
+-- 收敛到 Core/Compat.SpellBook, 本函数只负责把索引换成 Engine 的别名表]
+aliasNames = Compat.SpellBook()
 aliasCache = {}
 end
 
@@ -995,7 +907,8 @@ if not id or id <= 0 then return 0 end
 if id ~= 6603 and id < 8000000 and Engine.resolveID then
 id = Engine.resolveID(id) or id
 end
-local start, duration = GetSpellCooldown(id)
+--[M1: 冷却选路交给 Core/Compat.SpellCooldown, 返回口径不变; 全路径不可用时 start/duration 均 nil]
+local start, duration = Compat.SpellCooldown(id)
 if duration and duration > 0 then
 local rem = start + duration - GetTime()
 if rem > 0 then return rem end
@@ -1059,8 +972,9 @@ local db = HuaGuDuoDB
 if raceIds and not (db and db.autoRacial == false) then
 for _, id in ipairs(raceIds) do
 if IsSpellKnown(id) then
-local ok, start, dur = pcall(GetSpellCooldown, id)
-if ok and not (start and dur and dur - (GetTime() - start) > 0) then return true end
+--[M1: 冷却选路交给 Compat; 接口缺失时返回 nil, 与旧 pcall 失败口径一致(视为就绪)]
+local start, dur = Compat.SpellCooldown(id)
+if not (start and dur and dur - (GetTime() - start) > 0) then return true end
 end
 end
 end
@@ -1074,9 +988,9 @@ if trinketSlots then
 	if not switchOff then
 	local itemID = GetInventoryItemID("player", slot)
 	if itemID and hasOnUseSpell(itemID) then
-	local fn = (C_Container and C_Container.GetItemCooldown) or GetItemCooldown
-	local ok, start, dur = pcall(fn, itemID)
-	if ok and not (start and dur and dur - (GetTime() - start) > 0) then return true end
+	--[M1: 物品冷却选路交给 Compat; 接口缺失时 nil, 视为就绪]
+	local start, dur = Compat.ItemCooldown(itemID)
+	if not (start and dur and dur - (GetTime() - start) > 0) then return true end
 	end
 	end
 	end
@@ -1084,9 +998,8 @@ if trinketSlots then
 if potionIds and not (db and db.autoPotion == false) then
 for _, pid in ipairs(potionIds) do
 if GetItemCount(pid, true) > 0 then
-local fn = (C_Container and C_Container.GetItemCooldown) or GetItemCooldown
-local ok, start, dur = pcall(fn, pid)
-if ok and not (start and dur and dur - (GetTime() - start) > 0) then return true end
+local start, dur = Compat.ItemCooldown(pid)
+if not (start and dur and dur - (GetTime() - start) > 0) then return true end
 end
 end
 end
