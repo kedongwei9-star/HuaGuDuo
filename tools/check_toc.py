@@ -307,6 +307,16 @@ def check(root, quiet=False):
             err('%s: Core\\Executor.lua 必须在 APL 数据之后' % fn)
         if not (i_ui > i_exec):
             err('%s: UI\\UI.lua 必须在 Executor 之后' % fn)
+        # [2026-12-30 M6 事件: 治疗一键驱散] 决策层钩子要能按名取到模块, 且必须在 UI 之前
+        # (UI 设置页加载期就要调用 Dispel.Sync/Status)。
+        i_dispel = order_of(entries, r'^Core\\Dispel\.lua$')
+        if i_dispel < 0:
+            err('%s: 缺 Core\\Dispel.lua（M6 治疗一键驱散）' % fn)
+        else:
+            if not (i_exec < i_dispel):
+                err('%s: Core\\Dispel.lua 必须在 Core\\Executor.lua 之后' % fn)
+            if not (i_dispel < i_ui):
+                err('%s: Core\\Dispel.lua 必须在 UI\\UI.lua 之前' % fn)
         # [2026-12-30 M6 阶段1] HUD 数据层/调度层先于 UI.lua：
         # UI.lua 在加载期就要把已有 HUD 元素注册进 HudManager，且 HudManager 依赖 HudData。
         i_hdata = order_of(entries, r'^Core\\HudData\.lua$')

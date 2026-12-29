@@ -561,7 +561,7 @@ for name, fn in pairs(SlashCmdList or {}) do
 	if type(fn) == "function" and not seen[fn] then
 		seen[fn] = true
 		slashFn = slashFn or fn
-		for _, sub in ipairs({ "", "diag", "status", "test", "cd", "hudstats" }) do
+		for _, sub in ipairs({ "", "diag", "status", "test", "cd", "hudstats", "dispel" }) do
 			local okc, e = pcall(fn, sub)
 			if not okc then err("斜杠命令 " .. tostring(name) .. " [" .. sub .. "] 报错: " .. tostring(e)) end
 			cmds = cmds + 1
@@ -1454,6 +1454,221 @@ if HD and HM then
 	gdb.hudDensity = "minimal"; gdb.hudAutoAdapt = true
 	gdb.hideHud = false
 	HD.clearDynamic(); HD.sampleNow(); HM.refresh(true)
+end
+
+-- ============================================================
+-- §9 一键驱散(M6): 默认关闭零变化 / 仅治疗插入 / 优先级 / 去重 / 回收
+-- ============================================================
+do
+	local DS = _G.HuaGuDuo.Dispel
+	local Compat9 = _G.HuaGuDuo.Compat
+	local Engine9 = _G.HuaGuDuo.Engine
+	ok(DS ~= nil, "Core/Dispel.lua 已加载(HuaGuDuo.Dispel)")
+	ok(_G.HuaGuDuoDB.dispelEnabled == false, "默认值 dispelEnabled = false(关闭时零变化)")
+	if DS and Compat9 and Engine9 then
+		local aplReal = _G.HuaGuDuo.APL
+		local n0 = #(aplReal.ActionList or {})
+		ok(DS.Override(aplReal) == nil, "关闭时 Override 返回 nil(推荐完全交给 APL)")
+		ok(DS.Install(aplReal) == false, "关闭时 Install 拒绝注入")
+		ok(#aplReal.ActionList == n0, "关闭时 ActionList 行数不变(逐拍 diff=0 的结构前提)")
+
+		-- 开启但仍是非治疗专精: 依旧不注入
+		ok(DS.IsHealerAPL(aplReal.key) == false, "当前冒烟专精不是治疗专精")
+		_G.HuaGuDuoDB.dispelEnabled = true
+		DS.InvalidateSpells()
+		ok(DS.Install(aplReal) == false, "开启但非治疗专精 → 不注入")
+		ok(#aplReal.ActionList == n0, "非治疗专精 ActionList 行数不变")
+		ok(DS.Override(aplReal) == nil, "非治疗专精 Override 仍返回 nil")
+
+		--[兼容层打桩: 本端只认"清洁术(4987)"这一条驱散法术(模拟某端 DBC 只有一种清洁术)]
+		local cName, cKnown, cIcon = Compat9.SpellName, Compat9.SpellIsKnown, Compat9.SpellIcon
+		local cDispel = Compat9.DispelSpells
+		local mx9 = Compat9.DispelMatrix()
+		ok(mx9 ~= nil and mx9.TITAN and mx9.TITAN["PALADIN:HOLY"] ~= nil,
+			"四端驱散矩阵已登记(泰坦神圣骑=清洁术)")
+		if Compat9.Flavor == "VANILLA" then
+			ok(mx9.VANILLA ~= nil and next(mx9.VANILLA) == nil,
+				"vanilla 端矩阵为空(本仓库无治疗专精APL) → 模块不激活")
+		end
+		Compat9.DispelSpells = function(key)
+			if key == "PALADIN:HOLY" then
+				return { { id = 4987, types = { "Magic", "Disease", "Poison" } } }
+			end
+			return cDispel(key)
+		end
+		Compat9.SpellName = function(q)
+			if tonumber(q) == 4987 then return "清洁术" end
+			return cName(q)
+		end
+		Compat9.SpellIsKnown = function(q)
+			if tonumber(q) == 4987 then return true end
+			return cKnown(q)
+		end
+		Compat9.SpellIcon = function(q)
+			if tonumber(q) == 4987 then return "Interface\\Icons\\Spell_Holy_DispelMagic" end
+			return cIcon(q)
+		end
+		DS.InvalidateSpells()
+
+		local fake = { key = "PALADIN:HOLY", ActionList = { { 6603, "spell", "攻击" } } }
+		ok(DS.Install(fake) == true, "治疗专精+开启 → 注入驱散动作行")
+		local spells9 = DS.SpellList("PALADIN:HOLY")
+		ok(#spells9 == 1 and spells9[1].name == "清洁术", "本端驱散法术表=清洁术(名字+已学双门过滤)")
+		ok(#fake.ActionList == 1 + #DS.UNITS, "注入行数 = 单位数(" .. #DS.UNITS .. "), 只追加不覆盖原行")
+		ok(fake.ActionList[1][1] == 6603, "原有APL行位置不变(原行仍在第1位)")
+		local okRows = true
+		for i = 2, #fake.ActionList do
+			local row = fake.ActionList[i]
+			local id = tonumber(row[1]) or 0
+			local txt = tostring(row[3])
+			if id < 8900000 or row[2] ~= "macro" or not txt:find("/cast [@", 1, true) then okRows = false end
+		end
+		ok(okRows, "注入行都是 8900000+ 合成宏行(/cast [@unit,help,nodead] 技能名)")
+
+		-- 目标优先级: 角色 API 可靠 → 坦克 > 治疗(含自己) > 其他
+		local present = { player = true, party1 = true, party2 = true, party3 = true }
+		local debuffed = { player = true, party1 = true, party2 = true, party3 = true }
+		local roles = { player = "HEALER", party1 = "TANK", party2 = "HEALER", party3 = "DAMAGER" }
+		local savedAPI = {}
+		for k, v in pairs({
+			UnitExists = function(u) return present[u] == true end,
+			UnitIsDeadOrGhost = function() return false end,
+			UnitIsConnected = function() return true end,
+			UnitCanAssist = function() return true end,
+			UnitGUID = function(u) return "GUID-" .. tostring(u) end,
+			IsInRaid = function() return false end,
+			UnitGroupRolesAssigned = function(u) return roles[u] end,
+		}) do
+			savedAPI[k] = DS.API[k]
+			DS.API[k] = v
+		end
+		local realHas9 = Engine9.hasDispellableDebuff
+		local realRange9, realVis9 = Compat9.SpellInRange, Compat9.UnitVisible
+		Engine9.hasDispellableDebuff = function(u) return debuffed[u] == true end
+		Compat9.SpellInRange = function() return 1 end
+		Compat9.UnitVisible = function() return true end
+
+		DS.Reset("test")
+		ok(select(1, DS.Pick(fake)) == "party1", "角色API可靠: 坦克优先")
+		debuffed.party1 = false
+		DS.Reset("test")
+		ok(select(1, DS.Pick(fake)) == "party2", "角色API可靠: 其次治疗")
+		debuffed.party2 = false
+		DS.Reset("test")
+		ok(select(1, DS.Pick(fake)) == "player", "角色API可靠: 再次自己")
+		debuffed.player = false
+		DS.Reset("test")
+		ok(select(1, DS.Pick(fake)) == "party3", "角色API可靠: 最后其他")
+
+		-- 角色 API 不可靠(全 NONE) → 明确可复现的兜底顺序: 自己 > 友方目标 > 队伍顺序
+		roles = {}
+		present.target = true
+		debuffed = { player = true, target = true, party1 = true }
+		DS.Reset("test")
+		ok(select(1, DS.Pick(fake)) == "player", "角色API不可靠: 兜底先自己")
+		debuffed.player = false
+		DS.Reset("test")
+		ok(select(1, DS.Pick(fake)) == "target", "角色API不可靠: 兜底其次友方当前目标")
+		debuffed.target = false
+		DS.Reset("test")
+		ok(select(1, DS.Pick(fake)) == "party1", "角色API不可靠: 兜底再按 party1..4 顺序")
+
+		-- 射程/视线/存活检查: 任一不满足就不选该目标(避免空放)
+		debuffed = { player = true, party1 = true }
+		roles = { player = "HEALER", party1 = "TANK" }
+		present.target = nil
+		DS.Reset("test")
+		Compat9.SpellInRange = function(_, unit) if unit == "party1" then return 0 end return 1 end
+		ok(select(1, DS.Pick(fake)) == "player", "坦克超距时不选坦克(改选射程内的自己)")
+		DS.Reset("test")
+		Compat9.SpellInRange = function() return 1 end
+		Compat9.UnitVisible = function(unit) return unit ~= "party1" end
+		ok(select(1, DS.Pick(fake)) == "player", "坦克不可见(近似视线)时不选坦克")
+		DS.Reset("test")
+		Compat9.UnitVisible = function() return true end
+		present.party1 = false
+		ok(select(1, DS.Pick(fake)) == "player", "坦克不存在时不选坦克")
+		present.party1 = true
+
+		-- 去重: 施放确认后同一目标 1.5s 内不重复, 连续按键处理下一个
+		debuffed = { player = true, party1 = true }
+		DS.Reset("test")
+		local u1, _, row1 = DS.Pick(fake)
+		ok(u1 == "party1" and row1 ~= nil, "去重前: 先选坦克并给出可施放动作行")
+		DS.Override(fake)
+		local ex9 = _G.HuaGuDuo.Executor
+		ex9._justCastID, ex9._justCastAt = 4987, GetTime() + 3
+		DS.Override(fake)
+		ok(select(1, DS.Pick(fake)) == "player", "施放确认后同一目标短时间不再选(下一个目标)")
+		ok(DS.IsProcessed("GUID-party1"), "已处理目标按 GUID 记账")
+
+		-- 清理: 换目标 / 脱战 / 目标死亡
+		fireEvent("PLAYER_TARGET_CHANGED")
+		ok(DS.ProcessedCount() == 0, "换目标清空去重队列")
+		DS.Reset("test")
+		DS.Override(fake)
+		ex9._justCastID, ex9._justCastAt = 4987, GetTime() + 4
+		DS.Override(fake)
+		ok(DS.ProcessedCount() >= 1, "再次施放后重新记账")
+		fireEvent("PLAYER_REGEN_ENABLED")
+		ok(DS.ProcessedCount() == 0, "脱战清空去重队列")
+		ex9._justCastID, ex9._justCastAt = nil, nil
+
+		-- 关闭 → 立即交还推荐, 回收注入行
+		_G.HuaGuDuoDB.dispelEnabled = false
+		ok(DS.Override(fake) == nil, "关闭后 Override 立即返回 nil")
+		local nFake = #fake.ActionList
+		ok(DS.Uninstall(fake) == true, "关闭后可回收注入行")
+		ok(#fake.ActionList == nFake - #DS.UNITS, "回收后 ActionList 回到注入前行数")
+		ok(DS.Override(fake) == nil, "回收后不再返回驱散行")
+
+		-- 复位全部桩
+		for k, v in pairs(savedAPI) do DS.API[k] = v end
+		Engine9.hasDispellableDebuff = realHas9
+		Compat9.SpellInRange, Compat9.UnitVisible = realRange9, realVis9
+		Compat9.SpellName, Compat9.SpellIsKnown, Compat9.SpellIcon = cName, cKnown, cIcon
+		Compat9.DispelSpells = cDispel
+		DS.InvalidateSpells()
+
+		-- 设置全链路: 默认/导入/导出/恢复默认
+		local t9 = {}
+		ui.applyDefaults(t9)
+		ok(t9.dispelEnabled == false, "applyDefaults 补 dispelEnabled=false")
+		local keep9 = { dispelEnabled = true }
+		ui.applyDefaults(keep9)
+		ok(keep9.dispelEnabled == true, "applyDefaults 保留用户已设的 dispelEnabled")
+		ok(ui._dispelCb ~= nil, "设置页一键驱散开关已创建")
+		if ui._dispelCb then
+			ok(ui._dispelCb:GetChecked() == false, "开关默认未勾选")
+			ui._dispelCb:SetChecked(true)
+			ui._dispelCb:GetScript("OnClick")(ui._dispelCb)
+			ok(_G.HuaGuDuoDB.dispelEnabled == true, "勾选开关写入 dispelEnabled=true")
+			ui._dispelCb:SetChecked(false)
+			ui._dispelCb:GetScript("OnClick")(ui._dispelCb)
+			ok(_G.HuaGuDuoDB.dispelEnabled == false, "取消勾选写回 false")
+		end
+		if slashFn then
+			local exp9 = {}
+			local realPrint10 = print
+			print = function(...) exp9[#exp9 + 1] = table.concat({ ... }, " ") end
+			slashFn("export")
+			print = realPrint10
+			ok(table.concat(exp9, " "):find("dispelEnabled=", 1, true) ~= nil, "导出串包含 dispelEnabled")
+			local okI9 = pcall(slashFn, "import dispelEnabled=true")
+			ok(okI9 and _G.HuaGuDuoDB.dispelEnabled == true, "导入白名单接受 dispelEnabled")
+			slashFn("import dispelEnabled=false")
+			ok(_G.HuaGuDuoDB.dispelEnabled == false, "导入可复位 dispelEnabled")
+		end
+		local out9 = {}
+		local realPrint11 = print
+		print = function(...) out9[#out9 + 1] = table.concat({ ... }, " ") end
+		local okc9, e9 = pcall(slashFn or function() end, "dispel")
+		print = realPrint11
+		ok(okc9, "/hgd dispel 执行无报错" .. (okc9 and "" or (": " .. tostring(e9))))
+		local txt9 = table.concat(out9, "\n")
+		ok(txt9:find("开关=", 1, true) ~= nil and txt9:find("本端驱散法术=", 1, true) ~= nil,
+			"/hgd dispel 输出开关与本端驱散法术")
+	end
 end
 
 print(string.format("结果: %d 通过, %d 失败", pass, fail))

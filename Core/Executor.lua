@@ -2460,6 +2460,16 @@ local cid = HuaGuDuo.APLEditor.evaluate(APL)
 if cid and Executor.rowCastable(cid) then result = cid end
 end
 
+--[2026-12-30 M6 治疗一键驱散: 治疗专精 + dispelEnabled 开启时, 队伍里有人带可驱散debuff
+-- 就把驱散动作提升为最高优先级. 三个门保证"关闭时零变化":
+--   1) 模块未注入(默认关闭/非治疗专精)时 Override 首行返回 nil;
+--   2) 仍然要过 rowCastable(CD/射程/资源/宏条件), 不通过则保留 APL 原推荐;
+--   3) pcall 隔离, 模块异常不影响推荐主链路(与 APLEditor/Mechanism 同口径)]
+if HuaGuDuo.Dispel then
+local dOk, dRet = pcall(HuaGuDuo.Dispel.Override, APL)
+if dOk and dRet and Executor.rowCastable(dRet) then result = dRet end
+end
+
 --[2026-11-01 P0 机制层: BOSS「停手」类机制(首领施放高危技能/玩家携带高危光环)期间熄灭推荐.
 -- 只改推荐不施放; pcall静默降级, 判定出错自动回原APL; 清空字段与下方 isCastOff 分支同构,
 -- 使UI走已验证的"无推荐"熄灭路径. 缺省不命中时 Override 返回nil, 对推荐零影响]

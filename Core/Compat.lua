@@ -35,7 +35,9 @@ HuaGuDuo.Compat = Compat
 --          WithCooldownMask; SpellCooldown 支持求值期屏蔽
 -- v3 (M2): SpellCastTime 改为每次直查(不缓存读条时间, 避免急速档位被固化);
 --          SpellInfo 缓存行为不变(名字/图标/射程/ID)
-Compat.VERSION = 3
+-- v4 (M6): 新增 DispelSpells/DispelMatrix(四端驱散法术矩阵) 与 UnitVisible(近似视线);
+--          只增函数, 既有接口口径不变
+Compat.VERSION = 4
 
 -- ============================================================
 -- §0 原始 API 快照
@@ -560,6 +562,77 @@ function Compat.SpellQueueWindow()
 		if ok and tonumber(v) then return tonumber(v) / 1000 end
 	end
 	return nil
+end
+
+-- ============================================================
+-- §4b 驱散法术矩阵（M6 治疗一键驱散）
+-- 口径: 只登记"本端法术ID + 该法术能驱散的类型", 不做优先级/目标选择(业务在 Core/Dispel.lua)。
+-- 为什么放这里: 四端的驱散法术ID/可驱散类型属客户端 DBC 差异(与 §2 能力位同性质),
+-- 业务层一律按"专精key → 本端法术表"取, 不写死单一版本。
+-- ID 来源: 各端 APL 数据里已实机校准的驱散技能(APL/<flavor>/); 同一专精的其它驱散法术
+-- 作为候选一起登记, 运行时由 Core/Dispel.lua 用 Compat.SpellName + Compat.SpellIsKnown
+-- 双门过滤 —— 本端没有该法术/该 rank 时自动跳过, 不会推荐放不出来的技能。
+-- types 取值与客户端光环的 dispelType 一致: Magic / Curse / Disease / Poison
+-- ============================================================
+local DISPEL_MATRIX = {
+	TITAN = {
+		["PRIEST:DISCIPLINE"]  = { { id = 527,   types = { "Magic" } },
+		                           { id = 552,   types = { "Disease" } } },
+		["PRIEST:HOLY"]        = { { id = 527,   types = { "Magic" } },
+		                           { id = 552,   types = { "Disease" } } },
+		["PALADIN:HOLY"]       = { { id = 4987,  types = { "Magic", "Disease", "Poison" } } },
+		["SHAMAN:RESTORATION"] = { { id = 51886, types = { "Curse", "Disease", "Poison" } } },
+		["DRUID:RESTORATION"]  = { { id = 2782,  types = { "Curse" } },
+		                           { id = 2893,  types = { "Poison" } } },
+	},
+	MOP = {
+		["PRIEST:DISCIPLINE"]  = { { id = 528,    types = { "Magic" } },
+		                           { id = 552,    types = { "Disease" } } },
+		["PRIEST:HOLY"]        = { { id = 528,    types = { "Magic" } },
+		                           { id = 552,    types = { "Disease" } } },
+		["PALADIN:HOLY"]       = { { id = 4987,   types = { "Magic", "Disease", "Poison" } } },
+		["SHAMAN:RESTORATION"] = { { id = 77130,  types = { "Curse", "Disease", "Poison" } } },
+		["DRUID:RESTORATION"]  = { { id = 2782,   types = { "Curse", "Poison" } } },
+		["MONK:MISTWEAVER"]    = { { id = 115450, types = { "Poison", "Disease", "Magic" } } },
+	},
+	TBC = {
+		["PRIEST:DISCIPLINE"]  = { { id = 527,   types = { "Magic" } },
+		                           { id = 552,   types = { "Disease" } } },
+		["PRIEST:HOLY"]        = { { id = 527,   types = { "Magic" } },
+		                           { id = 552,   types = { "Disease" } } },
+		["PALADIN:HOLY"]       = { { id = 4987,  types = { "Magic", "Disease", "Poison" } } },
+		["SHAMAN:RESTORATION"] = { { id = 526,   types = { "Poison" } },
+		                           { id = 2870,  types = { "Disease" } } },
+		["DRUID:RESTORATION"]  = { { id = 2782,  types = { "Curse" } },
+		                           { id = 8946,  types = { "Poison" } } },
+	},
+	-- 经典旧世(11509): 本仓库 vanilla 池只有 DPS 专精 APL, 没有治疗专精的推荐链路,
+	-- 驱散动作无处插入 → 矩阵留空, 模块在该端不激活(见 docs/design/m6-dispel.md §2)
+	VANILLA = {},
+}
+
+-- 本端某专精的驱散法术表; 该专精在本端没有登记时返回 nil(调用方按"不支持"跳过)
+function Compat.DispelSpells(aplKey)
+	if type(aplKey) ~= "string" then return nil end
+	local byFlavor = DISPEL_MATRIX[Compat.Flavor] or DISPEL_MATRIX.TITAN
+	return byFlavor[aplKey]
+end
+
+-- 整张矩阵(只读, 供 /hgd dispel 与文档对拍)
+function Compat.DispelMatrix()
+	return DISPEL_MATRIX
+end
+
+-- 单位可见性(近似视线判定): UnitIsVisible 是四端都有的旧全局且非受保护。
+-- 返回 true/false; 该端没有这个接口或单位不存在于可见范围时返回 nil(调用方按"不拦"处理)。
+function Compat.UnitVisible(unit)
+	if not unit then return nil end
+	if rawUnitExists and not rawUnitExists(unit) then return false end
+	local rawUnitIsVisible = rawget(_G, "UnitIsVisible")
+	if not rawUnitIsVisible then return nil end
+	local ok, v = pcall(rawUnitIsVisible, unit)
+	if not ok then return nil end
+	return v and true or false
 end
 
 -- 法术书枚举: 返回 { [技能名] = 法术ID }。优先 C_SpellBook, 回退旧三件套。

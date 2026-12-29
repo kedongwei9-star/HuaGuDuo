@@ -148,6 +148,9 @@ t.ttsVoice = "female_calm"
 end
 if t.ttsVolume ~= "low" and t.ttsVolume ~= "mid" and t.ttsVolume ~= "high" then t.ttsVolume = "mid" end
 if t.ttsScope ~= "current" and t.ttsScope ~= "next" and t.ttsScope ~= "both" then t.ttsScope = "both" end
+--[2026-12-30 M6 治疗一键驱散: 默认 false. 关闭时本模块对 APL/推荐/按键/HUD 零改动;
+-- 只有治疗专精 + 开启时才把驱散作为最高优先级动作插入(不改 APL 数据文件)]
+if t.dispelEnabled == nil then t.dispelEnabled = false end
 t.x = t.x or -200
 t.y = t.y or 100
 --[2026-12-29 HUD最小化: 角标默认贴右下角; 拖动松手吸附最近角落并写回本键, 旧存档无此键时补默认]
@@ -2173,9 +2176,9 @@ pages[i] = pg
 end
 --[2026-10-14 外部APL导入: 基本页新增"APL方案"行(y-98, 按钮高20), 页高76->122]
 pages[1]:SetSize(CFG_W, 122)
-pages[2]:SetSize(CFG_W, 372) --[2026-12-29 新增两侧槽滑块/hideHud/朗读三行后加高]
+pages[2]:SetSize(CFG_W, 402) --[2026-12-29 新增两侧槽滑块/hideHud/朗读三行后加高; 2026-12-30 再增一键驱散一行]
 TXC.PAGE_FULL_H[1] = (-PAGE_Y) + 122 + 24
-TXC.PAGE_FULL_H[2] = (-PAGE_Y) + 372 + 24
+TXC.PAGE_FULL_H[2] = (-PAGE_Y) + 402 + 24
 
 local lastContentH = {}
 local function unifyPanelHeight()
@@ -3238,11 +3241,29 @@ if UI._hudDensityBtn then UI._hudDensityBtn.text:SetText("信息密度: " .. (HU
 if UI._hudAutoAdaptCb then UI._hudAutoAdaptCb:SetChecked(db.hudAutoAdapt ~= false) end
 end
 
+--[2026-12-30 M6 治疗一键驱散: 开关默认关. 仅治疗专精+开启时把队友可驱散debuff提升为
+-- 最高优先级动作; 关闭时对 APL/推荐/按键/HUD 零改动. 目标优先级/去重规则见 docs/design/m6-dispel.md]
+y = y - 30
+UI._dispelCb = makeCheck(pageShow, COL1, y, "一键驱散(治疗)", function()
+return db.dispelEnabled == true
+end, function(v)
+db.dispelEnabled = v and true or false
+local d = HuaGuDuo.Dispel
+if d and d.Sync then d.Sync() end
+end, "仅治疗专精生效: 队伍/团队成员带可驱散debuff时, 按键优先对其驱散(每次处理一个目标); 战斗中切换开关会在脱战后生效")
+local dispelHint = pageShow:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+setSmall(dispelHint)
+dispelHint:SetPoint("LEFT", UI._dispelCb, "RIGHT", 10, 0)
+dispelHint:SetText("坦克/治疗 > 自己 > 其他")
+dispelHint:SetTextColor(cv(C.textMid))
+UI.paintDefault(function() dispelHint:SetTextColor(cv(C.textMid)) end)
+UI.dispelHint = dispelHint
+
 --[恢复默认设置]
 y = y - 32
 local resetBtn = makeFlatButton(pageShow, "恢复默认设置", 180, 24)
 resetBtn:SetPoint("LEFT", pageShow, "TOPLEFT", COL1, y)
-makeTip(resetBtn, "将主面板大小/两侧槽大小/冷却转圈/冷却暗化/技能带显示/隐藏信息带/非战斗渐隐/信息密度/场景自动适配/朗读/锁定/隐藏普攻兜底/键位 恢复默认并即时生效")
+makeTip(resetBtn, "将主面板大小/两侧槽大小/冷却转圈/冷却暗化/技能带显示/隐藏信息带/非战斗渐隐/信息密度/场景自动适配/朗读/一键驱散/锁定/隐藏普攻兜底/键位 恢复默认并即时生效")
 resetBtn:SetScript("OnClick", function()
 db.scale = 1.0
 db.showCD = true
@@ -3250,6 +3271,8 @@ db.dimCooldown = true; db.showIcon = true; db.hudFade = true
 db.hideHud = false; db.hudSideScale = 0.75
 db.hudDensity = "minimal"; db.hudAutoAdapt = true
 db.ttsEnabled = false; db.ttsVoice = "female_calm"; db.ttsVolume = "mid"; db.ttsScope = "both"
+db.dispelEnabled = false
+if HuaGuDuo.Dispel and HuaGuDuo.Dispel.Sync then HuaGuDuo.Dispel.Sync() end
 --[2026-11-04 隐藏普攻兜底也属于显示设置: 清空按专精覆盖, 回到随兜底行性质的默认值]
 db.hideAutoAttack = {}
 db.lockPos = false; db.keybind = "F8"; db.keybind2 = nil; db.keybindCycle = nil
@@ -3261,6 +3284,7 @@ if fadeCb then fadeCb:SetChecked(true) end
 if hideHudCb then hideHudCb:SetChecked(false) end
 if sideSlider then sideSlider:SetValue(0.75) end
 if UI._ttsEnabledCb then UI._ttsEnabledCb:SetChecked(false) end
+if UI._dispelCb then UI._dispelCb:SetChecked(false) end
 if UI.ttsRefresh then UI.ttsRefresh() end
 if UI.hudDensityRefresh then UI.hudDensityRefresh() end
 if HuaGuDuo.HudManager then HuaGuDuo.HudManager.refresh(true) end
@@ -4731,6 +4755,8 @@ print("花咕朵: /hgd diag 专精诊断 /hgd detect 施放对比 /hgd data 数�
 print("花咕朵: /hgd test 查看APL状态 /hgd test w 监控推荐10秒 /hgd export 导出设置 /hgd import <串> 导入设置 /hgd evalfloor <ms> 空闲求值下限")
 --[2026-12-30 M6 阶段1: HUD 调度层性能/场景读数(方案 §9 建议记录项)]
 print("花咕朵: /hgd hudstats HUD 调度统计(密度/场景/刷新/活跃模块/Frame/错误)")
+--[2026-12-30 M6 一键驱散: 开关/本端法术表/动作行/当前选择]
+print("花咕朵: /hgd dispel 一键驱散状态(开关/本端驱散法术/动作行/当前选择)")
 --[2026-10-14 外部APL导入: help补充apl命令组说明]
 print("花咕朵: /hgd apl list 查看方案 /hgd apl use <id> 切换方案 /hgd apl delete <id> 删除导入方案")
 --[2026-10-15 外部APL导入: help补充shadow影子双跑说明]
@@ -4818,6 +4844,14 @@ else
 pcall(hm.sampleTick)
 pcall(function() hm.refresh(true) end)
 for _, line in ipairs(hm.report()) do print(line) end
+end
+elseif msg == "dispel" then
+--[2026-12-30 M6 一键驱散: 只读诊断(开关/专精/本端法术表/动作行/当前选择/是否被推迟)]
+local d = HuaGuDuo.Dispel
+if not d then
+print("花咕朵[驱散] 模块未加载(检查 TOC 是否登记 Core\\Dispel.lua)")
+else
+for _, line in ipairs(d.Status()) do print(line) end
 end
 elseif msg == "evalfloor" then
 --[2026-11-13 性能开关: GCD空闲期APL周期求值下限(毫秒). 0=每帧(旧行为), 建议50]
@@ -5052,7 +5086,7 @@ end
 elseif msg == "export" then
 
 local parts = {}
-local scalars = { "enabled","keybind","keybind2","keybindCycle","scale","showCD","dimCooldown","showIcon","hudFade","lockPos","autoRacial","autoTrinket","autoPotion","disableAOE","hideHud","hudSideScale","hudDensity","hudAutoAdapt","ttsEnabled","ttsVoice","ttsVolume","ttsScope" }
+local scalars = { "enabled","keybind","keybind2","keybindCycle","scale","showCD","dimCooldown","showIcon","hudFade","lockPos","autoRacial","autoTrinket","autoPotion","disableAOE","hideHud","hudSideScale","hudDensity","hudAutoAdapt","ttsEnabled","ttsVoice","ttsVolume","ttsScope","dispelEnabled" }
 for _, k in ipairs(scalars) do
 local v = db[k]
 if v ~= nil then parts[#parts+1] = k .. "=" .. tostring(v) end
@@ -5066,7 +5100,7 @@ if not arg or arg == "" then print("花咕朵[导入] 用法: /hgd import <导�
 --[2026-10-20 L1修复: 导入串key原样写入db, 任意key注入(如meta=x)会让migrateConfig把meta当表索引而崩溃.
 -- 仅接受与导出一致的标量白名单key, 其余静默跳过]
 local importAllow = { enabled=true,keybind=true,keybind2=true,keybindCycle=true,scale=true,showCD=true,dimCooldown=true,showIcon=true,hudFade=true,lockPos=true,autoRacial=true,autoTrinket=true,autoPotion=true,disableAOE=true,
-hideHud=true,hudSideScale=true,hudDensity=true,hudAutoAdapt=true,ttsEnabled=true,ttsVoice=true,ttsVolume=true,ttsScope=true }
+hideHud=true,hudSideScale=true,hudDensity=true,hudAutoAdapt=true,ttsEnabled=true,ttsVoice=true,ttsVolume=true,ttsScope=true,dispelEnabled=true }
 for k, v in string.gmatch(arg, "([%w_]+)=([^%s]+)") do
 if not importAllow[k] then
 -- 非白名单key跳过
@@ -5091,6 +5125,9 @@ showCb:SetChecked(db.showCD ~= false)
 dimCb:SetChecked(db.dimCooldown ~= false); showIconCb:SetChecked(db.showIcon ~= false); lockCb:SetChecked(db.lockPos == true)
 enableCb:SetChecked(db.enabled ~= false)
 aoeCb:SetChecked(db.disableAOE == true)
+--[2026-12-30 M6 一键驱散: 导入后开关勾选态与注入状态一起刷新(脱战即时生效)]
+if UI._dispelCb then UI._dispelCb:SetChecked(db.dispelEnabled == true) end
+if HuaGuDuo.Dispel and HuaGuDuo.Dispel.Sync then HuaGuDuo.Dispel.Sync() end
 HuaGuDuo.migrateConfig(db)
 print("花咕朵[导入] 设置已应用")
 elseif msg == "wf" then
@@ -5560,6 +5597,7 @@ if UI.hudDensityRefresh then UI.hudDensityRefresh() end
 if HuaGuDuo.HudManager then HuaGuDuo.HudManager.refresh(true) end
 if sideSlider then sideSlider:SetValue(hudSideScale()) end
 if UI._ttsEnabledCb then UI._ttsEnabledCb:SetChecked(db.ttsEnabled == true) end
+if UI._dispelCb then UI._dispelCb:SetChecked(db.dispelEnabled == true) end
 if UI.ttsRefresh then UI.ttsRefresh() end
 if lockCb then lockCb:SetChecked(db.lockPos == true) end
 
