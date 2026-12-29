@@ -68,10 +68,11 @@ def collect(root):
     files, problems = [], []
     for t in TOCS:
         p = os.path.join(root, t)
-        if not os.path.isfile(p):
-            problems.append('缺 TOC: %s' % t)
-        else:
+        if os.path.isfile(p):
             files.append(t)
+        elif t == TOCS[0]:
+            problems.append('缺兜底 TOC: %s' % t)
+        # 其余 flavor TOC 缺失时由 check_toc.py 判失败（--no-toc-check 的历史树只装存在的那个）
     for d in RUNTIME_DIRS:
         base = os.path.join(root, d)
         if not os.path.isdir(base):
@@ -93,11 +94,14 @@ def collect(root):
     return sorted(set(files)), problems
 
 
-def build(root, out_dir, version, label):
-    rc = check_toc.check(root, quiet=True)
-    if rc != 0:
-        print('TOC 校验未通过，拒绝打包（先跑 python3 tools/check_toc.py 看明细）')
-        return 1
+def build(root, out_dir, version, label, toc_check=True):
+    if toc_check:
+        rc = check_toc.check(root, quiet=True)
+        if rc != 0:
+            print('TOC 校验未通过，拒绝打包（先跑 python3 tools/check_toc.py 看明细）')
+            return 1
+    else:
+        print('  已跳过 5-TOC 严格校验（--no-toc-check：只用于从历史 tag 打回滚包）')
 
     files, problems = collect(root)
     if problems:
@@ -182,9 +186,17 @@ def verify(zip_path, out_dir):
             problems.append('解压后顶层目录不是 %s/' % ADDON_DIR)
         if sorted(os.listdir(tmp)) != [ADDON_DIR]:
             problems.append('解压后顶层出现多余条目: %s' % sorted(os.listdir(tmp)))
+        toc_present = 0
         for t in TOCS:
-            if not os.path.isfile(os.path.join(top, t)):
+            p = os.path.join(top, t)
+            if os.path.isfile(p):
+                toc_present += 1
+            elif t in want:
                 problems.append('包内缺 TOC: %s' % t)
+        if toc_present == 0:
+            problems.append('包内没有任何 TOC')
+        elif toc_present < len([t for t in TOCS if t in want]):
+            problems.append('包内 TOC 数与清单不符')
         for d in RUNTIME_DIRS:
             if not os.path.isdir(os.path.join(top, d)):
                 problems.append('包内缺目录: %s/' % d)
@@ -214,8 +226,9 @@ def verify(zip_path, out_dir):
         for p in problems:
             print('    - ' + p)
         return 1
-    print('  结构校验：顶层 %s/、5 个 TOC、%d 个文件、无 docs/tools/contracts/.git、哈希逐条复算一致'
-          % (ADDON_DIR, len(want)))
+    n_toc = len([r for r in want if '/' not in r and r.endswith('.toc')])
+    print('  结构校验：顶层 %s/、%d 个 TOC、%d 个文件、无 docs/tools/contracts/.git、哈希逐条复算一致'
+          % (ADDON_DIR, n_toc, len(want)))
     return 0
 
 
@@ -226,6 +239,8 @@ def main(argv):
     ap.add_argument('--version', default=None)
     ap.add_argument('--label', default='')
     ap.add_argument('--verify', default=None, help='只校验已有 zip（与同目录哈希清单对拍）')
+    ap.add_argument('--no-toc-check', action='store_true',
+                    help='跳过 5-TOC 严格校验（仅用于从历史 tag 打回滚包，如 pre-m5 只有 1 个 TOC）')
     a = ap.parse_args(argv[1:])
     root = os.path.abspath(a.root)
 
@@ -238,7 +253,7 @@ def main(argv):
     if not re.match(r'^\d+(\.\d+)+$', version or ''):
         print('版本号非法: %r（应取 TOC 的 ## Version 或显式传入）' % version)
         return 1
-    return build(root, out_dir, version, a.label)
+    return build(root, out_dir, version, a.label, toc_check=not a.no_toc_check)
 
 
 if __name__ == '__main__':
