@@ -52,7 +52,7 @@ Copy-Item sync.config.example.ps1 sync.config.ps1   # 填 $ClientDirs 里的四�
 
 | 路径 | 职责 | 什么时候要动 |
 | --- | --- | --- |
-| `HuaGuDuo.toc` | Interface 号、版本号、**加载顺序** | 新增任何 `.lua` 都要加一行；顺序不许随意调整 |
+| `HuaGuDuo*.toc` | Interface 号、版本号、**加载顺序**（兜底 1 个 + flavor 4 个） | 新增任何 `.lua` 都要加进 5 个 TOC 的对应段；顺序不许随意调整，改完跑 `tools/check_toc.py` |
 | `Core/Compat.lua` | 跨端兼容层：flavor 检测、统一 API、能力降级、面板材质档 | 只有客户端 API 差异才写这里，禁止散落到业务文件 |
 | `Core/APLEnv.lua` | APL 运行环境：按 flavor 的注册池 + 缺失 API 桥接（不写 `_G`） | APL 数据要用到某端缺失的全局时 |
 | `Core/Engine.lua` | 冷却/光环/资源/目标读取，帧内缓存（`beginFrame` / `invalidate` / `getCacheEpoch`） | 要新增"读客户端状态"的能力时；不写职业逻辑 |
@@ -163,7 +163,8 @@ HuaGuDuo.APLs.WARRIOR.ARMS = HuaGuDuo.APL_ArmsWarrior
 1. 在对应端的目录新建 `APL/<titan|mop|tbc|vanilla>/APL_<Class><Spec>.lua`（照 §4 的骨架），
    **文件头两行必须是注释 + `setfenv(1, HuaGuDuo.APLEnv.<SET>)`**（SET 与目录一致：
    titan→TITAN、mop→MOP、tbc→TBC、vanilla→VANILLA），否则缺旧全局的客户端会加载报错。
-2. `HuaGuDuo.toc`：在 `APL\APL_Loader.lua` **之前**、对应 flavor 那一段里加一行。
+2. 5 个 TOC：`HuaGuDuo.toc`（兜底，全量池）+ 对应 flavor 的 `HuaGuDuo_<Flavor>.toc`，
+   都要在 `APL\APL_Loader.lua` **之前**加一行；其余三个 flavor TOC 不动（`tools/check_toc.py` 会校验）。
 3. `APL/APL_Loader.lua`：`SPEC_MAP`（中文专精名 → 大写 token）、`SPEC_SPELLS`（专精独占特征技能 ID）、
    `SPEC_IDX_ORDER`（天赋页顺序）三张表都要补；若该专精只在某一端存在，再在 `SPEC_AVAIL`
    的对应 flavor 里放开（否则会被裁剪掉）。
@@ -256,14 +257,20 @@ diff /tmp/base-titan.txt /tmp/new-titan.txt   # 必须为空
 
 ### 6.5 表现层加载冒烟（M4 起）
 
-改动 `UI/`、`Media/`、`Core/Compat.lua` 的材质档或 TOC 顺序后必跑：它按 `HuaGuDuo.toc`
-的真实顺序把整套插件（含 Libs 与全部 APL）加载一遍，再派发
+改动 `UI/`、`Media/`、`Core/Compat.lua` 的材质档或 TOC 顺序后必跑：它按 TOC 的真实顺序
+把整套插件（含 Libs 与全部 APL）加载一遍，再派发
 `ADDON_LOADED` / `VARIABLES_LOADED` / `PLAYER_LOGIN` / `PLAYER_ENTERING_WORLD`
 与 `/hgd` 的空参（打开设置面板，会构建全部页签）/`diag`/`status`/`test`/`cd`。
 
 ```bash
 COMPAT_PROFILE=titan lua tools/ui_smoke.lua        # 桩模拟泰坦 38002（无 C_* 命名空间，最难档）
 UI_SMOKE_VERBOSE=1 COMPAT_PROFILE=titan lua tools/ui_smoke.lua   # 逐文件打印加载结果
+
+# [2026-12-29 M5] 逐 flavor TOC 冒烟：HGD_TOC 指定 TOC，COMPAT_PROFILE 必须是配对的那一端
+COMPAT_PROFILE=titan   HGD_TOC=HuaGuDuo_Wrath.toc   lua tools/ui_smoke.lua
+COMPAT_PROFILE=mop     HGD_TOC=HuaGuDuo_Mists.toc   lua tools/ui_smoke.lua
+COMPAT_PROFILE=tbc     HGD_TOC=HuaGuDuo_TBC.toc     lua tools/ui_smoke.lua
+COMPAT_PROFILE=vanilla HGD_TOC=HuaGuDuo_Vanilla.toc lua tools/ui_smoke.lua
 ```
 
 - 控件是宽容 mock（任何方法可调、取尺寸返回数值），所以它**只挡 nil 调用 / 字段错位 /
@@ -271,6 +278,20 @@ UI_SMOKE_VERBOSE=1 COMPAT_PROFILE=titan lua tools/ui_smoke.lua   # 逐文件打�
 - `GetTexture` 恒返回 nil，等价于"没装高清图标包"，`HuaGuDuo.hdIcon` 的高清映射自动关闭。
 - 缺全局时脚本会直接报 `attempt to call a nil value (global 'Xxx')`：要么是真 bug，要么是桩缺 API，
   两种情况都要在 PR 里写清楚是哪一种。
+
+### 6.6 多 TOC 校验与白名单打包（M5 起）
+
+```bash
+python3 tools/check_toc.py                 # 5 个 TOC：编码/Interface/Version/加载清单一一对应/共享段一致
+python3 tools/package.py --out dist        # 白名单打包 + 结构校验 + 逐文件哈希复算
+python3 tools/package.py --verify dist/HuaGuDuo-5.0.0.zip   # 只复算已有安装包
+```
+
+- 新增/移动/删除任何运行文件，**必须同时改 5 个 TOC**（兜底 `HuaGuDuo.toc` + 四个 flavor TOC），
+  否则 `check_toc.py` 会报"漏登记/多余/共享段不一致"。
+- 打包白名单只有 `HuaGuDuo*.toc` + `Core/ APL/ UI/ Data/ Media/ Libs/`；
+  `docs/ tools/ contracts/ .git/ .github/ verification/` 与任何 `*.md/*.ps1/*.json` 出现在包里即判失败。
+- 包名与 TOC 的 `## Version` 必须一致（当前 5.0.0），否则拒绝打包。
 
 ## 7. 木桩测试流程（必须实机）
 
@@ -295,8 +316,9 @@ UI_SMOKE_VERBOSE=1 COMPAT_PROFILE=titan lua tools/ui_smoke.lua   # 逐文件打�
 - [ ] 没有临时 `print`、没有注释掉的死代码、没有本机绝对路径
 - [ ] 四专精冻结未被触碰：`APL_FrostMage.lua`、`APL_BalanceDruid.lua`、`APL_RetPaladin.lua`、`APL_BMHunter.lua`（见 `contracts/apl_schema.md` §9）
 - [ ] `Executor.lua` 顶部 1–5 条禁区未动
-- [ ] 新增文件已写进 `HuaGuDuo.toc`，加载顺序合理
-- [ ] 受影响的客户端分支（`client/mop` / `client/tbc` / `client/vanilla`）确认是否需要同步适配
+- [ ] 新增文件已写进 5 个 TOC，`python3 tools/check_toc.py` 通过
+- [ ] 发版前 `python3 tools/package.py --out dist` 通过（白名单 + 哈希复算）
+- [ ] 旧 `client/*` 分支已转只读归档，不再需要同步（2026-12-29 M5 起）
 - [ ] 改成治疗 / 坦克专精时，`BurstDefs` 是否该同步
 - [ ] 专精归属有变化时，`SPEC_OWNERS.md` 同步更新
 

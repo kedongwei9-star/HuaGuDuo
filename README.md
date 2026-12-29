@@ -12,21 +12,23 @@
 
 ## 支持哪些客户端
 
-四个客户端上的 HuaGuDuo **不是同一份代码**，在本仓库里各占一个分支：
+四个客户端通用**一套源码、一个安装包**（2026-12-29 M5 起，单包多端）：包内放 5 个 TOC，客户端按自身版本自动挑一个加载，APL 循环数据按端裁剪。
 
-| 客户端 | 安装目录 | TOC Interface | TOC 版本 | 本仓库位置 |
+| 客户端 | 安装目录 | Interface | 使用的 TOC | 循环数据 |
 | --- | --- | --- | --- | --- |
-| 泰坦（Titan） | `_classic_titan_\Interface\AddOns\HuaGuDuo` | 38002 | 4.9.0 | `main`（主线） |
-| 熊猫人之谜 5.5.4 | `_classic_\Interface\AddOns\HuaGuDuo` | 50504 | 4.6.1-mop | `client/mop` 快照 |
-| 燃烧的远征 2.5.6 | `_anniversary_\Interface\AddOns\HuaGuDuo` | 20506 | — | `client/tbc` 快照 |
-| 经典旧世 1.15.9 | `_classic_era_\Interface\AddOns\HuaGuDuo` | 11509 | 2.0 | `client/vanilla` 快照 |
+| 泰坦（Titan）3.80.2 | `_classic_titan_\Interface\AddOns\HuaGuDuo` | 38002 | `HuaGuDuo_Wrath.toc` | `APL\titan\`（30 专精） |
+| 熊猫人之谜 5.5.4 | `_classic_\Interface\AddOns\HuaGuDuo` | 50504 | `HuaGuDuo_Mists.toc` | `APL\mop\`（34 专精） |
+| 燃烧的远征 2.5.6 | `_anniversary_\Interface\AddOns\HuaGuDuo` | 20506 | `HuaGuDuo_TBC.toc` | `APL\tbc\`（27 专精） |
+| 经典旧世 1.15.9 | `_classic_era_\Interface\AddOns\HuaGuDuo` | 11509 | `HuaGuDuo_Vanilla.toc` | `APL\vanilla\`（20 专精） |
+| 兜底（未识别的版本） | — | `11509,20506,38002,50504` | `HuaGuDuo.toc` | 四端全量 |
 
-`main` 分支只保证在泰坦（38002）客户端可用。各分支的文件集合与功能不同（`main` 多 `Libs\`、`tools\`、`contracts\`、`docs\`，MoP 分支多 APL 编辑器与治疗核心等），差异清单见 [PROCESS.md](PROCESS.md) 第 0 节。
+当前版本 **5.0.0**：五个 TOC 的 `## Version` 与安装包名（`HuaGuDuo-5.0.0.zip`）一致。
+旧 `client/*` 分支只读归档，只在 `main` 主线维护（历史差异见 [PROCESS.md](PROCESS.md) 第 0 节）。
 
 ## 安装
 
-1. 取得本仓库对应分支的代码（`main` 用于泰坦客户端，其余客户端见上表）。
-2. 把 `HuaGuDuo` 整个文件夹放进客户端的 `Interface\AddOns\`，最终路径形如 `Interface\AddOns\HuaGuDuo\HuaGuDuo.toc`。
+1. 取得安装包 `HuaGuDuo-5.0.0.zip`（或本仓库 `refactor/unified` 分支的代码）。
+2. 解压后把 `HuaGuDuo` 整个文件夹放进客户端的 `Interface\AddOns\`，最终路径形如 `Interface\AddOns\HuaGuDuo\HuaGuDuo.toc`。
 3. 文件夹必须叫 `HuaGuDuo`，压缩包解压后的根目录不能多一层嵌套。
 4. 进游戏后 `/reload`（或重启客户端）。
 

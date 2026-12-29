@@ -6,6 +6,10 @@
 
 建库时的实测结论（2026-12-21）：
 
+> [2026-12-29 M5] **本节是历史记录**：单包多端已落地（一套源码 + 5 个 TOC + 一个安装包，
+> `client/*` 转只读归档，只在 `main` 主线维护）。现行发布口径见 README「支持哪些客户端」与
+> [docs/design/m5-multitoc-packaging.md](docs/design/m5-multitoc-packaging.md)。
+
 | 客户端 | 安装目录 | TOC 接口 / 版本 | 文件数 | 本仓库中的位置 |
 | --- | --- | --- | --- | --- |
 | 泰坦（Titan） | `_classic_titan_\Interface\AddOns\HuaGuDuo` | 38002 / 4.9.0 | 92 | `main` 分支（**源码真身，就在这个目录里改**） |
