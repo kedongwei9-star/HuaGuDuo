@@ -659,7 +659,7 @@ Executor._recLog = Executor._recLog or {}
 recPush = function(fromPos, toPos, force)
 local rl = Executor._recLog
 rl[#rl+1] = { t = GetTime(), from = fromPos or 0, to = toPos or 0, force = force or 0,
-casting = (UnitCastingInfo("player") or UnitChannelInfo("player")) and 1 or 0,
+casting = (Compat.CastInfo("player") or Compat.ChannelInfo("player")) and 1 or 0,
 gcd = Engine.getGCDLock() }
 if #rl > 400 then table.remove(rl, 1) end
 --[2026-10-21 4.2新增: 音效触发钩子——推荐切换时按场景播放提示音;
@@ -885,8 +885,8 @@ local txt = row[3]:gsub("%[[^%]]*%]", " ")
 local nm = txt:match("/[Cc]ast%s+([^%s\\]+)")
 if not nm then return false end
 nm = nm:gsub("^!", "")
-local _, _, _, castTime = GetSpellInfo(nm)
-if castTime and castTime > 0 then return true end
+local castTime = Compat.SpellCastTime(nm)
+if castTime > 0 then return true end
 end
 return false
 end
@@ -991,7 +991,7 @@ local idPre = tonumber((APL and APL.ActionList and APL.ActionList[posPre] or {})
 -- 读条的同一个技能, 不提前排队——否则读条一结束客户端自动接同一个, 玩家并未主动选择.
 -- 读条结束后玩家主动再点才会施放, 故不影响愤怒等填充技能的正常连续读(读完再点即可)]
 local preRowChk = APL and APL.ActionList and APL.ActionList[posPre]
-local castNameNow = UnitCastingInfo("player")
+local castNameNow = Compat.CastInfo("player")
 local sameAsCasting = false
 if castNameNow and preRowChk then
 local preNm = preRowChk[3]
@@ -1527,8 +1527,8 @@ if #Executor.castSeq > 80 then table.remove(Executor.castSeq, 1) end
 -- 改为直接读取UnitCastingInfo/UnitChannelInfo返回的真实endTimeMs(毫秒),
 -- 与模拟器c0.endMs机制一致. 瞬发技能(无读条)不设castLockUntil, 仅靠GCD锁.
 -- 读条技能用真实读条结束时间, 高急速(嗜血)下castTime变化不会产生虚假锁定窗口]
-local _cName, _, _, _, _cEndMs = UnitCastingInfo("player")
-local _chName, _, _, _, _chEndMs = UnitChannelInfo("player")
+local _cName, _, _, _cEndMs = Compat.CastInfo("player")
+local _chName, _, _, _chEndMs = Compat.ChannelInfo("player")
 local _realEndMs = _cEndMs or _chEndMs
 if _realEndMs and _realEndMs > 0 then
 Executor.castLockUntil = _realEndMs / 1000
@@ -1794,7 +1794,8 @@ end
 end
 --[2026-11-18 重编号/不同rank: 名称/读条时间按已学ID取, 否则原ID不在本端DBC时 nm/castTime 为nil,
 -- 会让"移动中读条"与射程判定直接跳过(移动中照样推荐读条技能 → 点不出)]
-local nm, _, _, castTime = GetSpellInfo(resID)
+local nm = Compat.SpellName(resID)
+local castTime = Compat.SpellCastTime(resID)
 --[2026-11-13 零失败: 优先用调用方传入的宏/行内技能名查服务端CD表,
 -- 避免 GetSpellInfo(id) 解析到重编号ID后名称不一致导致漏封]
 local checkName = name or nm
@@ -1816,9 +1817,9 @@ end
 end
 targetUnit = targetUnit or "target"
 --[2026-11-13 零失败: 真言术盾类技能在目标有"虚弱灵魂"时客户端CD仍显示就绪, 直接判定不可施放]
-if nm and nm:find("盾", 1, true) and targetUnit ~= "player" and targetUnit ~= "cursor" and UnitDebuff then
+if nm and nm:find("盾", 1, true) and targetUnit ~= "player" and targetUnit ~= "cursor" then
 for i = 1, 40 do
-local dn = UnitDebuff(targetUnit, i)
+local dn = Compat.AuraScan(targetUnit, i, true)
 if not dn then break end
 if dn == "虚弱灵魂" or dn == "Weakened Soul" then Executor._rcWhy = "weakened" return false end
 end
@@ -1826,12 +1827,13 @@ end
 if targetUnit ~= "player" and targetUnit ~= "cursor" then
 local moving = (Engine.isMoving and Engine.isMoving()) or (GetUnitSpeed and (GetUnitSpeed("player") or 0) > 0)
 if moving and (castTime or 0) > 0 then Executor._rcWhy = "moving" return false end
-if nm and IsSpellInRange then
 --[2026-11-18 4.4对照: 4.4点击路径没有射程门, 5.0新增. 本客户端按名字查射程偶发返回0(名称映射/重编号),
 -- 会把明明在范围内的技能永久判死(与月火术现象一致). 改为先按已学ID查, ID查不到再用名称;
 -- 只有在明确返回0(不是nil)时才拦]
-local r = IsSpellInRange(resID, targetUnit)
-if r == nil then r = IsSpellInRange(nm, targetUnit) end
+--[M2: "先 ID 后名称"的兜底已内置在 Compat.SpellInRange, 调用点不再写两段查询,
+-- 也不再探测 IsSpellInRange 是否存在(缺该接口的端返回 nil = 不拦)]
+if nm then
+local r = Compat.SpellInRange(resID, targetUnit)
 if r == 0 then Executor._rcWhy = "range" return false end
 end
 end
@@ -1865,11 +1867,11 @@ for n in list:gmatch("%d+") do if tonumber(n) == form then pass = true break end
 end
 elseif tok == "nochanneling" or tok:match("^nochanneling:") then
 local want = tok:match("^nochanneling:(.+)$")
-local ch = UnitChannelInfo and UnitChannelInfo("player")
+local ch = Compat.ChannelInfo("player")
 pass = (ch == nil) or (want ~= nil and ch ~= want)
 elseif tok == "channeling" or tok:match("^channeling:") then
 local want = tok:match("^channeling:(.+)$")
-local ch = UnitChannelInfo and UnitChannelInfo("player")
+local ch = Compat.ChannelInfo("player")
 pass = ch ~= nil and (want == nil or ch == want)
 elseif tok == "harm" then pass = UnitCanAttack and UnitCanAttack("player", unit) and true or false
 elseif tok == "help" then pass = UnitCanAssist and UnitCanAssist("player", unit) and true or false
@@ -2320,8 +2322,8 @@ Executor.castLockUntil = 0
 Executor.castRemain = nil
 end
 
-local casting, _, _, _, castEndT = UnitCastingInfo("player")
-local chan, _, _, _, chanEndT = UnitChannelInfo("player")
+local casting, _, _, castEndT = Compat.CastInfo("player")
+local chan, _, _, chanEndT = Compat.ChannelInfo("player")
 
 --[2026-10-13 Bug修复: 移除needPetProtect玩家锁定——术士宠物(小鬼火焰箭/地狱犬等)频繁施法时,
 -- 该条件会把protect设为true并锁castLockUntil到宠物施法结束, 导致术士几乎所有macro技能推荐
@@ -2429,7 +2431,7 @@ local ok, result = callAPLWithBurstPolicy(APL, Executor.postCastMask())
 -- 引导中若APL确实换了技能(DoT/鬼影到期)则不走此分支, 照常切走并打断引导——这是斩杀期正确打法.]
 local _chanSticky = false
 do
-local chName = UnitChannelInfo and UnitChannelInfo("player")
+local chName = Compat.ChannelInfo("player")
 if chName and ok and result and result ~= 0 then
 local rid = tonumber(result) or result
 if Engine.resolveID then rid = Engine.resolveID(rid) or rid end
@@ -2606,7 +2608,7 @@ Executor.queueWindow = Engine.getSpellQueueWindow()
 
 Executor.protect = false
 --[2026-10-19 质检修复E3: 宠物施法不应对protect置true, 与2026-10-13已验证的_needPet移除方案一致]
-if UnitChannelInfo("player") or UnitCastingInfo("player") then Executor.protect = true end
+if Compat.ChannelInfo("player") or Compat.CastInfo("player") then Executor.protect = true end
 --[2026-10-21 B06整改: 调试快照改挂命名表, 消除_G裸全局; UI.lua status命令读取处同步改]
 HuaGuDuo.DebugSnapshot = chanPos
 --[2026-11-19 P0观测层: 载荷写入完成处记录本次提交(6603 与普通技能共用此处), 只读不改]
@@ -2623,7 +2625,7 @@ local name = GetSpellInfo(result)
 local fallbackName
 if name then
 Executor.lastMacro = name
-Executor.lastIcon = GetSpellTexture(result)
+Executor.lastIcon = Compat.SpellTexture(result)
 else
 
 for i, row in ipairs(APL.ActionList) do
@@ -2663,8 +2665,8 @@ name = name or fallbackName or result,
 gCd = Engine.getGCD(),
 targetHp = UnitExists("target") and UnitHealth("target") or 0,
 targetMax = UnitExists("target") and UnitHealthMax("target") or 0,
-cast = UnitCastingInfo("player") or "",
-chan = UnitChannelInfo("player") or "",
+cast = Compat.CastInfo("player") or "",
+chan = Compat.ChannelInfo("player") or "",
 power = UnitPower("player") or 0,
 }
 if APL and type(APL.diag) == "function" then
@@ -3253,10 +3255,10 @@ if Executor._burstOn then
 local b = Executor._burstTrace
 if b then
 --[2026-10-08 v2.0 性能优化: burstTrace预分配table, 覆盖字段而非新建]
-local cN, _, _, _, cE = UnitCastingInfo("player")
-local chN, _, _, _, chE = UnitChannelInfo("player")
-local pN, _, _, _, pE = UnitCastingInfo("pet")
-local pchN, _, _, _, pchE = UnitChannelInfo("pet")
+local cN, _, _, cE = Compat.CastInfo("player")
+local chN, _, _, chE = Compat.ChannelInfo("player")
+local pN, _, _, pE = Compat.CastInfo("pet")
+local pchN, _, _, pchE = Compat.ChannelInfo("pet")
 local idx = (b._idx or 0) % 60 + 1
 b._idx = idx
 if not b[idx] then b[idx] = {} end
@@ -3279,8 +3281,8 @@ end
 end
 
 if ready then
-local _c = UnitCastingInfo("player")
-local _ch = UnitChannelInfo("player")
+local _c = Compat.CastInfo("player")
+local _ch = Compat.ChannelInfo("player")
 
 --[2026-10-13 Bug修复: 同上, 移除_needPet宠物施法对protect的影响]
 Executor.protect = (_c or _ch) and true or false
@@ -3347,7 +3349,7 @@ o[#o+1] = "castBtn type=" .. tostring(castBtn:GetAttribute("type")) .. " spell="
 o[#o+1] = "macrotext=[" .. tostring(castBtn:GetAttribute("macrotext")) .. "]"
 o[#o+1] = "enabled=" .. tostring(castBtn:IsEnabled()) .. " shown=" .. tostring(castBtn:IsShown())
 end
-local _cast, _chan = UnitCastingInfo("player") or "", UnitChannelInfo("player") or ""
+local _cast, _chan = Compat.CastInfo("player") or "", Compat.ChannelInfo("player") or ""
 o[#o+1] = "读条:" .. _cast .. " 引导:" .. _chan .. " unwrapFail:" .. tostring(Executor.unwrapFail or 0)
 o[#o+1] = "protect:" .. tostring(Executor.protect) .. " lastSent:" .. tostring(lastSent) .. " 推荐pos:" .. tostring(chanPos) .. " 目标帧:" .. tostring(chanPos and posMap[chanPos]) .. " 上次删:" .. tostring(Executor.lastClickPos)
 return table.concat(o, "\n")
@@ -3511,7 +3513,7 @@ function Executor.buffs()
 
 local o = {}
 for i = 1, 40 do
-local name, _, count, _, _, exp, _, _, _, sid = UnitBuff("player", i)
+local name, _, count, _, _, exp, _, _, _, sid = Compat.AuraScan("player", i, false)
 if not name then break end
 local remain = (exp and exp > 1) and (exp - GetTime()) or -1
 o[#o+1] = string.format("[%d] %s id=%s 层=%s 剩=%.1f", i, name, tostring(sid), tostring(count), remain)
