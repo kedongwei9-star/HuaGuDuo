@@ -232,11 +232,20 @@
 ### 8.1 红线项：泰坦猫德不再写 `SetCVar("SpellQueueWindow")`
 
 - 原状：`APL/titan/APL_FeralDruid.lua` 的 `intoCatForm()` / `leaveCatForm()` 会写
-  `SetCVar("SpellQueueWindow", 200/400)`，且这两个函数在全文件**没有任何调用点**（死代码）。
-- 处理：直接删除这两个函数，改为注释说明 —— 施法队列窗口一律**只读**（文件顶部 `CastWindow`
+  `SetCVar("SpellQueueWindow", 200/400)`。这两个函数**仍有 3 处调用点**（不是死代码，见下方更正）。
+- 处理：删除这两个函数，改为注释说明 —— 施法队列窗口一律**只读**（文件顶部 `CastWindow`
   从 `GetCVar` 读取用户自己的值），插件只在文档/提示里建议，不做写入。
-- 验证：`grep -rn "SetCVar" APL/` 现在只剩注释；`/hgd` 与决策路径不依赖这两个函数。
-- 提交见 8.6。
+- **更正（2026-12-30 质检）**：上一轮把这两个函数判为"无调用点死代码"，实际有 **3 处调用点**：
+  `Manager:SetScript("OnShow", intoCatForm)` / `Manager:SetScript("OnHide", leaveCatForm)`
+  （`APL/titan/APL_FeralDruid.lua:514-515`）与文件末尾 `if GetShapeshiftForm() == 3 then intoCatForm() end`
+  （`:524-526`）。删函数但留调用点 → 角色**加载时正处猫形态**就会走第三处 →
+  `attempt to call a nil value (global 'intoCatForm')` → 该 APL 文件加载中断 → 泰坦只注册 **29/30** 专精。
+  本轮把 3 处调用点全部删除（含只服务于这两个回调的 `RegisterStateDriver`，帧只保留 CLEU 统计）。
+- 验证：`grep -rn "SetCVar" APL/` 现在只剩注释；`/hgd` 与决策路径不依赖这两个函数；
+  新增"加载期形态≠0"用例（`COMPAT_PROFILE=titan APL_LOAD_FORM=3`）：
+  修复前 `@LOADFAIL ... APL_FeralDruid.lua:525: attempt to call a nil value` + `@SPECCOUNT 29 != 30`，
+  修复后 `specs=30`、无 `@LOADFAIL`/`@SPECCOUNT`、810 场景 0 异常。
+- 提交见 8.6 与 §9.14。
 
 ### 8.2 射程门：mop/tbc 近战专精补齐"超距不推荐按不出来的技能"
 
@@ -253,7 +262,12 @@
   （`APL/tbc/` 9 个）：ArmsWarrior、FuryWarrior、ProtWarrior、CombatRogue、MutilateRogue、SubRogue、
   EnhancementShaman、FeralDruid、ProtPaladin。
 - 未覆盖（契约 §9 R1 冻结，只记录）：`APL/mop/APL_RetPaladin.lua`、`APL/tbc/APL_RetPaladin.lua`。
-  远程/治疗专精不加此门——超距时提示法术本身是期望行为。
+- **未覆盖（口径更正，2026-12-30 质检）**：**香草端（vanilla）全部近战专精没有射程门** ——
+  `APL/vanilla/` 20 个 APL 一个都没加 `U.rangeGuard`，`tools/apl_audit.lua` 的 `MELEE` 表也只登记
+  mop/tbc，`@RANGE` 断言在 vanilla 档**不生效**。所以"四端 0 条 `@RANGE`"只说明 mop/tbc 已覆盖，
+  不能读成"香草已覆盖"。香草是否要补射程门待定（涉及 8 个近战专精的推荐口径与 R1 冻结项），
+  在补之前请按"未覆盖"对待。
+- 远程/治疗专精不加此门——超距时提示法术本身是期望行为。
 - 验证：
   - 新增审计断言 `@RANGE`：近战专精在"超距"场景（`IsSpellInRange` 返回 0，真实语义）必须降级 6603。
     未包装时实测会报 `@RANGE DEATHKNIGHT:BLOOD 超距仍推荐 id=49222`、
@@ -337,7 +351,7 @@ Nodes 编译/条件命中/白名单拒绝/未知 kind/版本拒绝/版本告警/
 
 | 提交 | 内容 |
 | --- | --- |
-| `redline` 提交 | 删除泰坦猫德两处 `SetCVar("SpellQueueWindow")` 写入（死代码，改只读） |
+| `redline` 提交 | 删除泰坦猫德两处 `SetCVar("SpellQueueWindow")` 写入（改只读；当时漏删的 3 处调用点在 §9.14 补删） |
 | `range` 提交 | `U.rangeGuard` + 24 个 mop/tbc 近战 APL 射程门 + 审计 `@RANGE` 断言（超距场景改用真实语义 0） |
 | `contract` 提交 | 导入链路补契约 §1 `Nodes`、§2.2 命名表节点、§3 条件白名单、§6 版本字段（兼容读取），用例扩到 26 条 |
 
@@ -347,7 +361,7 @@ Nodes 编译/条件命中/白名单拒绝/未知 kind/版本拒绝/版本告警/
 | --- | --- |
 | 全量 `gates.sh` | **rc=0**（多 TOC / 语法 141 文件 0 错误 / flavor 纪律含 core-zero / 冒烟 72·74·68·55 / 核心逐拍 / UI 343 / 音频） |
 | 1998 拍逐拍（主门） | 四端 **diff=0**，对 M3 基线 **diff=0**，对兜底 TOC **diff=0**，四套同端同时加载 **diff=0** |
-| 四端审计 `apl_audit` | titan 540 / mop 612 / tbc 486 / vanilla 360 场景：errors 0、unmapped 0、globalmiss 0、`@RANGE` 0 |
+| 四端审计 `apl_audit` | titan 540 / mop 612 / tbc 486 / vanilla 360 场景：errors 0、globalmiss 0、`@RANGE` 0；**unmapped 4**（全部是 R1 冻结项，走 `@FROZEN` 只记录通道；§9.13 单点解冻后归零） |
 | 导入用例 `apl_import_test` | **26/26 通过**（D11 曾失败，暴露 `select+and/or` 多返回值 bug 并修复） |
 
 ---
@@ -388,15 +402,23 @@ Nodes 编译/条件命中/白名单拒绝/未知 kind/版本拒绝/版本告警/
 - 验证条件：实机香草鸟德 AOE 时按推荐键 → 出现范围圈 → 点击可施放；HUD 不闪烁、不熄灭。
 - 为什么不在本轮改：`APL_BalanceDruid.lua` 属契约 §9 R1 冻结（ActionList/Callback 均不得改）。
 
-### 9.4 （原 4）泰坦猫德写用户设置 —— **已修（提交 `7b68b6f`）**
+### 9.4 （原 4）泰坦猫德写用户设置 —— **已修（提交 `7b68b6f`；漏删的调用点见 §9.14）**
 
-删除 `intoCatForm/leaveCatForm` 里的 `SetCVar("SpellQueueWindow", …)`（两函数无调用点，死代码）；
-队列窗口改为只读。`grep -rn "SetCVar" APL/` 只剩注释。
+删除 `intoCatForm/leaveCatForm` 里的 `SetCVar("SpellQueueWindow", …)`；队列窗口改为只读。
+`grep -rn "SetCVar" APL/` 只剩注释。
+
+**更正（质检）**：当时把这两个函数判为"无调用点死代码"是错的 —— 实际有 **3 处调用点**
+（`APL/titan/APL_FeralDruid.lua:514/515/525`），删函数却留调用点，导致猫形态 `/reload` 抛
+`attempt to call a nil value` 并少注册 1 个专精。这 3 处已在 §9.14 补删。
 
 ### 9.5 （原 5）mop/tbc 缺射程判定 —— **已修（提交 `562ffcf`，24 个近战 APL）**
 
 `U.rangeGuard` 出口包装 + 审计 `@RANGE` 断言。未覆盖：`APL/{mop,tbc}/APL_RetPaladin.lua`（R1 冻结）、
 远程/治疗（有意不加：超距提示法术本身是期望行为）。
+
+**口径更正（质检）**：**香草端近战射程门未覆盖**，不能读成"四端已覆盖"。`APL/vanilla/` 20 个 APL
+均未加 `rangeGuard`，审计 `MELEE` 表也未登记 vanilla，`@RANGE` 在 vanilla 档不生效 →
+"@RANGE 0"仅代表 mop/tbc。补不补需先定香草推荐口径（并避开 R1 冻结项），在此之前按"未覆盖"登记。
 
 ### 9.6 （原 6）香草连击点 —— **代码已修 + 离线证据补强；"满星终结技"仍需 M6 实机**
 
@@ -464,7 +486,7 @@ Nodes 编译/条件命中/白名单拒绝/未知 kind/版本拒绝/版本告警/
 | --- | --- |
 | 全量 `gates.sh` | **rc=0**（多 TOC / 语法 142 文件 0 错误 / flavor 纪律含 core-zero / 冒烟 72·74·68·55 / 核心层逐拍 diff=0 / UI 343·343·343·344 / 打包结构与哈希 / 音频） |
 | 1998 拍逐拍 | 四端 **diff=0**；对 M3 基线 diff=0；对兜底 TOC diff=0；四套同载 diff=0 |
-| 四端审计（27 场景） | titan 810 / mop 918 / tbc 729 / vanilla 540 = **2997 场景**：errors 0、unmapped 0（冻结项 4 条记 @FROZEN；第四轮单点解冻后已归零，见 §9.13）、globalmiss 0、@RANGE 0、@WARN 0 |
+| 四端审计（27 场景） | titan 810 / mop 918 / tbc 729 / vanilla 540 = **2997 场景**：errors 0、**unmapped 4**（4 条全是 R1 冻结项 `@FROZEN @UNMAPPED PALADIN:RETRIBUTION ... id=31801`，不计失败；§9.13 单点解冻后归零）、globalmiss 0、@RANGE 0（仅 mop/tbc 生效，香草未覆盖）、@WARN 0 |
 | 导入用例 | 26/26 |
 | 装载器用例 | 8/8 |
 | 单结果专精 | 10 个，全部为治疗专精（设计行为） |
@@ -536,3 +558,75 @@ Nodes 编译/条件命中/白名单拒绝/未知 kind/版本拒绝/版本告警/
 | 本节 | 报告同步提交（`docs(audit)`，即分支尖端） |
 
 分支累计（截至本节）：**20 个提交，51 文件，+2499 / −51**（基线 `51eba78`）。
+
+### 9.14 第五轮：质检独立复验打回 4 项的收口（2026-12-30）
+
+> 质检复验（独立复跑）打回 4 项。本节按质检编号逐项给"根因 / 修复 / 证据"，读数全部来自本轮重跑。
+
+#### ① P0 泰坦猫德：`intoCatForm/leaveCatForm` 仍有 3 处悬空调用（**已修，提交 `79a111a`**）
+
+- 现象（质检）：猫形态 `/reload` 报 `attempt to call a nil value`，泰坦只注册 **29/30** 专精。
+- 根因：上一轮按红线删掉了写 `SetCVar("SpellQueueWindow")` 的两个函数，但**漏删 3 处调用点**：
+  `APL/titan/APL_FeralDruid.lua:514`（`SetScript OnShow`）、`:515`（`SetScript OnHide`）、
+  `:525`（文件末尾 `if GetShapeshiftForm()==3 then intoCatForm() end`）。加载时若角色正处猫形态，
+  第三处立即执行 → 抛错 → 该 APL 文件加载中断 → `HuaGuDuo.APLs` 少一个专精。
+  原有审计全绿是因为桩里 `GetShapeshiftForm()` 默认 `nil`，走不到该分支。
+- 修复：3 处调用点全部删除；只服务于这两个回调的 `RegisterStateDriver` 一并删除
+  （帧保留 `COMBAT_EVENT` 统计用途）。未新增任何函数，也不再触碰 CVar。
+- 用例（质检要求）：`tools/apl_audit.lua` 新增两个护栏 ——
+  - `APL_LOAD_FORM=3`：以"加载期形态≠0"加载全部 APL；
+  - `@SPECCOUNT`：按端硬断言专精数（titan 30 / mop 34 / tbc 27 / vanilla 20），
+    任何文件级加载失败都会立刻变红（这正是原审计漏检的那一环）。
+- 对照证据：
+
+  | 版本 | `COMPAT_PROFILE=titan APL_LOAD_FORM=3` |
+  | --- | --- |
+  | 修复前 | `@LOADFAIL ./APL/titan/APL_FeralDruid.lua ...:525: attempt to call a nil value (global 'intoCatForm')`；`specs=29`；`@SPECCOUNT titan 注册专精 29 != 期望 30` |
+  | 修复后 | 无 `@LOADFAIL`/`@SPECCOUNT`；`files=30 specs=30`；810 场景 errors 0 / unmapped 0 |
+
+- "整场有推荐"实测：`APL_ONLY=DRUID:FERAL APL_AUDIT_TRACE=1` 下 27 个场景**全部返回可映射推荐**
+  （无 `nil`；`form-cat` → 62606、`form-stance3` → 48566、其余为 6603 或技能行）。
+- 四端 `APL_LOAD_FORM=3` 复跑：titan 30/30、mop 34/34、tbc 27/27、vanilla 20/20，
+  场景读数 810 / 918 / 729 / 540，errors 0、unmapped 0。
+
+#### ② 31801 解冻补行 + `nocd-cp5` 场景（**已在 §9.13 完成，本轮复验归零**）
+
+- `nocd-cp5` 场景（`S.cdAll=5, S.power[4]=5`）在审计工具的 `SCENARIOS` 里**一直存在**，
+  修复前它正是 4 条 `@UNMAPPED ... id=31801` 之一（另三条 `all-cd` / `no-power` / `nocd-cp1`）。
+- 本轮复验：vanilla 540 场景 **unmapped 0、`@FROZEN` 0**；对照 `HEAD~2` 的 APL 文件仍能复现 4 条。
+
+#### ③ 文档对齐（**已改，见下**）
+
+| 质检指出 | 实际值 | 已改位置 |
+| --- | --- | --- |
+| `MERGE_NOTES` 写"12 个提交" | 实际 **22 个提交**（本轮后） | MERGE_NOTES §1（去掉"12 个提交"表述，改为实际提交数与尖端） |
+| `MERGE_NOTES` 仍写 `4e5b710` | 尖端已多次前进 | MERGE_NOTES §2 校验命令、§4 cherry-pick 区间改为当前尖端 |
+| 报告写 `unmapped 0` | 第三轮/收尾轮当时实际 **unmapped 4**（全是 R1 冻结项 31801，走 `@FROZEN` 不计失败） | §8.6 回归读数、§9.11 |
+| "两个函数无调用点死代码" | 实际 **3 处调用点**（514/515/525） | §8.1、§9.4 已更正并指向 §9.14 |
+
+#### ④ 香草近战射程门：**明确登记为"未覆盖"**
+
+- `APL/vanilla/` 20 个 APL **均未**加 `U.rangeGuard`；审计 `MELEE` 表只登记 mop/tbc，
+  `@RANGE` 断言在 vanilla 档**不生效**。
+- 因此"四端 `@RANGE` 0"只代表 mop/tbc 已覆盖，**不能**读作香草已覆盖。已在 §8.2、§9.5 更正口径；
+  是否补香草射程门需先定香草推荐口径（且会触碰 R1 冻结的香草鸟德/兽王），不在本轮范围。
+
+#### 第五轮回归读数（全部本轮重跑）
+
+| 门 | 结果 |
+| --- | --- |
+| 全量 `gates.sh`（`/tmp/gates-r2`） | **rc=0**（多 TOC / 语法 142 文件 0 错误 / flavor 纪律含 core-zero / 冒烟 72·74·68·55 / 核心层逐拍 diff=0 / UI 343·343·343·344 / 打包结构哈希 / 音频 4851 文件 7.31 MB） |
+| 1998 拍逐拍（111 专精 × 18 拍） | 四端 **diff 行=0**、errors=0（titan 30 / mop 34 / tbc 27 / vanilla 20）；对 M3 基线 diff=0；对兜底 TOC diff=0；四套同载 diff=0 |
+| 四端审计（27 场景） | titan 810 / mop 918 / tbc 729 / vanilla 540 = **2997 场景**：errors 0、unmapped 0、globalmiss 0、`@FROZEN` 0、`@RANGE` 0（仅 mop/tbc）、`@WARN` 0 |
+| 加载期形态用例（新增） | 四端 `specs` == `files`（30/34/27/20），无 `@LOADFAIL`/`@SPECCOUNT`，场景读数与常规档一致 |
+| 导入用例 / 装载器用例 | 26/26 · 8/8 |
+
+#### 第五轮提交
+
+| 提交 | 内容 |
+| --- | --- |
+| `79a111a` fix(titan/feral) | 删 3 处悬空调用 + 审计 `@SPECCOUNT`/`APL_LOAD_FORM` 用例 |
+| 本节 | 报告同步（§8.1/§8.2/§8.6/§9.4/§9.5/§9.11 口径更正 + §9.14） |
+
+分支累计（截至本节）：**22 个提交，51 文件，+2618 / −58**（基线 `51eba78`）。
+
