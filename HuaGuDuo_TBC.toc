@@ -63,6 +63,9 @@ APL\APL_Loader.lua
 APL\APL_ImportDecode.lua
 APL\APL_Importer.lua
 Core\Executor.lua
+# 2026-12-30 M6 治疗一键驱散: 只在治疗专精且 dispelEnabled 开启时, 把队伍可驱散debuff 提升为最高优先级动作
+# (预生成 [@unit] 宏行, 走既有安全按钮); 默认关闭时不注入任何行, 推荐逐拍零变化
+Core\Dispel.lua
 # 2026-12-30 M6 阶段1: HUD 只读数据层(场景快照/推荐快照/能力探测), 先于调度层与 UI
 Core\HudData.lua
 # 2026-12-30 M6 阶段1: HUD 统一调度层(模块注册/P0-P3/密度/场景/临时提示/性能账本)
