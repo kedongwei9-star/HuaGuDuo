@@ -547,6 +547,8 @@ if not id or id <= 0 then return nil end
 if id == 6603 then return id end
 if id >= 8000000 then return id end
 if not Engine.aliasEnabled then
+--[M1 例外: 此处必须直调旧全局——resolveID 被 isSpellKnown 调用, 走 Compat.SpellIsKnown 会递归。
+-- 别名表关闭(Engine.aliasEnabled=false)是显式回滚路径, 只在旧内核上使用]
 return IsSpellKnown(id) and id or nil
 end
 local cached = aliasCache[id]
@@ -883,7 +885,8 @@ local RACIAL_BURST_IDS = { 20599, 20594, 26297, 20572, 20554, 33697, 33702, 2873
 function Engine.getRacialBurstPart()
 local parts = {}
 for _, id in ipairs(RACIAL_BURST_IDS) do
-if IsSpellKnown(id) then
+--[M1: 已学判定改走 Compat.SpellIsKnown(旧全局优先, 泰坦端结果不变; 无 IsSpellKnown 的端走命名空间)]
+if Compat.SpellIsKnown(id) then
 local name = GetSpellInfo(id)
 if name then table.insert(parts, "/cast " .. name) end
 end
@@ -971,7 +974,7 @@ local db = HuaGuDuoDB
 
 if raceIds and not (db and db.autoRacial == false) then
 for _, id in ipairs(raceIds) do
-if IsSpellKnown(id) then
+if Compat.SpellIsKnown(id) then
 --[M1: 冷却选路交给 Compat; 接口缺失时返回 nil, 与旧 pcall 失败口径一致(视为就绪)]
 local start, dur = Compat.SpellCooldown(id)
 if not (start and dur and dur - (GetTime() - start) > 0) then return true end
