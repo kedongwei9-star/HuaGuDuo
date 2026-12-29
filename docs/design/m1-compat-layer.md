@@ -11,12 +11,13 @@
 
 ## 0. 前置说明
 
-### 0.1 文档缺口
+### 0.1 文档缺口（已闭合）
 
-任务要求「依据《HuaGuDuo 统一单包重构方案》第 7 节」。在**工作区与仓库内均未找到该文档**
-（`docs/` 只有 `assets/`；`contracts/`、`ROADMAP.md`、`PROCESS.md`、`DEVELOPMENT.md` 中无此文件，
-M0 清单虽引用其第 1/9 节，但原文未入库）。因此本方案按任务给出的 M1 边界执行，
-**第 7 节的具体条款未参与设计**；若原文对目录或验收另有规定，需在下表开放项里对齐后可能返工。
+首轮撰写时，任务要求的《HuaGuDuo 统一单包重构方案》在工作区与仓库内均未找到（`docs/` 只有
+`assets/`），本方案当时按任务给出的边界执行。**2026-12-29 用户已补入原文**
+（`.attachments/.../UNIFY_SINGLE_PACKAGE.md`），第 7 节逐条核对结果见
+[`m1-sec7-audit.md`](m1-sec7-audit.md)：可修项已由提交 `9a070ba` 修正，剩余为有意偏差、
+环境缺口与跨章节冲突（视觉范围）。
 
 ### 0.2 M0 分支表口径（质检复核更正）
 
@@ -92,15 +93,16 @@ M0 清单虽引用其第 1/9 节，但原文未入库）。因此本方案按任
 
 ## 3. flavor 检测与能力降级矩阵
 
-### 3.1 flavor 检测（`Compat.Flavor`）
+### 3.1 flavor 检测（`Compat.Flavor`，对外同时给 `HuaGuDuo.flavor`）
 
-| 来源 | 取值 | 依据 |
+| 来源（优先级自上而下） | 取值 | 依据 |
 | --- | --- | --- |
-| `Interface` 号 | `115xx`=VANILLA、`2xxxx`=TBC、`3xxxx`=TITAN、`5xxxx`=MOP、`≥100000`=RETAIL、其余 UNKNOWN | 四端 `HuaGuDuo.toc` 实测：38002 / 50504 / 20506 / 11509 |
-| `Compat.ProjectID` | 原样记录 `WOW_PROJECT_ID` | **仅诊断**：各端取值未逐一核实，不作分支依据 |
+| `WOW_PROJECT_ID`（首选，方案 §7.1.1） | `2`=VANILLA、`5`=TBC、`11`=TITAN、`19`=MOP | 方案 §6.1 映射；`19` 未实机落证，标注待实测 |
+| `GetBuildInfo` 的 `Interface` 号（兜底） | `115xx`=VANILLA、`2xxxx`=TBC、`3xxxx`=TITAN、`5xxxx`=MOP、`≥100000`=RETAIL、其余 UNKNOWN | 四端 `HuaGuDuo.toc` 实测：38002 / 50504 / 20506 / 11509 |
 
 **业务分支一律读 `Compat.Caps`（存在性检测），不读 `Flavor`。** `Flavor` 只用于
-`Compat.FlavorLabel()`（诊断/标题）与材质档位兜底。
+`Compat.FlavorLabel()`（诊断/标题）与材质档位兜底。`HuaGuDuo.C = Compat` 是方案里
+`HGD.C.*` 的等价命名（本仓库命名空间是 `HuaGuDuo`，contracts §0 禁止新增裸全局）。
 
 ### 3.2 能力降级矩阵
 
@@ -157,7 +159,10 @@ M0 清单虽引用其第 1/9 节，但原文未入库）。因此本方案按任
 | 天赋 | `TalentNumTabs(group)` / `TalentTabInfo(tab, group)` | 页数 / 页信息 | 旧天赋页 API → 0 / nil |
 | 日志 | `CombatLog()` | CLEU 参数 | `CombatLogGetCurrentEventInfo` → nil |
 | 施法 | `ParseSpellcast(a1..a5)` | spellID, token | 现代 `(unit,castGUID,spellID)` / 旧 `(unit,name,rank,lineID,spellID)` 自识别 |
+| 施法 | `CastInfo(unit)` / `ChannelInfo(unit)` | name, spellID, startMS, endMS | 读条 spellID 取第 9 位、引导第 8 位；返回表(`spellID/startTimeMS`)的现代端一并归一；`pcall` 隔离 |
+| 距离 | `Range(unit)` | 10 / 11 / 28 / 30 / 999 | `CheckInteractDistance` 按 3→2→4→1 查询；无 API 或目标不存在返回 999 |
 | 材质 | `Media.Texture(name)` / `Media.Tier` / `Media.SetTier(t)` | 贴图路径 | 素材清单命中 → 浮雕路径；否则 `WHITE8X8` |
+| 面板背景 | `MakeBackdrop(frame, opts)` | `{mode="backdrop"\|"manual"}` / nil | `Mixin(BackdropTemplateMixin)+SetBackdrop` → 失败则 `CreateTexture` 手拼底色+四条边线 → 都不可用 nil |
 | 诊断 | `FlavorLabel()` / `Describe()` | 字符串 / 字符串表 | — |
 
 **不做缓存**：冷却/光环/充能等时变量由 `Engine.beginFrame` 的帧内缓存统一管理，
@@ -203,15 +208,15 @@ M0 清单虽引用其第 1/9 节，但原文未入库）。因此本方案按任
 
 | 文件 | 改动 |
 | --- | --- |
-| `Core/Compat.lua`（新增 688 行） | 兼容层本体：§1 版本识别 / §2 能力位 / §3 光环 / §4 法术 / §5 物品 / §6 单位·专精·天赋 /
-§7 日志·施法参数 / §8 面板材质 / §9 诊断 |
-| `HuaGuDuo.toc` | 在 `Engine.lua` 之前加载 `Core\Compat.lua` |
+| `Core/Compat.lua`（新增 818 行） | 兼容层本体：§1 版本识别 / §2 能力位 / §3 光环 / §4 法术 / §5 物品 / §6 单位·专精·天赋·距离 /
+§7 日志·施法参数·读条引导 / §8 面板材质与背景 / §9 诊断 |
+| `HuaGuDuo.toc` | `Core\Compat.lua` 置于 TOC **第一行**（方案 §7 首段），先于 Libs/Engine |
 | `Engine.lua` | 冷却/队列窗口/物品/装备槽/物品法术/法术书/已学/光环/驱散 全部改走 Compat；删除恒假分支与 3 个失效局部 |
 | `AuraQuery.lua` | 光环原样元组改由 `Compat.AuraRaw` 提供，删除 `C_UnitAuras` 回退 |
 | `APL_Loader.lua` | 职业 token / 专精 / 天赋页取数改走 Compat，识别算法不动 |
 | `Executor.lua` | 充能/物品/装备槽 CD 能力探测改走 Compat（释放层 1–5 条未动） |
 | `UI.lua` | 10 个贴图常量 + 标题猫头鹰 + 版本标签改走 Compat（版式不变） |
-| `tools/compat_smoke.lua`（新增） | 四端桩环境冒烟：169 条断言 |
+| `tools/compat_smoke.lua`（新增） | 四端桩环境冒烟：220 条断言 |
 | `tools/check_flavor_discipline.js`（新增） | 层级纪律机器判据 |
 
 **未执行**（按任务边界）：多 TOC、安装包打包、旧 `client/*` 分支归档、`SavedVariables` 迁移、
@@ -225,7 +230,7 @@ APL 数据文件改造、视觉精简。
 | --- | --- | --- |
 | Lua 语法全量 | `luac -p` 等价（见下注） | **47 文件 / 0 失败** |
 | 层级纪律 | `node tools/check_flavor_discipline.js` | **0 违规**；允许项 35（诊断探测 + `APL_Importer` 例外）；APL 数据文件 6 处越界登记待 M2 |
-| 兼容层冒烟 | `COMPAT_PROFILE=titan\|mop\|tbc\|vanilla lua tools/compat_smoke.lua` | **4/4 档位通过**，共 169 条断言 |
+| 兼容层冒烟 | `COMPAT_PROFILE=titan\|mop\|tbc\|vanilla lua tools/compat_smoke.lua` | **4/4 档位通过**，共 220 条断言（59/61/54/46） |
 | Node 静态 API 检查 | `node tools/api_static_check.js` | **跳过（环境缺口，不计通过）**：缺 `docs/qa/api_factbase/api_facts.json`，其构建依赖本机 `~/.wowdoc` 的 `wow-ui-source` 镜像与客户端目录；`DEVELOPMENT.md` §6.2 明确"没有镜像就跳过，不要伪造事实库" |
 | 实机加载/木桩 | 需游戏客户端 | **未做**（M1 无法替代；`Engine/AuraQuery/Executor/UI` 改动按 `PROCESS.md` §6 必须实机回归） |
 
@@ -256,13 +261,16 @@ APL 数据文件改造、视觉精简。
 ## 10. 待用户拍板的开放项
 
 1. **契约 §0 映射表**是否补 `Core/Compat.lua` 一行（走 `engine_api` §8 的 RFC 流程还是按"事实性映射更新"处理）。
-2. **APL/Executor 存量直调原生 API 的收敛方式**：桥接改写（合规但量大）vs 沙箱局部环境（省事但碰 §6）。
-3. **视觉精简程度**：M1 一字未砍，浮雕/HUD 原样；若要精简，需给出"砍到什么程度"的判据。
+2. **APL/Executor 存量直调原生 API 的收敛方式**：已出建议书
+   [`m2-api-convergence.md`](m2-api-convergence.md)（实测 592 处，推荐混合方案 C），需拍板 6 项。
+3. **视觉精简程度**：M1 一字未砍，浮雕/HUD 原样。注意**原文 §3/§9.1 要求删 HUD/发光/`Libs`/全部 TGA**，
+   与本轮用户边界「保留立体浮雕与 HUD，只砍冗余装饰」冲突，需在 M4 前裁决（见 `m1-sec7-audit.md` §2）。
 4. **目录归类粒度与时机**：目标 `Core/APL/UI/Data/Media`，M1 只落 `Core/`；其余搬迁是否按 M2/M3 分批。
-5. **发布节奏**：本轮是否升 `Version`（当前仍 4.9.0，未升，避免替用户决定发版）。
+5. **发布节奏**：本轮是否升 `Version`（当前仍 4.9.0；按要求版本号留到 M5）。
 6. **旧 `client/*` 分支归档**：M1 未动（任务边界），归档时点与是否保留只读镜像需确认。
 7. **`Media.Tier` 默认值**：现为 `embossed`（单包随全部素材）。若某些端确定不随素材，M3 打包清单驱动 `SetTier("flat")`。
 8. **M0 清单第 2 节口径**（见 §0.2）如何统一并写回清单。
+9. **`WOW_PROJECT_ID = 19`（熊猫人）**取值需实机确认（`Compat` 里已标待实测，改表不影响业务分支）。
 
 ---
 
@@ -279,6 +287,8 @@ APL 数据文件改造、视觉精简。
 | `a20e654` | `Tools: feat 新增兼容层冒烟测试与层级纪律检查` |
 | `f70793d` | `docs: M1 兼容层方案说明与 M0 口径更正` |
 | `61f02b6` | `Engine: refactor 已学判定的残余直调改走 Compat`（`resolveID` 内的裸 `IsSpellKnown` 为防递归的显式例外） |
+| `9a070ba` | `Compat: fix 按方案 §7 补齐 flavor/距离档位/施法信息/MakeBackdrop — §7 逐条核对后的修正` |
+| 本轮 docs 提交 | `docs: 方案第 7 节核对与偏差清单 + M2 直调收敛建议`（`m1-sec7-audit.md`、`m2-api-convergence.md`、本文件同步） |
 
 **远端留存状态**：四个 `m0-baseline-*` tag 与 `refactor/unified` 已从 bundle 还原到本地，
 推送 `origin` **失败**（环境无 GitHub 凭据：`could not read Username for 'https://github.com'`），
