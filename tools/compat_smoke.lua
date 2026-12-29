@@ -97,6 +97,18 @@ local function installCommon()
 	UnitChannelInfo = function(unit)
 		return "奥术飞弹", "", "Interface\\Icons\\x", 1000, 4000, false, false, 5143, false
 	end
+	--[M2 假设(待实机回填): 射程/可施放/资源成本三件套在四端基线代码里都是直调的旧全局]
+	IsSpellInRange = function(spell, unit)
+		local id = tonumber(spell)
+		if id == 116 then return 1 end
+		if id == 133 then return 0 end
+		return nil
+	end
+	IsUsableSpell = function(id) return tonumber(id) ~= 133 end
+	GetSpellPowerCost = function(id)
+		if tonumber(id) == 133 then return { { type = 0, cost = 100 } } end
+		return {}
+	end
 	BOOKTYPE_SPELL = "spell"
 end
 
@@ -229,6 +241,10 @@ PROFILES.vanilla = function()
 	GetNumTalentTabs = nil
 	GetTalentTabInfo = nil
 	GetActiveTalentGroup = nil
+	--[M2 假设(待实机回填): 经典旧世缺这三件套, 用于验证 Compat 的降级路径不报错]
+	IsSpellInRange = nil
+	IsUsableSpell = nil
+	GetSpellPowerCost = nil
 end
 
 -- ---------------------------------------------------------------- 执行
@@ -407,6 +423,49 @@ else
 	eq(hn, "奥术飞弹", "引导名")
 	eq(hid, 5143, "引导 spellID(第8位)")
 	eq(he, 4000, "引导结束")
+end
+
+-- [M2] 射程 / 可施放 / 资源成本 / 单档距离
+if profile == "vanilla" then
+	eq(Compat.SpellInRange(116, "target"), nil, "无 IsSpellInRange 返回 nil(不拦)")
+	eq(Compat.IsUsable(116), nil, "无 IsUsableSpell 返回 nil(放行)")
+	eq(Compat.SpellPowerCost(133), nil, "无 GetSpellPowerCost 返回 nil")
+	eq(Compat.CheckInteractDistance("target", 2), nil, "无 CheckInteractDistance 返回 nil")
+else
+	eq(Compat.SpellInRange(116, "target"), 1, "射程命中返回 1")
+	eq(Compat.SpellInRange(133, "target"), 0, "射程超距返回 0")
+	eq(Compat.SpellInRange(424242, "target"), nil, "射程未知返回 nil")
+	eq(Compat.IsUsable(116), true, "可施放返回 true")
+	eq(Compat.IsUsable(133), false, "资源/形态不足返回 false")
+	local pc = Compat.SpellPowerCost(133)
+	ok(type(pc) == "table" and pc[1] and pc[1].cost == 100, "资源成本表")
+	eq(Compat.SpellPowerCost(424242) and #Compat.SpellPowerCost(424242), 0, "无成本返回空表")
+	eq(Compat.CheckInteractDistance("target", 2), true, "单档距离命中")
+	eq(Compat.CheckInteractDistance("target", 3), false, "单档距离不命中")
+end
+
+-- [M2] 求值期冷却屏蔽: 有旧全局的端临时接管(退出必恢复), 无旧全局的端只走 Compat 路径
+local baseDur = select(2, Compat.SpellCooldown(116))
+local maskedDur = Compat.WithCooldownMask({ [116] = true }, nil, function()
+	local _, d = Compat.SpellCooldown(116)
+	return d
+end)
+eq(maskedDur, 999, "屏蔽期内 Compat.SpellCooldown 返回长CD")
+eq(select(2, Compat.SpellCooldown(116)), baseDur, "退出屏蔽后 Compatibility 冷却恢复")
+local nameMasked = Compat.WithCooldownMask(nil, { ["寒冰箭"] = true }, function()
+	local _, d = Compat.SpellCooldown(116)
+	return d
+end)
+eq(nameMasked, 999, "按技能名屏蔽同样生效")
+if GetSpellCooldown then
+	local gDur = Compat.WithCooldownMask({ [116] = true }, nil, function()
+		local _, d = GetSpellCooldown(116)
+		return d
+	end)
+	eq(gDur, 999, "屏蔽期内旧全局 GetSpellCooldown 也被接管")
+	eq(select(2, Compat.SpellCooldown(116)), baseDur, "退出后旧全局已恢复")
+else
+	eq(rawget(_G, "GetSpellCooldown"), nil, "无旧全局的端不向 _G 注入 GetSpellCooldown")
 end
 
 -- 面板背景: 老客户端(无 BackdropTemplateMixin)走手拼底/边

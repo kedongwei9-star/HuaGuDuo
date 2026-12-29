@@ -31,7 +31,9 @@ local Compat = {}
 HuaGuDuo.Compat = Compat
 
 -- 接口面版本: 新增函数 +1, 改返回结构/语义 +1 并写明迁移
-Compat.VERSION = 1
+-- v2 (M2): 新增 SpellInRange / SpellPowerCost / IsUsable / CheckInteractDistance /
+--          WithCooldownMask; SpellCooldown 支持求值期屏蔽
+Compat.VERSION = 2
 
 -- ============================================================
 -- §0 原始 API 快照
@@ -56,6 +58,9 @@ local rawUnitExists = UnitExists
 local rawCheckInteractDistance = CheckInteractDistance
 local rawUnitCastingInfo = UnitCastingInfo
 local rawUnitChannelInfo = UnitChannelInfo
+local rawIsUsableSpell = IsUsableSpell
+local rawIsSpellInRange = IsSpellInRange
+local rawGetSpellPowerCost = GetSpellPowerCost
 local rawGetSpecialization = GetSpecialization
 local rawGetSpecializationInfo = GetSpecializationInfo
 local rawGetActiveSpecGroup = GetActiveSpecGroup
@@ -369,7 +374,53 @@ end
 
 -- 冷却: start, duration, enabled。级联 C_Spell → 旧全局(按 ID) → 旧全局(按名称)。
 -- 全部路径都不可用时返回 nil（调用方按 "无冷却" 处理, 不得报错）。
+-- [M2] 求值期屏蔽(技能自动释放开关 / 施放后防重荐)见 WithCooldownMask: 屏蔽命中时统一返回
+-- (now, 999, 1), 与 Engine.getSpellCD 的 castOff 语义一致。
+local cooldownMasks = {}
+
+local function maskHit(spell, m)
+	local id = tonumber(spell)
+	if id and m.ids and m.ids[id] then return true end
+	if type(spell) == "string" and m.names and m.names[spell] then return true end
+	-- 数字 ID 未直接命中时按技能名再核一次(名称稳定, 静态信息缓存由 SpellInfo 承担)
+	if id and m.names then
+		local nm = Compat.SpellName(id)
+		if nm and m.names[nm] then return true end
+	end
+	return false
+end
+
+-- 旧内核的全局 GetSpellCooldown 在求值期被临时接管(退出必恢复); 现代端没有该全局时只走本层路径。
+local function maskedGlobalCooldown(spell)
+	local m = cooldownMasks[#cooldownMasks]
+	if m and maskHit(spell, m) then return GetTime(), 999, 1 end
+	if rawGetSpellCooldown then return rawGetSpellCooldown(spell) end
+	return nil
+end
+
+-- 在 fn 执行期间把 ids/names 视为"长CD不可用"。可嵌套(内部用栈)。
+-- 版本差异留在本层: 有全局 GetSpellCooldown 就临时接管(APL 数据文件直调全局也能命中),
+-- 没有该全局(现代命名空间端)则只保证 Compat.SpellCooldown 命中。
+function Compat.WithCooldownMask(ids, names, fn)
+	if not fn then return end
+	cooldownMasks[#cooldownMasks + 1] = { ids = ids, names = names }
+	local prev
+	if rawGetSpellCooldown then
+		prev = rawget(_G, "GetSpellCooldown")
+		_G.GetSpellCooldown = maskedGlobalCooldown
+	end
+	local ok, res = pcall(fn)
+	if rawGetSpellCooldown then
+		_G.GetSpellCooldown = prev
+	end
+	cooldownMasks[#cooldownMasks] = nil
+	if not ok then error(res, 0) end
+	return res
+end
+
 function Compat.SpellCooldown(query)
+	local m = cooldownMasks[#cooldownMasks]
+	if m and query ~= nil and maskHit(query, m) then return GetTime(), 999, 1 end
 	if GetSpellCooldownNS then
 		local ok, info = pcall(GetSpellCooldownNS, query)
 		if ok and info then
@@ -411,6 +462,56 @@ function Compat.SpellCharges(query)
 	if rawGetSpellCharges then
 		local ok, cur, maxc, s, d, rate = pcall(rawGetSpellCharges, query)
 		if ok and cur ~= nil then return cur, maxc, s, d, rate end
+	end
+	return nil
+end
+
+-- 射程: 1=在范围内 / 0=超距 / nil=该端查不到(调用方按"不拦"处理)。
+-- 级联 C_Spell.IsSpellInRange → 旧全局; 旧内核按重编号 ID 查不到时按技能名再查一次
+-- (调用方因此不必自己写 "先 ID 后名称" 的两段兜底)。
+function Compat.SpellInRange(spell, unit)
+	if spell == nil then return nil end
+	unit = unit or "target"
+	local ns = C_Spell and C_Spell.IsSpellInRange
+	if ns then
+		local ok, r = pcall(ns, spell, unit)
+		if ok and r ~= nil then return r end
+	end
+	if rawIsSpellInRange then
+		local ok, r = pcall(rawIsSpellInRange, spell, unit)
+		if ok and r ~= nil then return r end
+		if type(spell) == "number" then
+			local nm = Compat.SpellName(spell)
+			if nm then
+				local ok2, r2 = pcall(rawIsSpellInRange, nm, unit)
+				if ok2 and r2 ~= nil then return r2 end
+			end
+		end
+	end
+	return nil
+end
+
+-- 法术资源成本: 返回客户端原始表 {{type=, cost=, ...}}, 无该接口或查不到返回 nil。
+-- 旧客户端(经典旧世)无此接口时调用方按"无成本"放行, 与改动前的 pcall 失败口径一致。
+function Compat.SpellPowerCost(spellID)
+	if not spellID or not rawGetSpellPowerCost then return nil end
+	local ok, costs = pcall(rawGetSpellPowerCost, spellID)
+	if ok and type(costs) == "table" then return costs end
+	return nil
+end
+
+-- 可施放(资源/形态, 不含 GCD/CD): true / false / nil(=该端没有可用接口, 调用方按就绪放行)。
+-- 级联 旧全局 IsUsableSpell → C_Spell.IsSpellUsable。
+function Compat.IsUsable(spellID)
+	if not spellID then return nil end
+	if rawIsUsableSpell then
+		local ok, usable = pcall(rawIsUsableSpell, spellID)
+		if ok and usable ~= nil then return usable and true or false end
+	end
+	local ns = C_Spell and C_Spell.IsSpellUsable
+	if ns then
+		local ok, usable = pcall(ns, spellID)
+		if ok and usable ~= nil then return usable and true or false end
 	end
 	return nil
 end
@@ -572,6 +673,15 @@ function Compat.Range(unit)
 	local ok1, r1 = pcall(rawCheckInteractDistance, unit, 1)
 	if ok1 and r1 then return 30 end
 	return 999
+end
+
+-- 单档距离探测(distIndex: 1=30码 2=11.1码 3=9.9码 4=28码), 供 AOE 计数这类"按档位判是否在范围内"
+-- 的调用方使用; 该端没有 CheckInteractDistance 时返回 nil(调用方视为不在范围)。
+function Compat.CheckInteractDistance(unit, distIndex)
+	if not rawCheckInteractDistance then return nil end
+	local ok, r = pcall(rawCheckInteractDistance, unit, distIndex)
+	if not ok then return nil end
+	return r and true or false
 end
 
 -- 专精系统(存在 GetSpecialization 的客户端): 索引、信息、当前天赋组
