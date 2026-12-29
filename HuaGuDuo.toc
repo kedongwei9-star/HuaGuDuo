@@ -13,6 +13,10 @@
 # 内部只读客户端 API, 不注入全局, 不依赖 LibStub
 Core\Compat.lua
 
+# 2026-12-29 M3 APL 运行环境(方案 §8): 紧跟兼容层加载, 先于所有 APL_*.lua;
+# 提供按 flavor 的注册池与缺失 API 桥接, 不写 _G
+Core\APLEnv.lua
+
 # 2026-11-22 内嵌第三方库: 先 LibStub 后 LibCustomGlow, 锁 MINOR 25, 无库时代码降级为纹理闪烁
 Libs\LibStub\LibStub.lua
 Libs\LibCustomGlow-1.0\LibCustomGlow-1.0.lua

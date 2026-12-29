@@ -1,3 +1,5 @@
+--[M3 2026-12-29: APL 运行在 HuaGuDuo.APLEnv 中(缺失 API 走 Compat 桥接, 不写 _G, 不产生 taint)]
+setfenv(1, HuaGuDuo.APLEnv.TITAN)
 HuaGuDuo = HuaGuDuo or {}
 local HuaGuDuo = HuaGuDuo
 if HuaGuDuo.APL_RestoShaman then return HuaGuDuo.APL_RestoShaman end
