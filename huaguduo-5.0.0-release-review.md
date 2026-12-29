@@ -1,0 +1,319 @@
+# HuaGuDuo 5.0.0 发布就绪评审报告
+
+| 项目 | 内容 |
+| --- | --- |
+| 评审对象 | `HuaGuDuo-5.0.0.zip` + `huaguduo-m5-handoff/` 交接件 |
+| 评审范围 | 文件数、五套 TOC、版本号、音频索引、SHA256、白名单、门禁复跑、回滚可验证性 |
+| 评审日期 | 2026-12-30 |
+| 评审角色 | 发布运维（只评审，**未**打 tag、**未**发版、**未**改业务代码） |
+| 权威源 | bundle `huaguduo-m5.bundle` → `ca6e745f8267f20dc52777cfa2fecdf6e4ace91c`（tree `7d1512e105b4cf1ae3d833639cc075a42120434e`） |
+| 评审结论 | **暂缓发布（No-Go）**：技术交付物本身全部可复现通过，但流程红线（质检未签字）与 3 项 P1 待办未关闭 |
+
+---
+
+## 一、结论摘要
+
+**包本身是干净的、可复现的、可验证的**：5003 个文件、8 689 470 字节、sha256 `f780d779…888e24`，我在独立沙箱里从 bundle 重新导入 `ca6e745` 并用同一套脚本重打包，得到**逐字节相同**的 zip；12 组门禁复跑 `总体 rc=0`，读数与交接件一致。
+
+**但现在不能发**，原因不在包，在流程与文档：
+
+1. 质检未签字，四端实机一栏在兼容矩阵里全部写着「未验证（M6）」；
+2. 兼容矩阵（自称「唯一口径」）的 TOC 文件数与 UI 冒烟读数仍是 M4 阶段的旧值，与实际包不符；
+3. 包内不含 `LICENSE`（GPL-3.0）与 `THIRD_PARTY_NOTICES.md`。
+
+详见第六节阻塞项。
+
+> 说明：交接件中未找到「自检 85/85」的原始记录文件。本报告以可复核的 12 组门禁读数（`runner/gates.sh` 复跑）为准；若 85/85 指某份清单，请指明出处以便并入本报告的检查清单口径。
+
+---
+
+## 二、核对结果
+
+### 2.1 版本库与 tag
+
+| 核对项 | 期望（交接件） | 实测 | 结论 |
+| --- | --- | --- | --- |
+| HEAD | `ca6e745…` | `ca6e745f8267f20dc52777cfa2fecdf6e4ace91c` | 一致 |
+| HEAD tree | `7d1512e…` | `7d1512e105b4cf1ae3d833639cc075a42120434e` | 一致 |
+| 提交数 | 58 | 58 | 一致 |
+| tag 数 | 8 | `v5.0.0`、`pre-m5`、`pre-m4`、`pre-m3`、`m0-baseline-{main,client-mop,client-tbc,client-vanilla}` | 一致 |
+| `v5.0.0` | → `ca6e745` | `ca6e745f8267f20dc52777cfa2fecdf6e4ace91c` | 一致 |
+| `pre-m5` | `fe67e78` | `fe67e78cfab464e001d93918cfbb279748e16bbf` | 一致 |
+| `pre-m4` | `c3b9b4f` | `c3b9b4f214d568f49fca529c0ff5acb1856b85db` | 一致 |
+| `pre-m3` | `9d0a240` | `9d0a2404b97b7bdf2ff03f5241b0dad07ab8c0f9` | 一致 |
+
+`git clone huaguduo-m5.bundle` 为自包含全量历史，独立环境下可直接复现上述引用。
+
+### 2.2 安装包
+
+| 核对项 | 交接件声明 | 实测 | 结论 |
+| --- | --- | --- | --- |
+| 文件数 | 5003 | 5003（`unzip -Z1` 非目录条目 5003，**无重复条目**） | 一致 |
+| zip 字节 | 8 689 470 | 8 689 470 | 一致 |
+| 解压原始字节 | 11 532 053 | 11 532 053 | 一致 |
+| zip SHA256 | `f780d779…888e24` | `f780d779b26a66c735adebc3ecb39c755ab5d7c757fd53ab1bbe581e0d888e24` | 一致 |
+| 顶层目录 | 仅 `HuaGuDuo/` | 仅 `HuaGuDuo/`（`APL Core Data Libs Media UI` + 5 TOC） | 一致 |
+| 逐文件 SHA256 | 5003 行清单 | `sha256sum -c` 全通过（rc=0，无输出） | 一致 |
+| 逐文件 MD5 | 5003 行清单 | `md5sum -c` 全通过 | 一致 |
+| MANIFEST | 5003 条 size/md5/sha256/path | 5003 条，与两份 SUM 清单同源 | 一致 |
+| `package.py --verify` | 逐条通过 | 通过：`顶层 HuaGuDuo/、5 个 TOC、5003 个文件、无 docs/tools/contracts/.git、哈希逐条复算一致` | 一致 |
+| 可复现性 | 两打一致 | 从 bundle 的 `ca6e745` 重打包，sha256 **完全相同** | 一致 |
+
+### 2.3 五套 TOC
+
+| TOC | Interface | 装载条目 | `## Version` | APL 池 | 缺失/重复 |
+| --- | --- | --- | --- | --- | --- |
+| `HuaGuDuo_Vanilla.toc` | 11509 | 43 | 5.0.0 | `APL/vanilla`（20 专精） | 0 / 0 |
+| `HuaGuDuo_TBC.toc` | 20506 | 50 | 5.0.0 | `APL/tbc`（27 专精） | 0 / 0 |
+| `HuaGuDuo_Wrath.toc` | 38002 | 53 | 5.0.0 | `APL/titan`（30 专精） | 0 / 0 |
+| `HuaGuDuo_Mists.toc` | 50504 | 57 | 5.0.0 | `APL/mop`（34 专精） | 0 / 0 |
+| `HuaGuDuo.toc`（兜底） | 11509,20506,38002,50504 | 134 | 5.0.0 | 四端全量（111 专精） | 0 / 0 |
+
+- 五个 TOC 引用的路径**全部存在**，装载条目**无重复**；包内 134 个 `.lua` **全部被至少一个 TOC 引用**（孤儿 0）。
+- 版本号一致性：五个 TOC 的 `## Version` = 5.0.0 = 包名 `HuaGuDuo-5.0.0.zip` = 发布 tag `v5.0.0`。
+- 编码：五个 TOC 均为 UTF-8 无 BOM、LF 换行，中文 `## Title` 正常。
+- 加载顺序不变量（兜底 TOC）：`Engine`(42) → `VoiceIndex`(49) → `Executor`(181) → `Dispel`(184) → `HudData`(186) → `HudManager`(188) → `Voice`(193)，与交接件声明逐行一致。
+- 元数据差异是有意为之且已在提交 `41ce196` 记录理由：只有兜底与 Vanilla 声明 `## SavedVariables: LianYunDB`（经典旧世旧插件迁移来源），TBC/Wrath/Mists 不加。
+- `tools/check_toc.py` 在解压后的包上独立运行：`结果：通过（无缺失、无多余、无重复、共享段逐行一致）`。
+
+### 2.4 音频索引
+
+| 核对项 | 实测 | 结论 |
+| --- | --- | --- |
+| 索引技能名 | 539 | 与交接件一致 |
+| 期望文件 | 539 × 3 音色 × 3 音量 = 4851 | — |
+| 实有 mp3 | 4851（无其它扩展名） | 一致 |
+| 一一对应 | 缺失 0 / 多余 0（逐哈希 × 9 条路径全命中） | 通过 |
+| 0 字节文件 | 0（单文件 656–3716 字节） | 通过 |
+| 总体积 | 7 670 088 字节 = 7.31 MB，红线 8 MB，余量 0.69 MB | 通过 |
+| 音色分布 | `female_calm` 2.61 MB / `female_bright` 2.09 MB / `male_calm` 2.61 MB，各 1617 个 | 通过 |
+| `tools/check_voice.py` 独立复跑 | `每个名字 9 个文件齐全、与可推荐技能名一一对应、体积达标` | 通过 |
+
+### 2.5 白名单与包内容溯源
+
+- 包内 **无** `docs/`、`tools/`、`contracts/`、`.git/`、`.github/`、`__pycache__`；**无** `*.md`、`*.ps1`、`*.json`。
+- 反向溯源：把包内 5003 个文件与 `ca6e745` 树逐字节比对，**哈希不一致 0 个**，说明包确实由该提交打出，没有夹带未提交改动。
+- `ca6e745` 共 5057 个受版本控制文件，未进包的 54 个全部属于白名单排除项（`docs/`、`tools/`、`contracts/`、`.github/`、根目录 `*.md`、`sync*.ps1`、`*.pyc`）。
+- 12 张 `Media/*.tga` 与代码中的贴图名字引用一一对应，无缺图。
+
+### 2.6 门禁复跑（独立环境，12 组）
+
+| # | 门禁 | 复跑读数 |
+| --- | --- | --- |
+| 0 | 多 TOC 校验 | 通过，5 TOC / 运行文件 4998 / 无缺失无多余无重复 / 版本全 5.0.0 |
+| 1 | Lua 语法（真 5.1） | `checked=139 errors=0`；包内 `134/0`；BOM 1 处（`Core/Executor.lua`） |
+| 2 | 层级纪律 + 直调 API | 扫描 131 个 .lua，违规 0；`--core-zero` 通过；核心层直调 0 处 |
+| 3 | 兼容冒烟四档 | 泰坦 72 / 熊猫人 74 / 远征 68 / 经典旧世 55，全 0 失败 |
+| 4 | 核心层逐拍 | 泰坦对 M0 基线 diff=0；另三档 exit=0 |
+| 5 | 逐专精逐拍（兜底） | 30+34+27+20 = 111 专精 × 18 拍 = 1998 条 diff=0 |
+| 6 | 逐 flavor TOC 逐拍 | 四档对 M3 基线 diff=0、对兜底 diff=0 |
+| 7 | 四套同端同时加载 | 四端 exit=0，与单套 diff=0 |
+| 8 | Node 静态 API | **跳过**（缺 `docs/qa/api_factbase/api_facts.json`） |
+| 9 | 表现层加载冒烟 | 泰坦/熊猫人/远征 362 通过 0 失败；经典旧世 363 通过 0 失败 |
+| 10 | 白名单打包 + 包内复跑 | 5003 文件 / 8 689 470 字节 / sha256 `f780d779…888e24`；包内语法 134/0、TOC 通过、冒烟 72/74/68/55、逐拍 diff=0、UI 362/362/362/363 |
+| 11 | 预置存档回归 | 兜底/Wrath/Mists/TBC 各 365 / 0；Vanilla 366 / 0 |
+| 12 | 随包音频 | 539 名 / 4851 文件 / 7.31 MB，一一对应 |
+| — | **总体** | **rc=0** |
+
+### 2.7 回滚包
+
+| 核对项 | 实测 | 结论 |
+| --- | --- | --- |
+| 包名 | `HuaGuDuo-4.9.0-rollback.zip` | — |
+| SHA256 | `93bf2f49047cb11126f6ee0640e67ee0bb3cdba8df54a71c4981262b530aee26` | 与交接件一致 |
+| 文件数 | 143 | 一致 |
+| 包内 TOC | 仅 1 个 `HuaGuDuo.toc`，`Interface 38002`、`Version 4.9.0` | 一致 |
+| 逐文件哈希 | `sha256sum -c` 全通过 | 通过 |
+| 存档兼容 | 4.9.0 与 5.0.0 的 `CONFIG_VERSION` 均为 **30** | 「回退只补不改」成立 |
+
+---
+
+## 三、四端安装步骤
+
+### 3.0 前置（四端通用）
+
+1. **完全退出游戏**（含战网客户端后台残留进程）。
+2. 备份存档目录 `<客户端根目录>\WTF\Account\<账号>\SavedVariables\`，重点备份 `HuaGuDuoDB.lua`（Vanilla 端另备份 `LianYunDB.lua`）。
+3. 校验安装包哈希（任选其一）：
+
+```bash
+sha256sum HuaGuDuo-5.0.0.zip
+# 期望 f780d779b26a66c735adebc3ecb39c755ab5d7c757fd53ab1bbe581e0d888e24
+```
+
+4. 解压后确认顶层是**唯一的** `HuaGuDuo\` 目录，且该目录直属包含 5 个 `.toc` 与 `APL Core Data Libs Media UI` 六个子目录、共 5003 个文件。
+5. **若曾装过旧版本，先删除整个 `Interface\AddOns\HuaGuDuo\` 再放新目录**（不要覆盖式混装）。
+
+### 3.1 泰坦 / 巫妖王 3.80.2（Interface 38002）
+
+| 步骤 | 操作 |
+| --- | --- |
+| 1 | 拷贝到 `<客户端根目录>\_classic_titan_\Interface\AddOns\HuaGuDuo\` |
+| 2 | 落地校验：`Interface\AddOns\HuaGuDuo\HuaGuDuo.toc` 存在，且同目录有 `HuaGuDuo_Wrath.toc` |
+| 3 | 进游戏 → 角色选择界面「插件」列表应只出现**一个** `HuaGuDuo`（不勾选「载入过期插件」也应可见） |
+| 4 | 进游戏执行 `/hgd diag`：flavor 应为 `Wrath`，TOC 选取 `HuaGuDuo_Wrath.toc`，循环数据 `APL\titan`（30 专精） |
+| 5 | 切一次专精，确认推荐条出现且无 Lua 报错（`/console scriptErrors 1` 打开错误框观察） |
+
+### 3.2 熊猫人之谜 5.5.4（Interface 50504）
+
+| 步骤 | 操作 |
+| --- | --- |
+| 1 | 拷贝到 `_classic_\Interface\AddOns\HuaGuDuo\` |
+| 2 | 落地校验：`HuaGuDuo_Mists.toc` 与 `HuaGuDuo.toc` 同目录 |
+| 3 | 插件列表只出现一个 `HuaGuDuo` |
+| 4 | `/hgd diag`：flavor = `Mists`，TOC = `HuaGuDuo_Mists.toc`，数据池 `APL\mop`（34 专精，含武僧） |
+| 5 | 若玩治疗专精，另验 `/hgd dispel`（MoP 另有 `MONK:MISTWEAVER`） |
+
+### 3.3 燃烧的远征 2.5.6（Interface 20506）
+
+| 步骤 | 操作 |
+| --- | --- |
+| 1 | 拷贝到 `_anniversary_\Interface\AddOns\HuaGuDuo\` |
+| 2 | 落地校验：`HuaGuDuo_TBC.toc` 与 `HuaGuDuo.toc` 同目录 |
+| 3 | 插件列表只出现一个 `HuaGuDuo` |
+| 4 | `/hgd diag`：flavor = `TBC`，TOC = `HuaGuDuo_TBC.toc`，数据池 `APL\tbc`（27 专精） |
+| 5 | 重点确认：无 DK/武僧职业的专精被错误注册（池内本就没有，Loader 应跳过） |
+
+### 3.4 经典旧世 1.15.9（Interface 11509）
+
+| 步骤 | 操作 |
+| --- | --- |
+| 1 | 拷贝到 `_classic_era_\Interface\AddOns\HuaGuDuo\` |
+| 2 | 落地校验：`HuaGuDuo_Vanilla.toc` 与 `HuaGuDuo.toc` 同目录 |
+| 3 | 插件列表只出现一个 `HuaGuDuo` |
+| 4 | `/hgd diag`：flavor = `Vanilla`，TOC = `HuaGuDuo_Vanilla.toc`，数据池 `APL\vanilla`（20 专精） |
+| 5 | **旧存档迁移验证**：若曾用 LianYun 版插件，进游戏后确认配置被继承（TOC 已恢复 `LianYunDB` 声明，迁移才可能触发） |
+| 6 | 注意：Vanilla 池无治疗专精 APL，一键驱散在本端不激活属预期 |
+
+### 3.5 三端/四端识别失败的兜底口径
+
+若某端未能识别 flavor TOC（老客户端只认带连字符的写法等），客户端会回落到 `HuaGuDuo.toc`（四端全量 134 个文件），由 `APL\APL_Loader.lua` 按 flavor 只挂载本端那一池。此时 `/hgd diag` 会显示兜底 TOC，**功能不丢**，属可接受结果。
+
+---
+
+## 四、回滚步骤
+
+### 4.1 按严重度分四级（从轻到重）
+
+| 级别 | 动作 | 适用 | 代价 |
+| --- | --- | --- | --- |
+| L1 | 只关多 TOC：删掉 4 个 `HuaGuDuo_*.toc`，保留 `HuaGuDuo.toc` | 怀疑 flavor TOC 选错/未识别 | 行为等价 M4，功能不丢 |
+| L2 | 冻结新功能：关「非战斗渐隐」等 HUD 开关，或 `/hgd` 内关闭朗读/驱散 | 表现层疑虑 | 无需重装 |
+| L3 | 整体退回 4.9.0 回滚包 | 泰坦端出现阻塞性问题 | 见 4.2，可逆 |
+| L4 | 卸载插件：删除 `Interface\AddOns\HuaGuDuo\` | 任意端想彻底回退到装之前 | 存档保留在 WTF，可再装回 |
+
+### 4.2 用户侧：5.0.0 → 4.9.0（仅泰坦端有对应旧版）
+
+1. 关闭游戏；
+2. **删除整个** `_classic_titan_\Interface\AddOns\HuaGuDuo\` 目录——不要覆盖安装，5.0.0 多了 4 个 flavor TOC 与 `APL\` 分池目录，混装会留下只增不减的残留文件；
+3. 校验回滚包：`sha256sum HuaGuDuo-4.9.0-rollback.zip` 应为 `93bf2f49047cb11126f6ee0640e67ee0bb3cdba8df54a71c4981262b530aee26`；
+4. 解压，把里面唯一的 `HuaGuDuo\` 目录放进 `_classic_titan_\Interface\AddOns\`；
+5. 进入该目录执行 `sha256sum -c HuaGuDuo-4.9.0-rollback-SHA256SUMS.txt`，应无任何 FAILED；
+6. 启动游戏 `/reload`，`/hgd diag` 确认专精识别与循环挂载正常；
+7. **存档不用动**：4.9.0 与 5.0.0 的 `CONFIG_VERSION` 同为 30，回退不触发存档降级，也不需要清 `WTF`。
+
+### 4.3 另外三端（Vanilla / TBC / Mists）的回退口径
+
+**这三端没有 4.9.0 可退**——4.9.0 是泰坦单端包（单 TOC、Interface 38002），本就不支持它们。因此这三端的回滚只有 L1（保留兜底 TOC）与 L4（卸载）两种。发布说明里必须写清这一点，避免用户按「回滚包」去装一个跑不起来的版本。
+
+### 4.4 维护者侧：仓库回退
+
+```bash
+git switch -c rollback/v5 pre-m5     # fe67e78，不要在 detached HEAD 上改
+# 或在主线上逐个撤 M5 提交
+git revert --no-commit a6547ed 8231de8 61567c5 8ed2d60 7ee0b15 3063893
+```
+
+回滚可逆性已被演练验证：从 `pre-m5` 复位后重打 5.0.0，sha256 与发布包相同（本次评审同样复现了该确定性）。
+
+---
+
+## 五、发布前检查清单
+
+### A. 交付物完整性（本次已全部核对通过，发布前再点一遍）
+
+- [ ] `sha256sum HuaGuDuo-5.0.0.zip` = `f780d779b26a66c735adebc3ecb39c755ab5d7c757fd53ab1bbe581e0d888e24`
+- [ ] 包内文件数 = 5003，解压原始字节 = 11 532 053，顶层唯一 `HuaGuDuo/`
+- [ ] 解压后在 `HuaGuDuo/` 内 `sha256sum -c HuaGuDuo-5.0.0-SHA256SUMS.txt` 无 FAILED
+- [ ] 5 个 TOC 全在，`## Version` 全为 5.0.0，Interface 为 11509 / 20506 / 38002 / 50504 + 兜底逗号列表
+- [ ] 装载条目 43 / 50 / 53 / 57 / 134，无缺失、无重复、无孤儿 `.lua`
+- [ ] `Media/Voice` 为 4851 个 mp3，无其它扩展名，合计 ≈ 7.31 MB（红线 8 MB）
+- [ ] 包内无 `docs/ tools/ contracts/ .github/ __pycache__/ *.md *.ps1 *.json`
+- [ ] `python3 tools/package.py --verify <zip>` 通过
+- [ ] `python3 tools/check_toc.py --root <解压目录>` 通过
+- [ ] `python3 tools/check_voice.py <解压目录>` 通过
+
+### B. 门禁与可复现性
+
+- [ ] `bash runner/gates.sh <out> <仓库根>` 总体 rc=0（本次复跑已通过）
+- [ ] 从 `ca6e745` 重打包，sha256 与发布包逐字节相同（可复现性，本次已验证）
+- [ ] 门禁 #8（Node 静态 API）判定为「跳过」而非「通过」，且该结论写进发布说明（缺 `api_facts.json`）
+- [ ] 确认 HEAD 非 detached、工作区干净
+
+### C. 合规与文档
+
+- [ ] **包内或分发页附带 `LICENSE`（GPL-3.0）** ← 当前缺失
+- [ ] **包内保留 `Libs/LibCustomGlow-1.0/LICENSE`**（MIT，声明要求不得删除）← 已在包内
+- [ ] **`THIRD_PARTY_NOTICES.md` 的第三方声明随分发可见** ← 当前缺失
+- [ ] 兼容矩阵 `docs/release/compatibility-matrix.md` 数据更新到 5.0.0 实际值 ← 当前不一致
+- [ ] 回滚演练记录中引用的包哈希更新为 `f780d779…` ← 当前为旧值
+- [ ] 发布说明注明：Vanilla 无治疗 APL / 无施放前视线与距离 API / 朗读为 espeak 机械音
+
+### D. 发布动作（评审通过后才执行）
+
+- [ ] 拿到质检签字（四端实机验收单）
+- [ ] 推送分支与 tag：当前远端 `refactor/unified` 仍停在 `ea7c7ce`，`v5.0.0` 只存在于 bundle 内
+- [ ] 打/确认 annotated tag `v5.0.0` → `ca6e745`，并与包同批发布
+- [ ] 发布后公示：包哈希、5003 文件、7.31 MB 音频余量、三端无回滚包的口径
+- [ ] 准备回滚值班：一旦出现问题，按第四节 L1→L4 逐级执行并记录
+
+---
+
+## 六、当前阻塞项
+
+| 级别 | 阻塞项 | 现状与依据 | 责任方 | 关闭条件 |
+| --- | --- | --- | --- | --- |
+| **P0** | **质检未签字，四端实机零验证** | `docs/release/compatibility-matrix.md` §3 四端六列全部为「未验证（M6）」；按发布规则「仅在质检签字后执行发布」，当前不具备发布授权 | 质检 | 四端实机验收单签字（加载无错、TOC 选取、切专精、木桩推荐、旧档迁移、HUD） |
+| **P1** | **兼容矩阵与实物不符** | §1「TOC 内 .lua」列写 38/45/48/52/129，实测 43/50/53/57/134（差 5：`Dispel`、`HudData`、`HudManager`、`Voice`、`VoiceIndex`）；§2 UI 冒烟仍写 15/0，实测 362/363 | 架构师/文档维护 | 矩阵更新到 5.0.0 实际读数并复核 |
+| **P1** | **GPL-3.0 合规缺口** | 白名单把 `*.md` 一刀切排除，导致 `LICENSE` 与 `THIRD_PARTY_NOTICES.md` 都不在包内；`Libs/LibCustomGlow-1.0/LICENSE` 虽已随包（满足 MIT「不得删除」），但 GPL-3.0 要求随分发提供许可证副本，第三方渠道通常也强制要求 | 发布运维 + 架构师 | 在包内或分发页附 `LICENSE`，并让第三方声明随分发可见 |
+| **P1** | **回滚演练文档哈希过期** | `docs/release/m5-rollback-drill.md` §2.4 写「当前发布包 `5d670ee4…8117f4`」，实际发布包为 `f780d779…888e24`（`ca6e745` 之后又有 UI 变更） | 发布运维 | 文档同步为最终包哈希 |
+| **P1** | **三端无回滚包** | `rollback/` 内只有 4.9.0（单 TOC、Interface 38002），仅覆盖泰坦端；Vanilla/TBC/Mists 端无旧版可退 | 发布运维 | 发布说明明确三端只能 L1/L4 回退，并在验收单中确认已告知 |
+| P2 | `Core/Executor.lua` 带 UTF-8 BOM | 门禁是「剥 BOM 后」用真 Lua 5.1 编译（`bom=1`）；4.9.0 只在泰坦端实机跑过，Vanilla 1.15.9 / TBC 2.5.6 对 BOM 的容忍度未实机确认 | 质检 | 四端 `/reload` 无 Lua 错误即为关闭；若报错则需架构师去 BOM |
+| P2 | `tools/__pycache__/*.pyc` 入库 | `ca6e745` 提交了 2 个 `.pyc`；已确认不进包，属仓库卫生问题 | 架构师 | 加 `.gitignore` 并清理 |
+| P2 | 远端未推送 | 远端 `refactor/unified` 仍为 `ea7c7ce`，`v5.0.0` 仅在 bundle 内；一旦本机丢失，发布物无法从远端重建 | 发布运维 | 推送分支 + tag 并核对远端指向 `ca6e745` |
+| P2 | 评审环境工作区是 4.9.0 树 | 本任务工作区 `/workspace/HuaGuDuo-43n3epau` 为 `56086c3`（单提交、`## Version: 4.9.0`、只有 1 个 TOC），**不是** 5.0.0 树 | 发布运维 | 发布只允许从 bundle 导入的 `ca6e745` 打；禁止在该工作区直接打包 |
+| P2 | 门禁 #8 跳过 | 缺 `docs/qa/api_factbase/api_facts.json`，静态 API 校验未执行；直调 API 把关仅靠纪律脚本白名单 | 架构师 | 在发布说明中如实标注为「跳过」，不得表述为「通过」 |
+
+---
+
+## 七、评审方法与复现命令
+
+本次评审在独立沙箱执行，全部结论可由以下命令复现（不改任何业务代码）：
+
+```bash
+# 1. 导入版本库
+git clone /home/trae/huaguduo-m5-handoff/huaguduo-m5.bundle /tmp/hgd-rel
+cd /tmp/hgd-rel && git rev-parse HEAD HEAD^{tree} && git rev-list --count HEAD && git tag
+
+# 2. 校验安装包
+sha256sum HuaGuDuo-5.0.0.zip
+unzip -Z1 HuaGuDuo-5.0.0.zip | grep -v '/$' | wc -l
+unzip -q HuaGuDuo-5.0.0.zip -d /tmp/zx
+cd /tmp/zx/HuaGuDuo && sha256sum -c /path/to/HuaGuDuo-5.0.0-SHA256SUMS.txt
+
+# 3. 结构 / TOC / 音频
+python3 tools/package.py --verify /path/to/HuaGuDuo-5.0.0.zip
+python3 tools/check_toc.py --root /tmp/zx/HuaGuDuo
+python3 tools/check_voice.py /tmp/zx/HuaGuDuo
+
+# 4. 12 组门禁
+bash runner/gates.sh /tmp/gate-out /tmp/hgd-rel   # 末行应为 总体 rc=0
+```
+
+---
+
+## 八、评审意见
+
+技术交付物这一层我没有找到任何必须打回的问题：文件数、五套 TOC、版本号、音频索引、SHA256 五项全部对得上，而且包能从 `ca6e745` 逐字节重现，回滚点与回滚包也都还站得住。
+
+**建议按 No-Go 处理，等 P0（质检签字）关闭、P1 三项（矩阵更新、许可证补齐、回滚文档哈希）处理完再动发布**。其中 P1 里真正影响用户的是 GPL 合规与三端无回滚包这两条——前者是法律面，后者是用户真出问题时会被误导向一个跑不起来的包。P2 的 BOM 问题不需要在发布前阻塞，但要写进四端实机验收单的第一项，让质检在 `/reload` 时专门盯一眼 Lua 报错。
