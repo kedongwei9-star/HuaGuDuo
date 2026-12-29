@@ -229,11 +229,19 @@ if isBladeFlurry then
 
 if (BladeFlurryDuration > 0) then
 local meleeEnemyCount = 0
+--[2026-12-30 APL审计: C_NamePlate 是 8.x+ 的 API, 3.3.5(泰坦)没有这个全局. 剑舞分支一旦走到这里
+-- (剑舞期且目标有 buff 时)就抛 "attempt to index a nil value (global 'C_NamePlate')", 被 Executor
+-- 的 pcall 兜底后推荐被清空(HUD 熄灭). 有 C_NamePlate 用名板计数, 否则退回引擎统一 AOE 计数
+-- (9.9 码内敌人数, 与武器战/狂暴战同口径), 两者都没有时按 1 个目标处理, 不抛错.]
+if C_NamePlate and C_NamePlate.GetNamePlates then
 for _, plate in ipairs(C_NamePlate.GetNamePlates()) do
 local unit = plate.namePlateUnitToken
 if unit and UnitCanAttack("player", unit) and not UnitIsDead(unit) and IsSpellInRange("毁伤", unit) == 1 then
 meleeEnemyCount = meleeEnemyCount + 1
 end
+end
+elseif Engine and Engine.getAOECount then
+meleeEnemyCount = Engine.getAOECount() or 0
 end
 if meleeEnemyCount == 0 then meleeEnemyCount = 1 end
 
