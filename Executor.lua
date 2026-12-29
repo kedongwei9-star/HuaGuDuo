@@ -69,7 +69,7 @@ local rid = Engine and Engine.resolveID and Engine.resolveID(spellId)
 if rid and rid ~= spellId then Executor.lastCastTrackers[rid] = rec end
 --[2026-11-16 名称索引: 注册时机早于名称桥就绪(resolveID为nil)时, 上面那条按ID的别名挂不上,
 -- 施法事件按技能名兜底匹配仍然有效]
-local nm = GetSpellInfo(spellId)
+local nm = Compat.SpellName(spellId)
 if type(nm) == "string" and nm ~= "" then
 Executor.lastCastTrackerNames = Executor.lastCastTrackerNames or {}
 Executor.lastCastTrackerNames[nm] = rec
@@ -678,7 +678,7 @@ local row = APL.ActionList[toPos]
 if row then
 local rid = tonumber(row[1]) or 0
 if rid > 0 then
-local sn = GetSpellInfo(rid)
+local sn = Compat.SpellName(rid)
 	if sn then
 	--[2026-10-25 F5流畅性修复: hasAnyBurstReady原每次推荐切换都全量跑(8种族+3槽位
 	-- +3药水的pcall/API链), 播放有1.5s节流但判定无节流。判定结果0.5s缓存——
@@ -1157,7 +1157,7 @@ if HuaGuDuoDB and HuaGuDuoDB.debugMT and mtRow and type(mtRow[3]) == "string" an
 local nowD = GetTime()
 if not Executor._mtLogAt or nowD - Executor._mtLogAt >= 0.5 then
 Executor._mtLogAt = nowD
-local c1, c2 = GetSpellCooldown(16190)
+local c1, c2 = Compat.SpellCooldown(16190)
 print(string.format("花咕朵[MT诊断] t=%.1f pos=%s id=%s castable=%s ddWhy=%s cd16190=%.2f/%.2f engCD=%s",
 nowD, tostring(castPos), tostring(mtRow[1]), tostring(Executor.rowCastable(tonumber(mtRow[1]) or 0)),
 tostring(Executor._ddWhy), c1 or -1, c2 or -1, tostring(Engine.getSpellCD and Engine.getSpellCD(16190))))
@@ -1394,7 +1394,7 @@ expect = n
 else
 expect = row[3]
 if type(expect) == "string" then
-local _, _, _, _, _, _, sid = GetSpellInfo(expect)
+local _, _, _, _, _, sid = Compat.SpellInfo(expect)
 if sid then expect = sid elseif Engine and Engine.resolveIDByName then expect = Engine.resolveIDByName(expect) or expect end
 end
 end
@@ -1416,8 +1416,8 @@ local re = Engine.resolveID(eId) or eId
 if rv == re then okVal = true end
 end
 if not okVal and (vId ~= nil or type(v) == "string") then
-local vn = GetSpellInfo(vId or v)
-local en = GetSpellInfo(eId or expect)
+local vn = Compat.SpellName(vId or v)
+local en = Compat.SpellName(eId or expect)
 if vn and en and vn == en then okVal = true end
 end
 end
@@ -1933,7 +1933,7 @@ local rest = args:gsub("%[[^%]]*%]", " "):gsub("^%s+", ""):gsub("%s+$", "")
 if cmd == "castsequence" then rest = rest:gsub("^%S+%s+", "") end
 local name = cleanSpellName(rest:match("^([^,;]+)"))
 if name ~= "" then
-local _, _, _, _, _, _, id = GetSpellInfo(name)
+local _, _, _, _, _, id = Compat.SpellInfo(name)
 if not id and Engine.resolveIDByName then id = Engine.resolveIDByName(name) end
 local tu = args:match("@([%w]+)") or "target"
 if id and spellIDCastable(id, name, tu) then return true end
@@ -2016,7 +2016,7 @@ if nm0 ~= "" then firstNm = nm0 break end
 end
 end
 if firstNm then
-local _, _, _, _, _, _, castID = GetSpellInfo(firstNm)
+local _, _, _, _, _, castID = Compat.SpellInfo(firstNm)
 if not castID and Engine.resolveIDByName then castID = Engine.resolveIDByName(firstNm) end
 --[2026-11-15 宏内层CD门: 行内首技能(图标所展示的主技能)仍在CD时不得作为推荐.
 -- 原实现 macroCastable 只要宏里"任意一条"可放就返回真, 于是 "/cast 嗜血\n/cast !英勇打击"
@@ -2116,7 +2116,7 @@ if row and row[2] == "macro" then
 local ns = macroSpellNames(row[3])
 for k in pairs(ns) do
 extraNames[k] = true
-local _, _, _, _, _, _, sid = GetSpellInfo(k)
+local _, _, _, _, _, sid = Compat.SpellInfo(k)
 if not sid and Engine.resolveIDByName then sid = Engine.resolveIDByName(k) end
 if sid then extra[sid] = true end
 end
@@ -2197,7 +2197,7 @@ function Executor.getRecommendationChain(maxN)
 			local ns = macroSpellNames(row[3])
 			for k in pairs(ns) do
 				extraNames[k] = true
-				local _, _, _, _, _, _, sid = GetSpellInfo(k)
+				local _, _, _, _, _, sid = Compat.SpellInfo(k)
 				if not sid and Engine.resolveIDByName then sid = Engine.resolveIDByName(k) end
 				if sid then extra[sid] = true end
 			end
@@ -2435,7 +2435,7 @@ local chName = Compat.ChannelInfo("player")
 if chName and ok and result and result ~= 0 then
 local rid = tonumber(result) or result
 if Engine.resolveID then rid = Engine.resolveID(rid) or rid end
-local rn = GetSpellInfo(rid)
+local rn = Compat.SpellName(rid)
 if rn and rn == chName then _chanSticky = true end
 end
 end
@@ -2576,7 +2576,7 @@ local idx = mapSpellToIndex(result)
 -- CD中的技能上, 高频按键连续fizzle; 清空后点击走S6空转, 图标经getLastSpell
 -- 返回0/nil走UI的else熄灭分支(与"关闭启用"同路径, 已验证耐受)]
 if not idx then
-local nm = GetSpellInfo(result)
+local nm = Compat.SpellName(result)
 if nm and nm ~= "" then
 for i, row in ipairs(APL.ActionList) do
 if row[3] == nm then idx = i break end
@@ -2621,7 +2621,7 @@ Executor.lastSpellID = result
 --[2026-11-12 CD显示: 每次换推荐先清空物品槽位, 只有命中物品行时才重新写入]
 Executor.lastItemSlot = nil
 
-local name = GetSpellInfo(result)
+local name = Compat.SpellName(result)
 local fallbackName
 if name then
 Executor.lastMacro = name
@@ -2801,7 +2801,7 @@ else
 spellName = (type(row[3]) == "string" and row[3] ~= "") and row[3] or nil
 end
 if not spellName then
-local nm = GetSpellInfo(rawID)
+local nm = Compat.SpellName(rawID)
 if nm then spellName = nm end
 end
 bindRows[#bindRows + 1] = { rawID, spellName }
@@ -3478,7 +3478,7 @@ end
 
 if APL and APL.Callback then
 local ok3, res = pcall(APL.Callback)
-o[#o+1] = "APL决策=" .. tostring(res) .. "(" .. tostring(res and GetSpellInfo(res) or "") .. ")"
+o[#o+1] = "APL决策=" .. tostring(res) .. "(" .. tostring(Compat.SpellName(res) or "") .. ")"
 if APL.diag then local ok4, d = pcall(APL.diag); if ok4 then o[#o+1] = "APL diag=" .. tostring(d) end end
 end
 return table.concat(o, "\n")
@@ -3586,12 +3586,12 @@ local t0 = clog[1] and clog[1].t or 0
 local dup = {}
 for i = 2, #clog do
 if clog[i].id == clog[i-1].id and (clog[i].t - clog[i-1].t) < 2.5 then
-dup[#dup+1] = string.format("重复:%s(%d) x2 间隔%.2fs", GetSpellInfo(clog[i].id) or clog[i].id, clog[i].id, clog[i].t - clog[i-1].t)
+dup[#dup+1] = string.format("重复:%s(%d) x2 间隔%.2fs", Compat.SpellName(clog[i].id) or clog[i].id, clog[i].id, clog[i].t - clog[i-1].t)
 end
 end
 for i = #clog, math.max(1, #clog - 24), -1 do
 local e = clog[i]
-local name = GetSpellInfo(e.id) or tostring(e.id)
+local name = Compat.SpellName(e.id) or tostring(e.id)
 out[#out+1] = string.format("[%d] t=%.1f 施放:%s(%d)", i, e.t - t0, name, e.id)
 end
 if #dup > 0 then
@@ -3607,7 +3607,7 @@ local o2 = { "花咕朵: SUCCEEDED 记录(最近" .. #slog .. "条)" }
 local s0 = slog[1] and slog[1].t or 0
 for i = #slog, math.max(1, #slog - 12), -1 do
 local e = slog[i]
-o2[#o2+1] = string.format("[%d] t=%.1f 施放:%s(%d)", i, e.t - s0, GetSpellInfo(e.id) or e.id, e.id)
+o2[#o2+1] = string.format("[%d] t=%.1f 施放:%s(%d)", i, e.t - s0, Compat.SpellName(e.id) or e.id, e.id)
 end
 print(table.concat(o2, "\n"))
 end
@@ -3926,7 +3926,7 @@ local latest = Executor.lastSpellID
 local out = {}
 local function nm(id)
 if not id or id <= 0 then return tostring(id) end
-local g = GetSpellInfo(id)
+local g = Compat.SpellName(id)
 if g then return g end
 for _, r in ipairs(list) do
 if tonumber(r[1]) == id then return tostring(r[3] or r[1]) end
@@ -3943,7 +3943,7 @@ gapSum = gapSum + (c.gap or 0)
 if (c.gap or 0) > gapMax then gapMax = c.gap end
 local recRow = c.rec and list[c.rec]
 local recSid = recRow and tonumber(recRow[1]) or 0
-local recName = recRow and (GetSpellInfo(recSid) or tostring(recRow[3] or recRow[1])) or "?"
+local recName = recRow and (Compat.SpellName(recSid) or tostring(recRow[3] or recRow[1])) or "?"
 local m1 = (recSid == c.sid) and "OK" or "错位"
 if m1 == "错位" then frameErr = frameErr + 1 end
 local m2 = ""
@@ -4001,7 +4001,7 @@ local function posName(p)
 local r = p and list[p]
 if r then
 local id = tonumber(r[1]) or 0
-local g = id > 0 and GetSpellInfo(id) or nil
+local g = id > 0 and Compat.SpellName(id) or nil
 return g or tostring(r[3] or id)
 end
 return "-"
