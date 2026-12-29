@@ -244,3 +244,37 @@
    （`AUDIT_REPORT.md` §9.14 ④）。
 3. **R1 冻结单点偏离**：仅 `APL/vanilla/APL_RetPaladin.lua` 解冻（31801 → 行内命令圣印行归一），
    其余 15 个 R1 文件未动，需评审单独确认（`AUDIT_REPORT.md` §9.13）。
+
+## 10. 施法条只读调试入口（QA 四轮无法制造真实读条后的补充）
+
+背景：QA 在真机上按键绑定、鼠标点动作条、剪贴板 `/cast` 都拿不到真实读条（`/hgd cast` 的
+`读条=nil`），施法条始终没有现场证据。为此在 **`UI` 调试路径** 增加只读预览，不改正常链路：
+
+| 入口 | 行为 |
+| --- | --- |
+| `UI.hudCast:preview(name, dur)` | 用与真实读条**同一套** `castTrack/castFill/castText`，按 `GetTime()` 从 0→`dur` 驱动填充（0%→100%），到时自动归零并隐藏；`preview(nil)` 或 `preview(name, 0)` 立即清零（中途调用即模拟中断）；返回 `true/false` |
+| `UI.hudCast.previewInfo()` | 只读返回 `name, dur, remain`；未在预览时返回 `nil` |
+| `/hgd debugcast <技能名> <秒>` | 聊天输入启动预览（例：`/hgd debugcast 愈合 2.5`），并提示看不到时的排查命令 |
+| `/hgd debugcast stop` | 立即清零并隐藏（等价 `preview(nil)`） |
+| `/hgd cast` | 预览进行中额外打印 `调试预览: <名字> 剩余=x/y s`，不影响原有面板/开关/元组/填充读数 |
+
+约束（已按此实现，勿扩展）：
+
+- **不伪造 `UNIT_SPELLCAST_*` 事件**，不写 `CastInfo/ChannelInfo`，预览仅在 `updateResBars` 内覆盖显示；
+  预览结束后下一拍自动回到真实读条路径（真实读条期间预览只覆盖画面，不改变任何施法状态）。
+- **不碰安全按钮 / Executor / APL**：无 `SecureActionButtonTemplate` 调用、无推荐求值改动。
+- 显示条件与真实施法条完全一致：面板已显示、`castOn=true`（`/hgd cast` 的“施法条开关=开”）、
+  整条 HUD 的 `alpha>0`（非战斗渐隐时仍需鼠标悬停或战斗中，或关闭 `hudFade`）。
+
+QA 取现场证据的建议步骤：
+
+1. 战斗中（木桩）或先把鼠标停到 HUD 上（或设置页关闭「非战斗渐隐」）；
+2. 聊天输入 `/hgd debugcast 愈合 2.5` → 底部横条应从中心向两侧长到满格，中央倒计时 2.5→0.0，结束自动消失；
+3. 再输入 `/hgd debugcast 愈合 5`，中途 `/hgd debugcast stop` → 填充立即归零并隐藏（模拟中断）；
+4. 任何时候输入 `/hgd cast`：`调试预览: … 剩余=…` 出现即说明预览态生效；`alpha=0.00` 时按提示悬停/战斗再看。
+
+`tools/ui_smoke.lua` 新增 21 条断言：预览启动返回 true、0.5s/2s = 轨道宽×25%、1.5s/2s 增长到 75%、
+倒计时文本可见、到时归零隐藏并清空状态、`preview(nil)` 立即清零、重启恢复、**预览清理后正常读条仍按
+`CastInfo` 填充 50%**、`/hgd cast` 可执行且含“施法条/填充”、`/hgd debugcast` 输出“调试预览”并产生填充、
+预览中 `/hgd cast` 打印“调试预览”、`debugcast stop` 输出“已停止”且清零。
+四端 UI 冒烟读数：383 / 383 / 383 / 384（兜底 + Wrath/Mists/TBC/Vanilla 为 383/383/383/384/383）。
