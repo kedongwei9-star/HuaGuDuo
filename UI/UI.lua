@@ -1009,7 +1009,9 @@ if db.enabled == false then badge:Hide() end
 --              hudHover(鼠标在 HUD 热区内) → 1; 其余(非战斗且鼠标不在 HUD 上) → 0
 --   实际 alpha: OnUpdate 线性插值(0.25s), 只 SetAlpha, 绝不 Hide —— 渐隐后鼠标仍能命中,
 --              鼠标回到原位置即可淡入; EnableMouse(true) 全程保持(非点击穿透)
---   热区: 主面板整块(信息带+上下功能带, 尺寸恒定) + 角标(悬停角标同样触发淡入)]
+--   作用对象: 整条 HUD = 主面板(信息带+上下功能带) + 角标, 两者共用同一 alpha 一起淡出到 0;
+--              hudFade=false 时两者常显(角标不单独常亮)
+--   热区: 主面板整块(尺寸恒定) + 角标(角标渐隐到 0 后仍可命中, 鼠标移到角落即淡入)]
 local HUD_FADE_TIME = 0.25
 local hudAlpha = 1
 local hudHover = false
@@ -1021,6 +1023,11 @@ end
 setHudHover = function(v)
 hudHover = v and true or false
 end
+--[整条 HUD 的 alpha 落在两个对象上: 主面板 + 角标; 只改 alpha, 不改显隐/鼠标开关]
+local function applyHudAlpha()
+panel:SetAlpha(hudAlpha)
+badge:SetAlpha(hudAlpha)
+end
 local function stepHudFade(dt)
 local target = hudFadeTarget()
 if hudAlpha == target then return end
@@ -1030,7 +1037,7 @@ hudAlpha = math.min(target, hudAlpha + step)
 else
 hudAlpha = math.max(target, hudAlpha - step)
 end
-panel:SetAlpha(hudAlpha)
+applyHudAlpha()
 end
 local function hudFadeState()
 return {
@@ -1054,7 +1061,7 @@ panel:HookScript("OnEnter", function() setHudHover(true) end)
 panel:HookScript("OnLeave", function() setHudHover(false) end)
 badge:HookScript("OnEnter", function() setHudHover(true) end)
 badge:HookScript("OnLeave", function() setHudHover(false) end)
-panel:SetAlpha(hudAlpha)
+applyHudAlpha()
 
 local noopLabel = panel:CreateFontString(nil, "OVERLAY", "GameFontNormal")
 local _nf = noopLabel:GetFont()

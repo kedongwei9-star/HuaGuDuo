@@ -872,9 +872,28 @@ if fade then
 	ok(st.alpha <= 0.01, "渐隐: 已平滑淡出到 0")
 	ok(_G.HuaGuDuoPanel:IsShown() and _G.HuaGuDuoPanel:IsMouseEnabled(),
 		"渐隐后 HUD 仍显示且 EnableMouse 保持(不点击穿透, 鼠标可命中)")
+	ok(_G.HuaGuDuoCornerBadge:IsShown() and _G.HuaGuDuoCornerBadge:IsMouseEnabled(),
+		"渐隐时角标仍显示且可点击(非穿透, 不做点击穿透)")
+	ok(_G.HuaGuDuoCornerBadge:GetAlpha() <= 0.01,
+		"角标 alpha 随整条 HUD 一起淡到 0(不再常显)")
 	fade.setHover(true)
 	fade.tick(1.0)
 	ok(fade.state().alpha >= 0.99, "鼠标移入热区 → 淡入到 1")
+	ok(_G.HuaGuDuoCornerBadge:GetAlpha() >= 0.99, "鼠标移入 → 角标同步淡入到 1")
+	-- 热区覆盖角标: 鼠标移到角落角标上也能淡入
+	fade.setHover(false)
+	fade.tick(1.0)
+	local bEnter, bLeave = badge:GetScript("OnEnter"), badge:GetScript("OnLeave")
+	ok(type(bEnter) == "function" and type(bLeave) == "function", "角标注册 OnEnter/OnLeave 热区")
+	if type(bEnter) == "function" then
+		bEnter(badge)
+		ok(fade.state().hover == true, "鼠标移到角落角标 → hover 命中(热区覆盖角标)")
+		fade.tick(1.0)
+		ok(fade.state().alpha >= 0.99 and _G.HuaGuDuoCornerBadge:GetAlpha() >= 0.99,
+			"从角落角标唤回 → 整条 HUD 与角标一起淡入")
+		bLeave(badge)
+		ok(fade.state().hover == false, "离开角标 → hover 释放")
+	end
 	local pEnter, pLeave = _G.HuaGuDuoPanel:GetScript("OnEnter"), _G.HuaGuDuoPanel:GetScript("OnLeave")
 	ok(type(pEnter) == "function" and type(pLeave) == "function", "HUD 面板已注册稳定 hover 热区(OnEnter/OnLeave)")
 	if type(pEnter) == "function" then
@@ -903,6 +922,7 @@ if fade then
 	ok(fade.state().target == 1, "hudFade 关闭 → 目标恒为 1(常显)")
 	fade.tick(1.0)
 	ok(fade.state().alpha >= 0.99, "hudFade 关闭 → 实际 alpha 回到 1")
+	ok(_G.HuaGuDuoCornerBadge:GetAlpha() >= 0.99, "hudFade 关闭 → 角标常显(alpha 1)")
 	gdb.hudFade = true
 	if slashFn then
 		slashFn("import hudFade=false")
