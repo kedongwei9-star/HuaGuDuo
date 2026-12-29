@@ -277,6 +277,8 @@ APL 数据文件改造、视觉精简。
 | `6f40d8c` | `Executor: refactor 充能/物品CD能力探测改走 Core/Compat` |
 | `2fb6a28` | `UI: refactor 面板材质与版本标签改走 Core/Compat` |
 | `a20e654` | `Tools: feat 新增兼容层冒烟测试与层级纪律检查` |
+| `f70793d` | `docs: M1 兼容层方案说明与 M0 口径更正` |
+| `61f02b6` | `Engine: refactor 已学判定的残余直调改走 Compat`（`resolveID` 内的裸 `IsSpellKnown` 为防递归的显式例外） |
 
 **远端留存状态**：四个 `m0-baseline-*` tag 与 `refactor/unified` 已从 bundle 还原到本地，
 推送 `origin` **失败**（环境无 GitHub 凭据：`could not read Username for 'https://github.com'`），
