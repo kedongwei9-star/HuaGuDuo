@@ -576,6 +576,17 @@ if not PROFILES[profile] then
 end
 PROFILES[profile]()
 
+--[2026-12-30 质检用例(加载期形态≠0): 原 P0 缺陷只在"角色加载时正处猫形态"这一路径上暴露
+-- (文件末尾 if GetShapeshiftForm()==3 会立即调用已删除的局部函数 → 加载中断 → 少注册一个专精).
+-- 桩默认形态为 nil, 走不到该分支, 所以显式提供开关:
+--   COMPAT_PROFILE=titan APL_LOAD_FORM=3 ./tools/lua tools/apl_audit.lua
+-- 期望: 无 @LOADFAIL、specs=30 且不报 @SPECCOUNT、全部场景仍能给出可映射推荐]
+local loadForm = tonumber(os.getenv("APL_LOAD_FORM") or "")
+if loadForm then
+	S.form = loadForm
+	print(string.format("# 加载期形态 form=%d（用例: 形态≠0 时加载不得中断注册）", loadForm))
+end
+
 -- ================================================================ 装载
 local function loadFile(p)
 	if not p or p == "" then return end
@@ -702,6 +713,18 @@ table.sort(specs, function(a, b) return a.key < b.key end)
 
 print(string.format("# profile=%s files=%d specs=%d", profile, nLoaded, #specs))
 for _, s in ipairs(specs) do print("@REG " .. s.key) end
+
+--[2026-12-30 质检修复: 注册数量断言. 加载期一旦抛错(典型: 文件里调用了已删除的局部函数),
+-- pcall 会把整个文件吞掉, 该专精静默消失(泰坦实测只注册 29/30), 而逐专精断言仍然全绿.
+-- 这里把"每端应注册多少专精"写成硬断言, 任何文件级加载失败都会立刻变红]
+local EXPECT_SPECS = { titan = 30, mop = 34, tbc = 27, vanilla = 20 }
+if not onlyKey then
+	local want = EXPECT_SPECS[profile]
+	if want and #specs ~= want then
+		fail(string.format("@SPECCOUNT %s 注册专精 %d != 期望 %d（有 APL 文件在加载期抛错, 看 @LOADFAIL）",
+			profile, #specs, want))
+	end
+end
 
 -- ================================================================ 1) 结构断言
 --[治疗专精按"单位宏"合成行(8080000+), 行数天然超 64; 契约 §2.3 的 64 行上限只对普通专精断言]

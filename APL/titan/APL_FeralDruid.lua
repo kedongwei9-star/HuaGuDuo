@@ -479,10 +479,13 @@ return NextSpellID
 end
 
 --[2026-12-30 红线修复: 原 intoCatForm()/leaveCatForm() 会 SetCVar("SpellQueueWindow",200/400)
--- 改用户的游戏设置, 违反"只推荐、不代打/不改设置"红线; 且这两个函数在本文件里从未被调用(死代码).
--- 现予删除: 施法队列窗口一律只读(本文件顶部 CastWindow 从 GetCVar 读取用户自己的值).
+-- 改用户的游戏设置, 违反"只推荐、不代打/不改设置"红线. 两个函数已删除: 施法队列窗口一律只读
+-- (本文件顶部 CastWindow 从 GetCVar 读取用户自己的值).
 -- 若确需"猫形态更短窗口"的手感, 由用户在游戏选项里自行设置, 插件只做提示/说明, 不做写入.]
-
+--[2026-12-30 质检修复(P0): 上一轮删函数时漏掉了 3 处调用点(SetScript OnShow/OnHide 两个 +
+-- 加载期 if GetShapeshiftForm()==3 一处). 加载时若角色正处猫形态, 第三处会立即执行 →
+-- attempt to call a nil value → 整个 APL 文件加载中断 → 泰坦只注册 29/30 专精.
+-- 现在调用点全部删除(它们唯一作用就是切 CVar, 已按红线移除), 帧只保留 CLEU 统计用途.]
 local function onCLEUEvent(event)
 if event == "COMBAT_LOG_EVENT_UNFILTERED" then
 local _, subEvent, _, srcGUID, _, _, _, _, _, _, _, spellID, spellName = CombatLogGetCurrentEventInfo()
@@ -511,8 +514,6 @@ end
 end
 
 local Manager = CreateFrame("Frame","HuaGuDuo_Cat_Manager", UIParent)
-Manager:SetScript("OnShow", intoCatForm)
-Manager:SetScript("OnHide", leaveCatForm)
 --[2026-10-08 v2.0 Bug修复: 恢复COMBAT_LOG_EVENT_UNFILTERED事件]
 Manager:RegisterEvent("COMBAT_LOG_EVENT_UNFILTERED")
 Manager:SetScript("OnEvent", function(self, e, ...)
@@ -520,10 +521,6 @@ if (e == "COMBAT_LOG_EVENT_UNFILTERED") then
 onCLEUEvent(e)
 end
 end)
-RegisterStateDriver(Manager, "visibility", "[stance:3] show; hide")
-if(GetShapeshiftForm() == 3) then
-intoCatForm()
-end
 
 HuaGuDuo.APL_FeralDruid = {
 enabled = true,
