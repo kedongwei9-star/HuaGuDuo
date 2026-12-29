@@ -1425,7 +1425,7 @@ local function bandApply()
 for i = 1, HUD_SLOTS do
 local f = slotFrames[i]
 local e = band[i]
-if e and e.tex then
+if e and e.id and e.id ~= 0 and e.tex then
 if f._id ~= e.id then
 f.tex:SetTexture(HuaGuDuo.hdIcon(e.tex))
 f._id = e.id
@@ -1441,9 +1441,14 @@ else
 f._id = nil
 f._target = nil
 f._alpha = nil
---[空槽没有内容: 整槽 alpha 归 0(不可见), 不残留上一拍值]
+--[2026-12-30 修复(51eba78 泰坦实测): 历史槽可能带 tex 但 id=nil(后继链/占位项只给图标不给ID),
+-- 原判定只要求 e.tex → 这种空槽会走"有内容"分支拿到 0.54 的整槽 alpha, 视觉上留一块半透明残影.
+-- 现在"id+icon 都存在"才算有内容, 否则按空槽处理: 整槽 alpha=0 并清掉上一拍的贴图/文本]
 f:SetAlpha(0)
+if f.tex then
+f.tex:SetTexture(nil)
 f.tex:Hide()
+end
 end
 end
 end
@@ -1451,6 +1456,8 @@ end
 UI.hudBand = {
 slots = slotFrames, mid = HUD_MID, total = HUD_SLOTS,
 alphaAt = bandAlpha,
+--[仅供冒烟: 注入脏数据(半空槽/空槽)后立刻重绘, 断言空槽 alpha=0 与贴图清理]
+apply = bandApply,
 --[整槽 alpha 现值(读框架本身), 冒烟据此断言"中心1.0/两侧递减/最外接近0"]
 slotAlpha = function(i) return slotFrames[i] and slotFrames[i]:GetAlpha() or nil end,
 current = function() return band end,

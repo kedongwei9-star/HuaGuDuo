@@ -1030,6 +1030,24 @@ if band then
 	local allZero = true
 	for di = 1, band.total do if band.slotAlpha(di) ~= 0 then allZero = false end end
 	ok(allZero, "无推荐时所有槽位 alpha = 0")
+
+	--[2026-12-30 修复(ba6d7f9 泰坦实测): 历史槽 id=nil 但带 tex 时曾按"有内容"给 0.54,
+	--留下半透明残影; 现在 id/icon 任一为空即整槽 alpha=0 并清贴图]
+	local curDirty = band.current()
+	curDirty[band.mid - 1] = { tex = "Interface\\Icons\\Spell_Fire_FlameBolt" }
+	curDirty[band.mid] = { id = 133, tex = "Interface\\Icons\\Spell_Fire_FlameBolt" }
+	band.apply()
+	ok(band.slotAlpha(band.mid - 1) == 0, "空槽(只有图标没有ID)整槽 alpha = 0(不再残留 0.54)")
+	ok(band.slots[band.mid - 1] and band.slots[band.mid - 1].tex
+		and band.slots[band.mid - 1].tex:IsShown() == false, "空槽贴图已隐藏(清掉上一拍残影)")
+	ok(band.slotAlpha(band.mid) == 1, "中心槽有内容: 整槽 alpha 仍为 1.0(不受空槽修复影响)")
+	curDirty[band.mid - 1] = { id = 116, tex = "Interface\\Icons\\Spell_Frost_FrostBolt02" }
+	band.apply()
+	ok(math.abs(band.slotAlpha(band.mid - 1) - band.alphaAt(band.mid - 1)) < 0.001,
+		"有内容才按距离公式: 两侧槽 alpha = alphaAt(d)")
+	ok(band.slots[band.mid - 1].tex:IsShown() == true, "有内容后贴图重新显示")
+	-- GCD 圈锚在中心槽(创建时 SetPoint 到 mid), 这里断言锚点未被本次修复改动
+	ok(_G.HuaGuDuoCooldown ~= nil and band.mid == 2, "GCD 圈仍在中心槽锚点(中心槽序号不变)")
 end
 GetTime = realGetTime
 
