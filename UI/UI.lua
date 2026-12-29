@@ -656,6 +656,9 @@ local function layoutResBars()
   end
 end
 
+--[2026-12-30 QA 只读调试入口: 预览态. 仅用于在没有真实读条时驱动同一套施法条帧,
+-- 不伪造 UNIT_SPELLCAST_* 事件, 不参与正常施法与推荐链路]
+local castPreview = nil
 local function updateResBars()
   if not panel:IsShown() then return end
   --[2026-12-29 M6 UI取舍: 血条/蓝条读取(UnitHealth/UnitPower)随两条竖条一并删除, 无残留刷新]
@@ -686,6 +689,23 @@ local function updateResBars()
     castFill:Hide(); castFill:SetWidth(0); castText:Hide()
     return
   end
+  --[2026-12-30 QA 调试入口: preview 用真实时间从 0→dur 驱动同一套轨道/填充/文本;
+  -- 到时自动归零隐藏, 中途 preview(nil) 即模拟中断. 真实读条期间只覆盖显示, 不改 CastInfo]
+  if castPreview then
+    local pel = GetTime() - castPreview.start
+    if pel >= castPreview.dur then
+      castPreview = nil
+      castFill:Hide(); castFill:SetWidth(0); castText:Hide()
+      return
+    end
+    local pprog = math.max(0, math.min(1, pel / castPreview.dur))
+    castTrack:Show()
+    castFill:Show()
+    castFill:SetWidth((castTrack:GetWidth() or 0) * pprog)
+    castText:Show()
+    castText:SetText(string.format("%.1f", castPreview.dur - pel))
+    return
+  end
   --[M4 兼容层收敛: 读条/引导统一走 Compat(返回 name, spellID, startMS, endMS),
   -- 客户端间"第几位是起始/结束时间"的差异只在 Core/Compat.lua 里处理]
   local name, _, startTime, endTime = Compat.CastInfo("player")
@@ -710,6 +730,24 @@ UI.updateResBars = updateResBars
 UI.hudCast = { track = castTrack, fill = castFill, text = castText,
 on = function() return castOn end,
 fillWidth = function() return (castFill:IsShown() and (castFill:GetWidth() or 0)) or 0 end }
+--[2026-12-30 QA 只读调试入口: 与真实读条同一套 track/fill/text, 按真实时间 0→dur 驱动;
+-- name 为空 / dur<=0 / preview(nil) 立即清零并隐藏(等价中断), 不触发施法、不改推荐]
+function UI.hudCast.preview(name, dur)
+  local d = tonumber(dur) or 0
+  if not name or name == "" or d <= 0 then
+    castPreview = nil
+    castFill:Hide(); castFill:SetWidth(0); castText:Hide()
+    return false
+  end
+  castPreview = { name = tostring(name), start = GetTime(), dur = d }
+  updateResBars()
+  return true
+end
+function UI.hudCast.previewInfo()
+  if not castPreview then return nil end
+  local el = GetTime() - castPreview.start
+  return castPreview.name, castPreview.dur, math.max(0, castPreview.dur - el)
+end
 local resTicker = CreateFrame("Frame")
 local resAcc = 0
 resTicker:SetScript("OnUpdate", function(self, dt)
@@ -4794,6 +4832,7 @@ print("花咕朵: /hgd hudstats(/hgd perf) HUD 调度统计(密度/场景/刷新
 print("花咕朵: /hgd dispel 一键驱散状态(开关/本端驱散法术/动作行/当前选择)")
 --[2026-12-30 施法条诊断: 面板显隐/alpha/调度开关/CastInfo 元组/填充宽度, 排查"看不到填充"]
 print("花咕朵: /hgd cast 施法条状态(面板/开关/读条元组/填充宽度)")
+print("花咕朵: /hgd debugcast <技能名> <秒>|stop 施法条只读预览(不触发施法)")
 --[2026-10-14 外部APL导入: help补充apl命令组说明]
 print("花咕朵: /hgd apl list 查看方案 /hgd apl use <id> 切换方案 /hgd apl delete <id> 删除导入方案")
 --[2026-10-15 外部APL导入: help补充shadow影子双跑说明]
@@ -4882,6 +4921,29 @@ pcall(hm.sampleTick)
 pcall(function() hm.refresh(true) end)
 for _, line in ipairs(hm.report()) do print(line) end
 end
+elseif msg == "debugcast" or msg:sub(1, 10) == "debugcast " then
+--[2026-12-30 QA 只读调试: 真机建立不了真实读条时, 用同一套施法条帧跑 0→100% 预览;
+-- 不伪造事件、不碰安全按钮/执行器, 正常施法与推荐链路零影响]
+local sub = rawMsg:match("^%S+%s*(.*)$") or ""
+local subLow = sub:lower()
+local hc = UI.hudCast
+if subLow == "" or subLow == "stop" then
+if hc and hc.preview then hc.preview(nil) end
+print("花咕朵[施法条] 调试预览已停止(填充清零并隐藏)")
+else
+local nm, sec = sub:match("^(.-)%s+([%d%.]+)%s*$")
+sec = tonumber(sec)
+if not nm or nm == "" or not sec or sec <= 0 then
+print("花咕朵[施法条] 用法: /hgd debugcast <技能名> <秒>  例: /hgd debugcast 愈合 2.5")
+print("            /hgd debugcast stop 立即清零; 预览只用本机施法条帧, 不触发施法/不改推荐")
+elseif not (hc and hc.preview) then
+print("花咕朵[施法条] 预览不可用(UI.hudCast.preview 未导出)")
+else
+hc.preview(nm, sec)
+print(string.format("花咕朵[施法条] 调试预览: %s %.1f 秒(0→100%%), 到时自动归零", nm, sec))
+print("   看不到时先看 /hgd cast: 非战斗渐隐(alpha=0)/hideHud/施法条开关都会让整条不可见")
+end
+end
 elseif msg == "cast" then
 --[2026-12-30 施法条诊断(QA 复验项1): 一次打印"该不该显示/为什么没显示"的全部输入 ——
 --面板显隐与 alpha、调度层开关(castOn)、hideHud/showIcon、CastInfo/ChannelInfo 原样元组、
@@ -4896,6 +4958,12 @@ tostring(db.enabled ~= false), tostring(db.showIcon ~= false), tostring(db.hideH
 tostring(db.hudFade ~= false), tostring(db.hudDensity)))
 print(string.format("   读条: name=%s id=%s start=%s end=%s", tostring(ci), tostring(cn), tostring(cs), tostring(ce)))
 print(string.format("   引导: name=%s id=%s start=%s end=%s", tostring(chi), tostring(chn), tostring(chs), tostring(che)))
+if UI.hudCast and UI.hudCast.previewInfo then
+local pvn, pvd, pvr = UI.hudCast.previewInfo()
+if pvn then
+print(string.format("   调试预览: %s 剩余=%.1f/%.1fs (/hgd debugcast stop 结束)", pvn, pvr, pvd))
+end
+end
 if castTrack and castFill then
 print(string.format("   轨道: 显示=%s 宽=%.1f | 填充: 显示=%s 有效宽=%.1f | 文本: 显示=%s",
 castTrack:IsShown() and "是" or "否", castTrack:GetWidth() or 0,
