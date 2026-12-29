@@ -6,6 +6,9 @@ if HuaGuDuo.UI then return HuaGuDuo.UI end
 
 local Engine = HuaGuDuo.Engine
 local Executor = HuaGuDuo.Executor
+--[M1 兼容层: 材质路径与客户端版本标签统一取 Core/Compat（本文件不判 flavor）]
+local Compat = HuaGuDuo.Compat
+if not Compat then return end
 local updateStatusText
 
 local UI = {}
@@ -386,20 +389,22 @@ if w.apply then pcall(w.apply) end
 end
 end
 local WHITE = "Interface\\Buttons\\WHITE8X8"
-local TEX = "Interface\\AddOns\\HuaGuDuo\\"
 --[2026-11-03 材质重制: 全部为灰阶/低饱和 TGA, 由顶点色随皮肤染色; 九宫格贴图避免拉伸变形]
-local TEX_WINFRAME = TEX .. "HGD_WinFrame"
-local TEX_STONE = TEX .. "HGD_Stone"
-local TEX_BTN = TEX .. "HGD_Btn"
-local TEX_TAB = TEX .. "HGD_Tab"
-local TEX_SOCKET = TEX .. "HGD_Socket"
-local TEX_SEAL = TEX .. "HGD_Seal"
-local TEX_CHECK = TEX .. "HGD_Check"
-local TEX_THUMB = TEX .. "HGD_Thumb"
-local TEX_HEADER = TEX .. "HGD_Header"
+--[M1 兼容层: 贴图路径统一由 Core/Compat.Media.Texture 解析——素材清单里没有的项或
+-- "纯色档"会回退 WHITE8X8, 由顶点色画出同色纯色面, 立体浮雕/HUD 版式本身不变]
+local TEX_WINFRAME = Compat.Media.Texture("HGD_WinFrame")
+local TEX_STONE = Compat.Media.Texture("HGD_Stone")
+local TEX_BTN = Compat.Media.Texture("HGD_Btn")
+local TEX_TAB = Compat.Media.Texture("HGD_Tab")
+local TEX_SOCKET = Compat.Media.Texture("HGD_Socket")
+local TEX_SEAL = Compat.Media.Texture("HGD_Seal")
+local TEX_CHECK = Compat.Media.Texture("HGD_Check")
+local TEX_THUMB = Compat.Media.Texture("HGD_Thumb")
+local TEX_HEADER = Compat.Media.Texture("HGD_Header")
+local TEX_OWL = Compat.Media.Texture("HGD_Owl")
 --[2026-11-03 主HUD专用蚀刻边框: 128×128 九宫格, 32px角区内收成10px薄倒角带+小折角铆钉;
 --不能直接用 HGD_WinFrame(24px角饰会压住44px图标并与银底座环打架)]
-local TEX_HUDFRAME = TEX .. "HGD_HudFrame"
+local TEX_HUDFRAME = Compat.Media.Texture("HGD_HudFrame")
 
 local function cv(t, a) return t[1], t[2], t[3], a or t[4] end
 
@@ -1344,10 +1349,9 @@ local dimmedCD = false
 local cdID = spellID
 local cdSlot = Executor.lastItemSlot
 if cdSlot and cdSlot > 0 then
-if GetInventoryItemCooldown then
-local s0, d0 = GetInventoryItemCooldown("player", cdSlot)
+--[M1: 装备槽冷却选路交给 Compat; 接口缺失返回 nil, 不进入暗化]
+local s0, d0 = Compat.InventoryCooldown("player", cdSlot)
 if s0 and s0 > 0 and d0 and d0 > 0 and (s0 + d0 - GetTime()) > 0.1 then dimmedCD = true end
-end
 elseif not isNeg then
 --[2026-11-16 重编号/不同rank: 读冷却/暗化也要按名称桥解析后的已学ID, 否则原ID查不到CD
 -- 会漏掉"冷却暗化"这一视觉提示(与直投校验同一类ID问题)]
@@ -1553,6 +1557,7 @@ local TXC = {
 TEX_STONE = TEX_STONE, TEX_WINFRAME = TEX_WINFRAME, TEX_HEADER = TEX_HEADER,
 TEX_SEAL = TEX_SEAL, TEX_TAB = TEX_TAB, TEX_CHECK = TEX_CHECK,
 TEX_THUMB = TEX_THUMB, TEX_BTN = TEX_BTN, SPEC_ROW_H = SPEC_ROW_H,
+TEX_OWL = TEX_OWL,
 BURST_MAX = BURST_MAX, PAGE_FULL_H = PAGE_FULL_H, TABS_H = TABS_H, TITLE_H = TITLE_H,
 }
 buildConfig = function()
@@ -1588,7 +1593,7 @@ UI.skinAdd(function() cHeaderOrn:SetVertexColor(cv(C.trimCorner, 0.55)) end)
 --[2026-11-01 标题移到窗体外部顶部: 从上到下依次是 猫头鹰浮雕 / 名称(加大立体浮雕) / 版本号 两行;
 -- 立体浮雕做法=同一文字画三层(右下暗色阴影层 + 左上亮色高光层 + 中间本体层), 偏移1px产生凸起感]
 local titleOwl = cfg:CreateTexture(nil, "OVERLAY")
-titleOwl:SetTexture("Interface\\AddOns\\HuaGuDuo\\HGD_Owl")
+titleOwl:SetTexture(TXC.TEX_OWL)
 titleOwl:SetSize(56, 56)
 titleOwl:SetPoint("BOTTOM", cfg, "TOP", 0, 40)
 titleOwl:SetVertexColor(cv(C.trimCorner, 0.92))
@@ -4481,8 +4486,9 @@ print("   用法: /hgd evalfloor 50 设置50ms; /hgd evalfloor 0 恢复每帧")
 elseif msg == "env" then
 print("花咕朵[env] 开始采集客户端环境信息...")
 local o = {}
+--@compat-allow 诊断只读探测: env/buffs/cast/data 等调查命令逐接口对拍原始返回值, 不参与业务分支
 o[#o+1] = "=== 1. 客户端基本信息 ==="
-o[#o+1] = string.format("游戏版本=%s", (GetBuildInfo and select(1, GetBuildInfo())) or "未知")
+o[#o+1] = string.format("游戏版本=%s", Compat.FlavorLabel())
 o[#o+1] = string.format("玩家=%s 职业=%s 等级=%d",
 UnitName("player") or "未知",
 UnitClass("player") or "未知",
@@ -4809,6 +4815,7 @@ index = index + 1
 if index > 200 then break end
 end
 print(" UnitBuff命中=" .. foundU)
+--@compat-end
 elseif msg == "db" then
 print("花咕朵: [内存db] 键位=" .. tostring(db.keybind) .. " 缩放=" .. tostring(db.scale) .. " 透明度=" .. tostring(db.alpha))
 elseif msg == "ui" then
