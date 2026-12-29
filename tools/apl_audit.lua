@@ -63,6 +63,10 @@ local FROZEN = {
 	["MAGE:FROST"] = true, ["DRUID:BALANCE"] = true,
 	["PALADIN:RETRIBUTION"] = true, ["HUNTER:BEASTMASTERY"] = true,
 }
+--[2026-12-30 单点解冻: 香草惩戒骑 31801(命令圣印)不在 ActionList 导致 HUD 熄灭, 经确认只解冻
+-- 这一个专精(仅 vanilla 池), 其余三个 R1 冻结专精与 titan/mop/tbc 的惩戒骑继续冻结.
+-- 解冻后该专精的结构/决策问题计入 failures, 由四端审计真实把关]
+if profile == "vanilla" then FROZEN["PALADIN:RETRIBUTION"] = nil end
 local function guardFail(key, msg)
 	if FROZEN[key] then print("@FROZEN " .. msg); return end
 	fail(msg)

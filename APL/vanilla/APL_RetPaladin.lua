@@ -50,6 +50,10 @@ local ActionList = {
     { SpellId.HammerOfWrath,    "spell", "愤怒之锤" },
     { SpellId.Judgment,         "spell", "审判" },
     { SpellId.SealOfCommand,    "spell", "命令圣印" },
+    --[2026-12-30 APL审计(单点解冻 R1): 惩戒骑也会用正义圣印, 原表只有命令圣印一行;
+    -- 回调侧已用 sealRowID() 把 Engine.pickSeal 的返回值归一到这些行, 这里补上正义圣印行让"归一"有落点.
+    -- 施法走行内名称(客户端自动取最高 rank)]
+    { SpellId.SealOfRighteous,  "spell", "正义圣印" },
     { SpellId.Consecration,     "spell", "奉献" },
     { SpellId.Exorcism,         "spell", "驱邪术" },
     { SpellId.HolyWrath,        "spell", "神圣愤怒" },
@@ -57,6 +61,22 @@ local ActionList = {
 }
 
 -- ===== 辅助 =====
+--[2026-12-30 APL审计(单点解冻 R1): 把 Engine.pickSeal 的返回值归一到 ActionList 内的圣印行.
+-- pickSeal 返回的是"本角色已学圣印的客户端 ID"(本端重编号/最高 rank, 实测香草会给 31801),
+-- 而 Executor.mapSpellToIndex 只按行内 ID 映射(名称兜底走 Compat.SpellName 仅在本端 DBC 有该 ID 时有效),
+-- 映射失败 → 推荐被清空 → HUD 熄灭. 归一后返回的一定是行内 ID;
+-- 施法侧安全按钮绑的是行内名称("命令圣印"), 客户端自动解析最高 rank, 与具体 ID 无关]
+local function sealRowID(seal)
+    seal = tonumber(seal)
+    if not seal then return SpellId.SealOfCommand end
+    if seal == SpellId.SealOfCommand or seal == SpellId.SealOfRighteous then return seal end
+    local info = GetSpellInfo
+    local nm = info and info(seal)
+    if type(nm) == "string" then
+        if nm:find("正义", 1, true) or nm:lower():find("righteous") then return SpellId.SealOfRighteous end
+    end
+    return SpellId.SealOfCommand
+end
 local function cd(id)
     local c = Engine.getSpellCD(id) or 0
     local g = Engine.getGCD() or 0
@@ -116,7 +136,9 @@ local function APLCallback_Ret()
     if not hasSeal then
         local seal = Engine.pickSeal() or SpellId.SealOfCommand
         if Engine.isSpellKnown(seal) and Engine.isUsable(seal) then
-            return seal
+            --[2026-12-30 单点解冻修复: 返回前归一到 ActionList 行 ID, 否则 31801 这类
+            -- "本端已学但表内没有的编号"会让 Executor 映射失败并清空推荐(HUD 熄灭)]
+            return sealRowID(seal)
         end
     end
     -- 7) 兜底：平砍
