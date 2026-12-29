@@ -3,7 +3,7 @@
 - 分支：`audit/apl-bugs`（基于 `refactor/unified` 尖端 `51eba78`）
 - 审计范围：四端（titan/mop/tbc/vanilla）共 111 个专精 APL、`APL_Loader`、`APL_Importer`、`Loader→Engine/AuraQuery/Executor` 接口
 - 约束遵守：未改 `UI/`、`HUD`、`Libs/`、任何 `.toc`、任何重构流程产物；未合并 main；契约 §9 R1 冻结的四个专精只记录不改
-- 结论：**修复 12 类缺陷（19 个文件）**，四端审计 0 抛错 / 0 落空 / 0 结构违规；全量门禁 rc=0，1998 拍逐拍基线 diff=0
+- 结论：**修复 12 类缺陷（19 个文件）** + **收尾轮 4 项（红线/射程门/契约 Nodes·版本字段/行数例外）**，四端审计 0 抛错 / 0 落空 / 0 结构违规 / 0 射程违规；全量门禁 rc=0，1998 拍逐拍基线 diff=0
 
 ---
 
@@ -17,6 +17,16 @@
 | 影响 | 本次 APL 审计结论对 `c029de1` 同样成立；不使用 `c029de1` 是因为 bundle 里 `refactor/unified` 尖端已是 `51eba78` |
 
 `audit/apl-bugs` 直接从 `51eba78` 拉出，工作区干净，无 detached HEAD。
+
+### 1.1 收尾轮：rebase 到最新 `c029de1` 的结论
+
+- 核对 `git log --oneline c029de1..51eba78`：`c029de1` 是 `51eba78` 的**祖先**，`51eba78` 的消息就是
+  `fix(hud/tts): c029de1 泰坦实测 4 项修复` —— 即 `51eba78` = `c029de1` + 4 项实测修复。
+- bundle 的 `HEAD` / `refs/heads/refactor/unified` / `refs/heads/main` 三者都指向 `51eba78`，
+  `/home/trae/huaguduo-m5-handoff/HEAD.txt` 也写的是 `51eba78`，仓库内没有比它更新的重构基线。
+- 因此 `git rebase 51eba78` 结果为 "当前分支是最新的"（no-op）。**如果把本分支 rebase 到 `c029de1`
+  反而会丢掉那 4 项修复**，所以按"取不到更新的官方基线就用当前可用最新基线"处理，基线保持 `51eba78`。
+- `c029de1` 与 `51eba78` 的 APL 数据零差异（上一行表格已验证），本报告所有 APL 结论对两者一致。
 
 ---
 
@@ -209,3 +219,128 @@
 - 未改任何 `.toc`（无新增运行期文件：新增的两个文件都在 `tools/`，不参与游戏加载）
 - 未改 `tools/api_facts.json` 等重构流程产物，未手写任何生成物
 - 未合并 main，分支为 `audit/apl-bugs`（`git symbolic-ref --short HEAD` 已核对）
+
+---
+
+## 8. 收尾轮（2026-12-30 追加，同一分支）
+
+### 8.1 红线项：泰坦猫德不再写 `SetCVar("SpellQueueWindow")`
+
+- 原状：`APL/titan/APL_FeralDruid.lua` 的 `intoCatForm()` / `leaveCatForm()` 会写
+  `SetCVar("SpellQueueWindow", 200/400)`，且这两个函数在全文件**没有任何调用点**（死代码）。
+- 处理：直接删除这两个函数，改为注释说明 —— 施法队列窗口一律**只读**（文件顶部 `CastWindow`
+  从 `GetCVar` 读取用户自己的值），插件只在文档/提示里建议，不做写入。
+- 验证：`grep -rn "SetCVar" APL/` 现在只剩注释；`/hgd` 与决策路径不依赖这两个函数。
+- 提交见 8.6。
+
+### 8.2 射程门：mop/tbc 近战专精补齐"超距不推荐按不出来的技能"
+
+- 现象：目标超出技能射程时 APL 仍返回该技能，HUD 指向一个按不出来的键。
+  `Executor` 侧会用 `Compat.SpellInRange(...) == 0` 判"不可施放"（`Core/Executor.lua:1815`），
+  但**推荐本身已经显示**，玩家看到的仍是不可用技能。
+- 实现：`APL/HGD_APLUtil.lua` 新增 `U.rangeGuard(fn)`（出口包装，只拦"确定超距"：
+  `Compat.SpellInRange == 0` 才降级为 6603；`nil` = 无射程/未知一律放行，与 Executor 同口径；
+  负 ID / 6603 / 无目标 / 目标死亡不处理）。24 个近战 APL 用
+  `Callback = rangeGuard(APLCallback_X)` 包装，其余键与优先级完全不变。
+- 覆盖清单（`APL/mop/` 15 个）：ArmsWarrior、FuryWarrior、ProtWarrior、BloodDK、FrostDK、UnholyDK、
+  CombatRogue、MutilateRogue、SubRogue、EnhancementShaman、FeralDruid、GuardianDruid、
+  BrewmasterMonk、WindwalkerMonk、ProtPaladin；
+  （`APL/tbc/` 9 个）：ArmsWarrior、FuryWarrior、ProtWarrior、CombatRogue、MutilateRogue、SubRogue、
+  EnhancementShaman、FeralDruid、ProtPaladin。
+- 未覆盖（契约 §9 R1 冻结，只记录）：`APL/mop/APL_RetPaladin.lua`、`APL/tbc/APL_RetPaladin.lua`。
+  远程/治疗专精不加此门——超距时提示法术本身是期望行为。
+- 验证：
+  - 新增审计断言 `@RANGE`：近战专精在"超距"场景（`IsSpellInRange` 返回 0，真实语义）必须降级 6603。
+    未包装时实测会报 `@RANGE DEATHKNIGHT:BLOOD 超距仍推荐 id=49222`、
+    `@RANGE WARRIOR:FURY 超距仍推荐 id=2048`（回退验证），包装后四端 0 条。
+  - 1998 拍逐拍基线：**diff=0**（基线桩 `IsSpellInRange` 恒 1 = 在射程内，射程门是空操作）→
+    证明"在射程内"的推荐序列一位未变，符合预期；变化只发生在超距场景。
+
+### 8.3 契约 `Nodes` 与 §6 版本字段接入导入链路
+
+在 `APL/APL_Importer.lua` 新增一段（`§1/§2.2/§3/§6` 对应实现），并按"**兼容读取**"落地：
+
+| 契约条款 | 实现 |
+| --- | --- |
+| §1 顶层 `Nodes`（声明式） | `compileNodes`：命名表节点 → `ActionList` 位置数组 + 合成 `Callback`，产物与内置 APL 同形态 |
+| §2.2 命名表节点 | `normalizeNode`：`id/kind/name/icon/condition/enabled` 落位；`kind` 缺省 `spell`；`name` 必填 ≤64 |
+| §2.3 节点约束 | 重复 id 后者忽略（`APL_WARN_DUP_ID`）；`6603` 末行缺失自动补；>64 行只警告不拒绝（见 8.4） |
+| §3.1–3.3 条件表达式 | `compileCondition`：静态白名单校验 → `loadstring` + 受限环境求值；单条 >2KB 拒绝；求值抛错跳过节点，>3 次回退兜底 |
+| §3.2 白名单 | 引擎查询 `Engine.*`（12 个）、包装 `hasBuff/hasDebuff/buffRemain/debuffRemain/cd/stacks`、常量 `MAX_COMBO_POINTS/MAX_POWER` |
+| §6 版本字段 | `schemaVersion` 主版本 ≠ 1 拒绝（`APL_ERR_VERSION`）；`minAddonVersion` 高于当前插件版本拒绝；`gameVersion` 不匹配只警告；未知字段忽略 |
+| §8 错误码 | 返回串统一带 `APL_ERR_*` / `APL_WARN_*` 前缀，警告写入 `apl._warns` 并打印一次 |
+
+**兼容读取（为什么先这样）**：存量导入数据与 111 个内置 APL 全是"命令式 `Callback` + 位置数组"。
+因此只要导入体同时给出 `Callback` 与 `ActionList`，就完全走原路径、**不读 `Nodes`**；
+只有缺 `Callback` 或 `ActionList` 时才编译 `Nodes`。这样新格式可用、旧数据行为零变化。
+
+验证：`tools/apl_import_test.lua` 扩到 **26 条**（原 13 条 + D1–D13），覆盖
+Nodes 编译/条件命中/白名单拒绝/未知 kind/版本拒绝/版本告警/重复 id/双形态优先级，全部通过。
+其中 D11 抓到一个真实实现 bug：`select(4, GetBuildInfo and GetBuildInfo() or 0)` 会被 `and/or`
+截断成单返回值 → 接口号永远读不到，已改为显式 `select(4, GetBuildInfo())`。
+
+### 8.4 治疗 APL 超 64 行：判定为"不可拆，记录例外"
+
+结论：**不拆**。契约 §2.3 的 64 行上限与治疗 APL 现状冲突，而这些行不是可合并的重复项
+（同一技能按目标/焦点/预读/引导裁剪组合成不同虚拟行，`Callback` 返回其中的虚拟 ID，
+拆成多个表就没有"单一有序 ActionList"可注入，属于改变语义/行为）。故按任务要求记录例外：
+
+| 端 | 文件 | 行数 | 专精 |
+| --- | --- | --- | --- |
+| tbc | `APL/tbc/APL_HolyPriest.lua` | 523 | PRIEST:HOLY |
+| tbc | `APL/tbc/APL_DiscPriest.lua` | 522 | PRIEST:DISCIPLINE |
+| tbc | `APL/tbc/APL_RestoShaman.lua` | 428 | SHAMAN:RESTORATION |
+| tbc | `APL/tbc/APL_HolyPaladin.lua` | 382 | PALADIN:HOLY |
+| tbc | `APL/tbc/APL_RestoDruid.lua` | 381 | DRUID:RESTORATION |
+| titan | `APL/titan/APL_RestoDruid.lua` | 323 | DRUID:RESTORATION |
+| mop | `APL/mop/APL_HolyPaladin.lua` | 322 | PALADIN:HOLY |
+| mop | `APL/mop/APL_HolyPriest.lua` | 292 | PRIEST:HOLY |
+| titan | `APL/titan/APL_HolyPriest.lua` | 276 | PRIEST:HOLY |
+| mop | `APL/mop/APL_RestoShaman.lua` | 259 | SHAMAN:RESTORATION |
+| titan | `APL/titan/APL_HolyPaladin.lua` | 240 | PALADIN:HOLY |
+| mop | `APL/mop/APL_DiscPriest.lua` | 233 | PRIEST:DISCIPLINE |
+| mop | `APL/mop/APL_RestoDruid.lua` | 228 | DRUID:RESTORATION |
+| mop | `APL/mop/APL_MistweaverMonk.lua` | 198 | MONK:MISTWEAVER |
+| titan | `APL/titan/APL_RestoShaman.lua` | 190 | SHAMAN:RESTORATION |
+| titan | `APL/titan/APL_DiscPriest.lua` | 189 | PRIEST:DISCIPLINE |
+
+非治疗专精全部 ≤ 37 行（titan Pri.shadow 32 / 武器战 33 等），不触上限。
+建议：契约侧把上限改为"按专精角色分类（DPS ≤64 / 治疗不设硬上限）"，或在下一轮重构里
+引入"行模板 + 目标维度"压缩，但这属于契约修订与行为改造，本轮不动。
+
+### 8.5 交给 M6 的实机复验清单（香草连击点，R1 冻结项不动）
+
+本轮已把香草猫德 + 三系盗贼的连击点读取从 `UnitPower(unit, 4)`（恒 0）改成
+`GetComboPoints`（新旧签名各试一次，`pcall` 兜底，最后退回 `UnitPower`）。
+离线只能证明"调用不再抛错、桩内取点正确"，**真机取点必须由 M6 复验**：
+
+| # | 端/专精 | 复验动作 | 通过判据 |
+| --- | --- | --- | --- |
+| 1 | vanilla 猫德 | 木桩连打 2 分钟，观察攒星→终结 | 5 星时推荐割裂/凶猛撕咬；不出现"满星仍推撕碎" |
+| 2 | vanilla 战斗贼 | 同上 | 切割断档前推荐切割；5 星推荐刺骨 |
+| 3 | vanilla 敏锐贼 | 同上 | 5 星推荐刺骨/割裂；不重复刷切割 |
+| 4 | vanilla 毁伤贼 | 同上 | 5 星推荐毒伤/割裂 |
+| 5 | vanilla 猫德/盗贼 | 目标切换（多目标 tab） | 切目标后连击点立即归零重算，不沿用旧点数 |
+| 6 | vanilla 猫德/盗贼 | `/hgd` 诊断（猫德） | 不再报 `Engine.getEnergy` 相关错误 |
+| 7 | 四端回归 | 副本 BOSS 战 1 次 | 推荐不抖动、不断档（与木桩一致） |
+
+香草鸟德 `APL_BalanceDruid.lua`（飓风按普通 spell 行）按契约 §9 R1 **保持冻结未动**，只在本报告 §6 记录。
+
+### 8.6 收尾轮新增提交与回归读数
+
+新增提交（同一分支 `audit/apl-bugs`）：
+
+| 提交 | 内容 |
+| --- | --- |
+| `redline` 提交 | 删除泰坦猫德两处 `SetCVar("SpellQueueWindow")` 写入（死代码，改只读） |
+| `range` 提交 | `U.rangeGuard` + 24 个 mop/tbc 近战 APL 射程门 + 审计 `@RANGE` 断言（超距场景改用真实语义 0） |
+| `contract` 提交 | 导入链路补契约 §1 `Nodes`、§2.2 命名表节点、§3 条件白名单、§6 版本字段（兼容读取），用例扩到 26 条 |
+
+回归读数：
+
+| 门 | 结果 |
+| --- | --- |
+| 全量 `gates.sh` | **rc=0**（多 TOC / 语法 141 文件 0 错误 / flavor 纪律含 core-zero / 冒烟 72·74·68·55 / 核心逐拍 / UI 343 / 音频） |
+| 1998 拍逐拍（主门） | 四端 **diff=0**，对 M3 基线 **diff=0**，对兜底 TOC **diff=0**，四套同端同时加载 **diff=0** |
+| 四端审计 `apl_audit` | titan 540 / mop 612 / tbc 486 / vanilla 360 场景：errors 0、unmapped 0、globalmiss 0、`@RANGE` 0 |
+| 导入用例 `apl_import_test` | **26/26 通过**（D11 曾失败，暴露 `select+and/or` 多返回值 bug 并修复） |
