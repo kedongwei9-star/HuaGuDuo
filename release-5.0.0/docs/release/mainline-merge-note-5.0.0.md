@@ -1,79 +1,73 @@
-# 主线合并说明：5.0.0 发布评审整改
+# 主线合并说明：5.0.0 发布登记与三端回滚（基线 `ff58b02`）
 
 > 收件人：主线开发 / 架构师
 > 发件人：发布运维
-> 日期：2026-12-30
-> 目的：把 5.0.0 发布评审的分发层整改合并进主线，供后续 M6 签字后的正式发布使用
-> 状态：**挂起**——不发布、不打 tag；合并本身与发布解耦，可以先合
+> 日期：2026-12-30（正式包定版后更新）
+> 状态：**挂起**——不发布、不打新 tag；合并与发布解耦，可先合
 
-## 1. 补丁位置与适用基线
+## 1. 基线变了：旧补丁作废
+
+正式包已重新定为 `dist/HuaGuDuo-5.0.0.zip`（5005 文件 / 8 717 112 字节 /
+`e417c5de…bf39509c`），代码基线为 **`ff58b02`（`refactor/unified`，91 提交）**。
+
+| 补丁 | 适用基线 | 结论 |
+| --- | --- | --- |
+| `0001-release-5.0.0-readiness.patch` | `ca6e745`（旧） | **不要再应用**。其内容已被主线吸收或过期，见 §2 |
+| `0002-release-register-5.0.0.patch` | **`ff58b02`** | 现行补丁，包含仍未并入主线的两项 |
+
+## 2. 0001 为什么不适用（已逐条核对）
+
+在 `ff58b02` 上检查过，0001 的四处改动里三处已不需要、一处会冲突：
+
+| 0001 中的改动 | `ff58b02` 现状 | 处理 |
+| --- | --- | --- |
+| `tools/package.py` 加 `EXTRA_FILES = ('LICENSE','THIRD_PARTY_NOTICES.md')` | 主线已有等价实现 `ROOT_COMPLIANCE = ('LICENSE','THIRD_PARTY_NOTICES.md')`，且"LICENSE 缺失即判失败"，正式包内两个文件都在 | **丢弃 0001 该段**，以主线实现为准 |
+| `compatibility-matrix.md` 改 43/50/53/57/134、UI 362/363 | 主线已是 `43 / 50 / 53 / 57 / 134` 与 `363 / 362 / 362 / 362 / 362`（UI 冒烟已扩到 392/393 口径） | **丢弃 0001 该段** |
+| `m5-rollback-drill.md` 包哈希沿革 + 三端回滚 | 主线**仍是旧哈希 `5d670ee4…`，且没有 §3.3 三端方案** | **由 0002 通过** |
+| `docs/release/release-notes-5.0.0.md` | 主线无此文件（只有 `m6-release-notes.md`） | 由 0002 新增 |
+
+## 3. 0002 的内容与用法
 
 | 项 | 值 |
 | --- | --- |
-| 补丁文件 | `release-5.0.0/0001-release-5.0.0-readiness.patch`（交接包内，`git format-patch` 单提交格式） |
-| 源分支 | `release/5.0.0-readiness`（从基线拉出，仅 1 个提交，未推送） |
-| **适用基线** | **`ca6e745f8267f20dc52777cfa2fecdf6e4ace91c`**（`v5.0.0` 指向，tree `7d1512e105b4cf1ae3d833639cc075a42120434e`） |
-| 补丁大小 | 约 27 KB，5 个文件，纯文本 |
-| 业务代码 | **零改动**（`Core/ APL/ UI/ Data/ Media/ Libs/` 与基线逐字节相同） |
-
-补丁内容只有五处，全部是分发层与文档：
-
-| 文件 | 改动 |
-| --- | --- |
-| `tools/package.py` | 新增 `EXTRA_FILES = ('LICENSE', 'THIRD_PARTY_NOTICES.md')`，`collect()` / `verify()` / MANIFEST 头三处同步；缺失即判打包失败 |
-| `docs/release/compatibility-matrix.md` | TOC 内 .lua 改实测 43/50/53/57/134；UI 冒烟 362/363；四端六列补状态；补三端无回滚包一行 |
-| `docs/release/m5-rollback-drill.md` | 包哈希沿革；三端回滚方案 §3.3；结论补行 |
-| `docs/release/release-notes-5.0.0.md` | 新增发布说明（构建纪律 / tag 现状 / 门禁口径 / 分端回滚 / 发布登记） |
-| `docs/release/mainline-merge-note-5.0.0.md` | 本文件 |
-
-## 2. 应用方式（二选一）
-
-**A. 用补丁（推荐，适用于本机没有 `release-5.0.0-readiness` 分支时）**
+| 补丁文件 | `release-5.0.0/0002-release-register-5.0.0.patch` |
+| **适用基线** | **`ff58b0211c3aabd2fcdc9646c80738221ff08d12`** |
+| 改动 | `docs/release/m5-rollback-drill.md`（§2.5 哈希沿革、§3.3 三端回滚、§4 结论补行）、新增 `docs/release/release-notes-5.0.0.md`、新增本文件 |
+| 业务代码 | **零改动**（`Core/ APL/ UI/ Data/ Media/ Libs/` 一字未动） |
+| 对安装包的影响 | **无**：`docs/` 不进包，应用后重打包仍是 `e417c5de…bf39509c` |
 
 ```bash
-git switch -c merge/5.0.0-readiness ca6e745f8267f20dc52777cfa2fecdf6e4ace91c
-git am release-5.0.0/0001-release-5.0.0-readiness.patch
-git log --oneline -1        # 应只有一个 chore(release) 提交
-git diff --name-only ca6e745..HEAD   # 只应出现上表 5 个文件
-```
-
-**B. 直接拉分支**（`release-5.0.0-readiness` 已随 `huaguduo-m5.bundle` 之外的交接目录提供补丁，若你本机有该分支则直接 `git merge --ff-only release/5.0.0-readiness`）。
-
-**冲突预期**：只要主线在 `ca6e745` 之后没动过 `tools/package.py` 与 `docs/release/`，补丁可干净应用（已在独立克隆上实测 `git am` 成功）。
-若主线已改过打包脚本，以主线为准确认：白名单必须继续包含 `LICENSE` 与 `THIRD_PARTY_NOTICES.md`，且 `verify()` 不得把它们判成"非运行文件"。
-
-## 3. 合并后必须复验（三分钟）
-
-```bash
-export PYTHONDONTWRITEBYTECODE=1
+git switch -c merge/5.0.0-register ff58b0211c3aabd2fcdc9646c80738221ff08d12
+git am release-5.0.0/0002-release-register-5.0.0.patch
+git diff --name-only ff58b02..HEAD    # 只应有 3 个 docs 文件
 python3 tools/package.py --out /tmp/post-merge
-# 期望：文件 5005 / 原始 11 568 920 字节 / zip 8 702 888 字节
-#       sha256 a976ab37a0b40cc1ceb6773527fead4e03c19c8fbd9b0f0d637d452b7cc8476b
-python3 tools/package.py --verify /tmp/post-merge/HuaGuDuo-5.0.0.zip
-python3 tools/check_toc.py --root /tmp/post-merge-toc   # 解压后跑，应为 43/50/53/57/134 通过
-python3 tools/check_voice.py /tmp/post-merge-toc
-bash runner/gates.sh /tmp/gate-post-merge .             # 末行 总体 rc=0
+sha256sum /tmp/post-merge/HuaGuDuo-5.0.0.zip   # 仍须是 e417c5de…bf39509c
 ```
 
-哈希对不上就不要继续——说明合并时动了包内文件或打包脚本行为变了。
+> 若主线后续重写了 `m5-rollback-drill.md` 的 §2.4/§4，补丁可能冲突；冲突时保留主线措辞，
+> 只把"三端无回滚包"这一节与哈希沿革表并进去即可——这两项是**用户可感知**的对外口径，不能丢。
 
-## 4. 合并对 tag 的影响（需要主线决定）
+## 4. Tag 现状（发布前必须解决）
 
-- `v5.0.0` 目前仍指向 `ca6e745`，而**发布用的树是合并后的提交**，两者不是同一个 commit。
-- 建议：M6 签字后，把发布用的提交另打 `v5.0.0`（或保留原 tag、新增 `v5.0.0+dist` 类说明），并在
-  `release-notes-5.0.0.md` §9.1 同步最终哈希。**不要**在没签字前移动或新建 tag。
-- 旧的 5003 文件包（`f780d779…888e24`）已作废，任何文档、脚本、渠道都不要再引用它的哈希。
+| 事实 | 值 |
+| --- | --- |
+| 正式包代码基线 | `ff58b02` |
+| 现 `v5.0.0`（annotated） | tag 对象 `6e82ed4` → commit `51eba78`（`ff58b02` 的祖先，早于 M6 HUD 修复） |
+| 口述的 `c857f2b` | **在 bundle / 交接件中不存在**（`git cat-file -t c857f2b` 报 Not a valid object） |
+| 结论 | **目前没有任何 tag 指向正式包** |
 
-## 5. 留给主线清理的两项（发布运维不改）
+发布前需要在有凭据的环境里建立指向 `ff58b02` 的 tag（新打或移动 `v5.0.0`），否则包与 tag 无法互证。
+本任务按指示**未创建、未移动任何 tag**。
+
+## 5. 交给主线清理的两项（发布运维不改）
 
 | 项 | 现状 | 建议 |
 | --- | --- | --- |
-| `Core/Executor.lua` 带 UTF-8 BOM | 门禁是「剥 BOM 后」用真 Lua 5.1 编译（`bom=1`），能过；但 Vanilla 1.15.9 / TBC 2.5.6 对 BOM 的容忍度未实机确认 | 由主线决定是否去 BOM；去 BOM 属业务文件改动，需重新跑门禁与实机 |
-| `tools/__pycache__/*.pyc` 已入库 | 不进安装包（已实测），属仓库卫生 | 主线加 `.gitignore`（`__pycache__/`、`*.pyc`）并 `git rm --cached` |
+| `Core/Executor.lua` 带 UTF-8 BOM | 门禁剥 BOM 后编译能过；三端老客户端未实机确认 | 主线决定是否去 BOM；改则需重跑门禁 + 三端实机 |
+| `tools/__pycache__/*.pyc` 入库 | 不进安装包 | 主线加 `.gitignore`（`__pycache__/`、`*.pyc`）并 `git rm --cached` |
 
 ## 6. 边界
 
-- 合并补丁 **不等于** 发布：发布仍需 M6 质检对四端签字。
-- 发布运维不会在合并期间改动 `Core/ APL/ UI/ Data/ Media/ Libs/`，也不会打 tag 或推远端。
-- 若主线对补丁有异议（例如不同意把许可文件放进包内），请先在主线明确结论再回退这部分改动——
-  但请注意：**合规风险外置是已否决的方案**，`LICENSE` 必须随包分发。
+- 合并不等于发布：仍需三端实机 + 战斗面签字。
+- 发布运维不改业务代码、不打 tag、不推远端（无凭据）。
+- 合规红线不变：**`LICENSE` 必须随包**，不接受外置方案。

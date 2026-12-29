@@ -9,14 +9,15 @@
 | 权威源 | bundle `huaguduo-m5.bundle` → `ca6e745f8267f20dc52777cfa2fecdf6e4ace91c`（tree `7d1512e105b4cf1ae3d833639cc075a42120434e`） |
 | 评审结论 | **暂缓发布（No-Go）**：P1/P2 已按 §九 完成整改，仅剩 **P0 质检签字** 未取得；未打 tag、未发布 |
 
+> **第三轮（2026-12-30 正式包定版）**：发布登记已切到正式包
+> **`e417c5de4681661c5354c27076b046a0fcdfbe0cf9700009fde3e170bf39509c`**
+> （5005 文件 / 11 602 326 字节原始 / 8 717 112 字节 zip，基线 `ff58b02`，与 QA 签字件同包未重打）。
+> 此前的 `a976ab37…`（评审整改包）与 `f780d779…`（评审前包）**全部作废**。详见 §十。
+
 > **第二轮（2026-12-30 整改后复查）**：P1 三项、P2 三项已处理或转交，详见 §九。
-> 当前发布包已更新为 **5005 文件 / 11 568 920 字节 / `a976ab37…7cc8476b`**（含 `LICENSE` 与第三方声明），
-> 原 5003 文件包 `f780d779…888e24` 作废。
 >
 > **裁决与状态（2026-12-30）**：保留 5005 新包，许可证必须随包、合规风险不外置；
-> 旧包作废。整改补丁与新包哈希已登记到发布清单（`release-notes-5.0.0.md` §9），
-> 补丁路径与适用基线已交主线（`mainline-merge-note-5.0.0.md`）。
-> **继续挂起**：不发布、不打 tag、不推远端，等 M6 质检签字。
+> 旧包作废。**仍挂起**：不发布、不打新 tag、不推远端，等熊猫人/远征/经典三端实机与战斗面签字。
 
 ---
 
@@ -408,3 +409,72 @@ python3 tools/package.py --out /tmp/post-merge
 
 > `release-5.0.0/` 内的 `.zip` 被仓库 `.gitignore` 的 `*.zip` 规则排除，不会进版本库；
 > 三份 `.txt` 清单与补丁是构建产物，未提交（补丁本身已在 `release/5.0.0-readiness` 分支的提交 `f86bbe9` 内）。
+
+---
+
+## 十、正式包定版复查（2026-12-30 第三轮）
+
+### 10.1 正式包核对
+
+| 核对项 | 声称 | 实测 | 结论 |
+| --- | --- | --- | --- |
+| 包路径 | `<工作区>/dist/HuaGuDuo-5.0.0.zip` | 本沙箱无该工作区；同源副本在交接目录 `huaguduo-hud-minimal-handoff/dist/`，且与其 `HuaGuDuo-5.0.0.zip.sha256` 一致 | 同一产物 |
+| 文件数 | 5005 | 5005 | 一致 |
+| zip 字节 | 8 717 112 | 8 717 112 | 一致 |
+| SHA256 | `e417c5de…bf39509c` | **`e417c5de4681661c5354c27076b046a0fcdfbe0cf9700009fde3e170bf39509c`**（`sha256sum -c` OK） | 一致 |
+| 解压原始字节 | — | 11 602 326 | — |
+| 逐文件清单 | 5005 行 | `SHA256SUMS` 逐条 `-c` 全通过 | 通过 |
+| 包内许可 | 必须有 | `LICENSE`、`THIRD_PARTY_NOTICES.md`、`Libs/LibCustomGlow-1.0/LICENSE` 均在 | 通过 |
+| 五套 TOC | 5.0.0 | 5 个 TOC 全 `## Version: 5.0.0`，Interface `11509/20506/38002/50504`+兜底 | 通过 |
+| 音频 | 4851 | 4851 个 mp3 | 通过 |
+| **可复现性** | 由 `ff58b02` 产出 | 从 `ff58b02` 重打包，得到**同尺寸同 sha256** | **通过（包确由该提交产出）** |
+
+### 10.2 代码与 tag（两处与口述不一致，未擅自改动）
+
+| 项 | 口述 | 实测（bundle `HuaGuDuo-refactor-unified-integrated.bundle` + 交接 `HEAD.txt`） | 判定 |
+| --- | --- | --- | --- |
+| `refactor/unified` | `ff58b02`，91 提交 | `ff58b0211c3aabd2fcdc9646c80738221ff08d12`，`git rev-list --count` = **91** | 一致 |
+| `main` | = `refactor/unified` = `ff58b02` | `origin/main` = **`56086c3`**（4.9.0 骨架提交），本地无 `main` 分支 | **不一致** |
+| annotated `v5.0.0` | `c857f2b` → `ff58b02` | tag 对象 **`6e82ed4`** → commit **`51eba78`**（`ff58b02` 的祖先）；**`c857f2b` 不存在**（`git cat-file -t` 报 Not a valid object）；交接件原文亦为"`v5.0.0` 标签仍为 `6e82ed4`，未移动" | **不一致** |
+
+**影响**：正式包确实由 `ff58b02` 产出，但**当前没有任何 tag 指向 `ff58b02`**，"包 ↔ tag"无法互证。
+已写入 `release-notes-5.0.0.md` §3.1 与 §8 检查项；按指示未创建、未移动任何 tag，需在有凭据的环境里补建。
+
+### 10.3 补丁状态变更
+
+| 补丁 | 基线 | 状态 |
+| --- | --- | --- |
+| `0001-release-5.0.0-readiness.patch` | `ca6e745`（旧） | **不再应用**：`package.py` 的合规白名单已被主线等价实现（`ROOT_COMPLIANCE`），矩阵读数主线已更新；留档追溯 |
+| `0002-release-register-5.0.0.patch` | **`ff58b02`** | **现行**：补 `m5-rollback-drill.md` 的 §2.5 哈希沿革 + §3.3 三端回滚 + §4 结论行，新增发布说明与主线合并说明 |
+
+`0002` 只改 `docs/`，实测应用后重打包**仍是 `e417c5de…`**（文档不进包）。
+
+### 10.4 作废登记（累积）
+
+| 包 | 文件数 | SHA256 | 原因 |
+| --- | --- | --- | --- |
+| 评审整改包（`ca6e745`+0001） | 5005 | `a976ab37…7cc8476b` | 基线过期（缺 M6 HUD 修复），被正式包取代 |
+| 评审前包（`ca6e745`） | 5003 | `f780d779…888e24` | 缺包内许可 + 基线过期 |
+| `41ce196` 重建 | 5003 | `5d670ee4…8117f4` | 历史读数 |
+| M5 演练包 | — | `64ed5cf5…33ee30a` | 历史读数 |
+
+**以上四个包：不再分发、不作回滚源、文档与脚本不得再引用其哈希。**
+
+### 10.5 当前状态：HOLD
+
+| 项 | 内容 |
+| --- | --- |
+| 放行条件 | **熊猫人 / 燃烧远征 / 经典旧世三端实机** + **战斗面**签字（泰坦端已由 QA 验收） |
+| 待办（本任务无凭据） | 建立指向 `ff58b02` 的 tag；推送分支与 tag（已记入 HANDOFF，不尝试推送） |
+| 禁止动作 | 发布、打/移动 tag、分发任一作废包 |
+| 门禁 | 离线 12 组 `rc=0`；门禁 #8（Node 静态 API）仍是**跳过不是通过** |
+
+### 10.6 交付物（已切换）
+
+| 文件 | 说明 |
+| --- | --- |
+| [HuaGuDuo-5.0.0.zip](computer:///workspace/HuaGuDuo-43n3epau/release-5.0.0/HuaGuDuo-5.0.0.zip) | **正式包**，5005 文件 / 8 717 112 字节 / `e417c5de…`，与 QA 签字件同包 |
+| [zip.sha256](computer:///workspace/HuaGuDuo-43n3epau/release-5.0.0/HuaGuDuo-5.0.0.zip.sha256) / [SHA256SUMS](computer:///workspace/HuaGuDuo-43n3epau/release-5.0.0/HuaGuDuo-5.0.0-SHA256SUMS.txt) / [MD5SUMS](computer:///workspace/HuaGuDuo-43n3epau/release-5.0.0/HuaGuDuo-5.0.0-MD5SUMS.txt) / [MANIFEST](computer:///workspace/HuaGuDuo-43n3epau/release-5.0.0/HuaGuDuo-5.0.0-MANIFEST.txt) | 官方随包清单 |
+| [0002-register 补丁](computer:///workspace/HuaGuDuo-43n3epau/release-5.0.0/0002-release-register-5.0.0.patch) | 基线 `ff58b02`，现行 |
+| [0001-readiness 补丁](computer:///workspace/HuaGuDuo-43n3epau/release-5.0.0/0001-release-5.0.0-readiness.patch) | 基线 `ca6e745`，**已作废不再应用**，留档 |
+| [发布说明/登记](computer:///workspace/HuaGuDuo-43n3epau/release-5.0.0/docs/release/release-notes-5.0.0.md) · [主线合并说明](computer:///workspace/HuaGuDuo-43n3epau/release-5.0.0/docs/release/mainline-merge-note-5.0.0.md) · [回滚演练](computer:///workspace/HuaGuDuo-43n3epau/release-5.0.0/docs/release/m5-rollback-drill.md) | 均基于 `ff58b02` |

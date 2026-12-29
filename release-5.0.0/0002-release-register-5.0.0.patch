@@ -1,0 +1,336 @@
+From 1aaa09b6747d700e8f2bceb2decf797c35bd5a70 Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?=E5=8F=91=E5=B8=83=E8=BF=90=E7=BB=B4?=
+ <release@huaguduo.local>
+Date: Wed, 30 Dec 2026 05:40:46 +0800
+Subject: [PATCH] =?UTF-8?q?docs(release):=20=E5=8F=91=E5=B8=83=E7=99=BB?=
+ =?UTF-8?q?=E8=AE=B0=E5=88=87=E5=88=B0=E6=AD=A3=E5=BC=8F=E5=8C=85=20e417c5?=
+ =?UTF-8?q?de=EF=BC=88ff58b02=EF=BC=89=E5=B9=B6=E8=A1=A5=E4=B8=89=E7=AB=AF?=
+ =?UTF-8?q?=E5=9B=9E=E6=BB=9A=E6=96=B9=E6=A1=88?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+- 新增 docs/release/release-notes-5.0.0.md：正式包 5005 文件 / 8 717 112 字节 /
+  sha256 e417c5de…bf39509c，基线 ff58b02（91 提交），与 QA 签字件同包未重打；
+  §9 发布登记含作废登记（a976ab37 / f780d779 / 5d670ee4 / 64ed5cf5）与挂起口径。
+- 新增 docs/release/mainline-merge-note-5.0.0.md：说明 0001 补丁（基线 ca6e745）
+  已被主线等价实现吸收、不再应用；0002（基线 ff58b02）承载登记与三端回滚。
+- m5-rollback-drill.md：§2.5 补包哈希沿革（旧引用 5d670ee4… 已过期）；
+  §3.3 新增 Vanilla/TBC/Mists 回滚方案（无旧版可退，只能删 flavor TOC 或卸载，
+  禁止使用 4.9.0 单端回滚包）；§4 结论补一行。
+
+文档不进安装包，业务代码零改动；重打包 sha256 仍为 e417c5de…bf39509c。
+未发布、未打/移动 tag。
+---
+ docs/release/m5-rollback-drill.md         |  37 +++++-
+ docs/release/mainline-merge-note-5.0.0.md |  73 +++++++++++
+ docs/release/release-notes-5.0.0.md       | 152 ++++++++++++++++++++++
+ 3 files changed, 260 insertions(+), 2 deletions(-)
+ create mode 100644 docs/release/mainline-merge-note-5.0.0.md
+ create mode 100644 docs/release/release-notes-5.0.0.md
+
+diff --git a/docs/release/m5-rollback-drill.md b/docs/release/m5-rollback-drill.md
+index 59bfce3..6f41a88 100644
+--- a/docs/release/m5-rollback-drill.md
++++ b/docs/release/m5-rollback-drill.md
+@@ -70,11 +70,24 @@ python3 tools/package.py --out /tmp/m5-restore  # 重新打 5.0.0
+ sha256sum /tmp/m5-final/dist/HuaGuDuo-5.0.0.zip /tmp/m5-restore/HuaGuDuo-5.0.0.zip
+ ```
+ 
+-结果：两个 5.0.0 包 sha256 **完全相同**（演练时 `64ed5cf5…33ee30a`；
+-M6 预检修复后重建的当前发布包为 `5d670ee4…8117f4`，同样两打一致），
++结果：两个 5.0.0 包 sha256 **完全相同**（演练时 `64ed5cf5…33ee30a`，同样两打一致），
+ 说明"回滚 → 复位 → 重新打包"不会引入差异（打包是确定性的，见设计文档 §4.3）。
+ 回滚包与回滚点未受这次修复影响：`HuaGuDuo-4.9.0-rollback.zip` 仍是 `93bf2f49…30aee26`。
+ 
++### 2.5 包哈希沿革（2026-12-30 发布登记更新）
++
++本文件此前引用的"当前发布包"是演练当时的旧读数，已按**正式包**更正：
++
++| 包 | 文件数 | zip 字节 | sha256 | 状态 |
++| --- | --- | --- | --- | --- |
++| M5 演练包 | — | — | `64ed5cf5…33ee30a` | 历史读数，作废 |
++| `41ce196` 重建 | 5003 | 8 689 470 | `5d670ee4…8117f4` | 历史读数，作废 |
++| 评审前包（`ca6e745`） | 5003 | 8 689 470 | `f780d779…888e24` | 缺包内许可文件，作废 |
++| 评审整改包（`ca6e745`+补丁） | 5005 | 8 702 888 | `a976ab37…7cc8476b` | 被正式包取代，作废 |
++| **正式包（`ff58b02`）** | **5005** | **8 717 112** | **`e417c5de…bf39509c`** | **现行，与 QA 签字件同包未重打** |
++
++> 回滚包不随版本重建：`HuaGuDuo-4.9.0-rollback.zip` 仍以 `93bf2f49…30aee26` / 143 文件为准。
++
+ ---
+ 
+ ## 3. 真回滚操作手册（用户/维护者视角）
+@@ -101,6 +114,25 @@ git revert --no-commit a6547ed 8231de8 61567c5 8ed2d60 7ee0b15 3063893
+   （它本就是四端全量清单），客户端行为等价 M4；
+ - 只想"关掉 lint 升 error"：`node tools/check_flavor_discipline.js --api-warn`（仅诊断，别进 CI）。
+ 
++### 3.3 另外三端（Vanilla / TBC / Mists）的回滚方案
++
++**结论先说：这三端没有"退回旧版本"这条路。** 4.9.0 是泰坦单端包（单 TOC、`Interface 38002`、
++129 个 `.lua`），本就不支持经典旧世 / 燃烧远征 / 熊猫人；5.0.0 是这三端的**首个**受支持版本，
++`pre-m5` 回滚点里也没有它们的可用形态。
++
++| 场景 | 可用动作 | 结果 | 风险 |
++| --- | --- | --- | --- |
++| 怀疑 flavor TOC 选错 / 未被识别 | **L1**：删除对应客户端 `Interface\AddOns\HuaGuDuo\` 里的 4 个 `HuaGuDuo_*.toc`，只留 `HuaGuDuo.toc` | 回落兜底 TOC（134 文件、四端全量池），由 `APL_Loader` 按 flavor 挂本端池，**功能不丢** | 无（把四个 TOC 放回即恢复） |
++| 出现阻塞性表现问题（不崩、只是不好用） | **L2**：关「非战斗渐隐」、关朗读、关一键驱散等开关 | 无需重装 | 只掩盖症状，不解决根因 |
++| 出现 Lua 报错 / 影响游戏 | **L4**：关闭游戏，删除整个 `Interface\AddOns\HuaGuDuo\` | 回到"未安装"，游戏恢复原样 | 功能全失；存档 `HuaGuDuoDB` 仍在 `WTF`，再装回可续用（`CONFIG_VERSION`=30，不涉及降级） |
++| 想"回滚到 4.9.0" | **不可行** | — | 4.9.0 回滚包只有泰坦 TOC，装到这三端等于装一个不匹配 Interface 的单端包，表现为不加载或功能全缺 |
++
++对外口径（发布说明必须原样告知）：
++
++> Vanilla / TBC / Mists 三端目前没有历史版本可回退。若 5.0.0 在这三端出问题，处置方式是
++> ① 删除四个 flavor TOC 回落到兜底 TOC，或 ② 直接卸载插件；我们会据此定位并出修复包。
++> 请不要使用 `HuaGuDuo-4.9.0-rollback.zip`——它是泰坦端（Interface 38002）专用包。
++
+ ---
+ 
+ ## 4. 结论
+@@ -111,6 +143,7 @@ git revert --no-commit a6547ed 8231de8 61567c5 8ed2d60 7ee0b15 3063893
+ | 恢复后还能过门禁吗 | 能：语法 0、纪律 0、冒烟 72/74/68/55、UI 15/0、1998 条 diff=0 |
+ | 回滚可逆吗 | 可逆：复位后重打 5.0.0，sha256 与发布包相同 |
+ | 有没有不可逆动作 | 无：M5 全程只加文件（4 个 TOC、2 个脚本、3 个文档）+ 改 TOC 头，无删文件、无改业务 Lua |
++| **Vanilla / TBC / Mists 能回滚吗** | **不能退回旧版本（这三端没有旧版本存在过）**：只能 L1 删四个 flavor TOC 回落兜底，或 L4 卸载；4.9.0 回滚包对这三端不可用（单端 TOC、Interface 38002），详见 §3.3 |
+ 
+ ---
+ 
+diff --git a/docs/release/mainline-merge-note-5.0.0.md b/docs/release/mainline-merge-note-5.0.0.md
+new file mode 100644
+index 0000000..5a4c0f8
+--- /dev/null
++++ b/docs/release/mainline-merge-note-5.0.0.md
+@@ -0,0 +1,73 @@
++# 主线合并说明：5.0.0 发布登记与三端回滚（基线 `ff58b02`）
++
++> 收件人：主线开发 / 架构师
++> 发件人：发布运维
++> 日期：2026-12-30（正式包定版后更新）
++> 状态：**挂起**——不发布、不打新 tag；合并与发布解耦，可先合
++
++## 1. 基线变了：旧补丁作废
++
++正式包已重新定为 `dist/HuaGuDuo-5.0.0.zip`（5005 文件 / 8 717 112 字节 /
++`e417c5de…bf39509c`），代码基线为 **`ff58b02`（`refactor/unified`，91 提交）**。
++
++| 补丁 | 适用基线 | 结论 |
++| --- | --- | --- |
++| `0001-release-5.0.0-readiness.patch` | `ca6e745`（旧） | **不要再应用**。其内容已被主线吸收或过期，见 §2 |
++| `0002-release-register-5.0.0.patch` | **`ff58b02`** | 现行补丁，包含仍未并入主线的两项 |
++
++## 2. 0001 为什么不适用（已逐条核对）
++
++在 `ff58b02` 上检查过，0001 的四处改动里三处已不需要、一处会冲突：
++
++| 0001 中的改动 | `ff58b02` 现状 | 处理 |
++| --- | --- | --- |
++| `tools/package.py` 加 `EXTRA_FILES = ('LICENSE','THIRD_PARTY_NOTICES.md')` | 主线已有等价实现 `ROOT_COMPLIANCE = ('LICENSE','THIRD_PARTY_NOTICES.md')`，且"LICENSE 缺失即判失败"，正式包内两个文件都在 | **丢弃 0001 该段**，以主线实现为准 |
++| `compatibility-matrix.md` 改 43/50/53/57/134、UI 362/363 | 主线已是 `43 / 50 / 53 / 57 / 134` 与 `363 / 362 / 362 / 362 / 362`（UI 冒烟已扩到 392/393 口径） | **丢弃 0001 该段** |
++| `m5-rollback-drill.md` 包哈希沿革 + 三端回滚 | 主线**仍是旧哈希 `5d670ee4…`，且没有 §3.3 三端方案** | **由 0002 通过** |
++| `docs/release/release-notes-5.0.0.md` | 主线无此文件（只有 `m6-release-notes.md`） | 由 0002 新增 |
++
++## 3. 0002 的内容与用法
++
++| 项 | 值 |
++| --- | --- |
++| 补丁文件 | `release-5.0.0/0002-release-register-5.0.0.patch` |
++| **适用基线** | **`ff58b0211c3aabd2fcdc9646c80738221ff08d12`** |
++| 改动 | `docs/release/m5-rollback-drill.md`（§2.5 哈希沿革、§3.3 三端回滚、§4 结论补行）、新增 `docs/release/release-notes-5.0.0.md`、新增本文件 |
++| 业务代码 | **零改动**（`Core/ APL/ UI/ Data/ Media/ Libs/` 一字未动） |
++| 对安装包的影响 | **无**：`docs/` 不进包，应用后重打包仍是 `e417c5de…bf39509c` |
++
++```bash
++git switch -c merge/5.0.0-register ff58b0211c3aabd2fcdc9646c80738221ff08d12
++git am release-5.0.0/0002-release-register-5.0.0.patch
++git diff --name-only ff58b02..HEAD    # 只应有 3 个 docs 文件
++python3 tools/package.py --out /tmp/post-merge
++sha256sum /tmp/post-merge/HuaGuDuo-5.0.0.zip   # 仍须是 e417c5de…bf39509c
++```
++
++> 若主线后续重写了 `m5-rollback-drill.md` 的 §2.4/§4，补丁可能冲突；冲突时保留主线措辞，
++> 只把"三端无回滚包"这一节与哈希沿革表并进去即可——这两项是**用户可感知**的对外口径，不能丢。
++
++## 4. Tag 现状（发布前必须解决）
++
++| 事实 | 值 |
++| --- | --- |
++| 正式包代码基线 | `ff58b02` |
++| 现 `v5.0.0`（annotated） | tag 对象 `6e82ed4` → commit `51eba78`（`ff58b02` 的祖先，早于 M6 HUD 修复） |
++| 口述的 `c857f2b` | **在 bundle / 交接件中不存在**（`git cat-file -t c857f2b` 报 Not a valid object） |
++| 结论 | **目前没有任何 tag 指向正式包** |
++
++发布前需要在有凭据的环境里建立指向 `ff58b02` 的 tag（新打或移动 `v5.0.0`），否则包与 tag 无法互证。
++本任务按指示**未创建、未移动任何 tag**。
++
++## 5. 交给主线清理的两项（发布运维不改）
++
++| 项 | 现状 | 建议 |
++| --- | --- | --- |
++| `Core/Executor.lua` 带 UTF-8 BOM | 门禁剥 BOM 后编译能过；三端老客户端未实机确认 | 主线决定是否去 BOM；改则需重跑门禁 + 三端实机 |
++| `tools/__pycache__/*.pyc` 入库 | 不进安装包 | 主线加 `.gitignore`（`__pycache__/`、`*.pyc`）并 `git rm --cached` |
++
++## 6. 边界
++
++- 合并不等于发布：仍需三端实机 + 战斗面签字。
++- 发布运维不改业务代码、不打 tag、不推远端（无凭据）。
++- 合规红线不变：**`LICENSE` 必须随包**，不接受外置方案。
+diff --git a/docs/release/release-notes-5.0.0.md b/docs/release/release-notes-5.0.0.md
+new file mode 100644
+index 0000000..b61eb8b
+--- /dev/null
++++ b/docs/release/release-notes-5.0.0.md
+@@ -0,0 +1,152 @@
++# HuaGuDuo 5.0.0 发布说明与发布登记（发布前版）
++
++> 状态：**挂起**。等 **熊猫人 / 燃烧远征 / 经典旧世三端实机** 与 **战斗面**（实战循环）验收签字。
++> 挂起期间：不发布、不打新 tag、不推远端。泰坦端实机已由 QA 验收。
++
++## 1. 发布物身份
++
++| 项 | 登记值 |
++| --- | --- |
++| 版本 / 包名 | 5.0.0 / `HuaGuDuo-5.0.0.zip` |
++| 文件数 | **5005** |
++| 解压原始字节 | **11 602 326** |
++| zip 字节 | **8 717 112**（8.31 MB，红线 12 MB） |
++| zip SHA256 | **`e417c5de4681661c5354c27076b046a0fcdfbe0cf9700009fde3e170bf39509c`** |
++| 构建来源 | `refactor/unified` HEAD **`ff58b0211c3aabd2fcdc9646c80738221ff08d12`**（91 提交） |
++| 与 QA 关系 | **与 QA 签字件同包，未重打**（同 sha256） |
++| 随包音频 | 4851 mp3 / 7 670 088 字节（7.31 MB，红线 8 MB，余量 0.69 MB） |
++| 包内许可 | `LICENSE`（GPL-3.0）、`THIRD_PARTY_NOTICES.md`、`Libs/LibCustomGlow-1.0/LICENSE`（MIT） |
++| 五套 TOC | 全 `## Version: 5.0.0`；Interface `11509 / 20506 / 38002 / 50504` + 兜底逗号列表 |
++| 登记时间 | 2026-12-30 |
++
++> 本地复验：由 `ff58b02` 用 `tools/package.py` 重打，得到同尺寸同 sha256（`e417c5de…`），
++> 说明包确由该提交产出且打包确定性成立。
++
++## 2. 构建纪律（硬约束）
++
++1. **必须从 `ff58b02` 打包**（`refactor/unified` HEAD）。评审前基线 `ca6e745` 已过期。
++2. **禁止从 4.9.0 形态的工作区打包**——那里只有一个 TOC、`## Version: 4.9.0`，会打出看起来正常但版本错误的包。
++3. 打包脚本固定时间戳，**同树重打必然同哈希**；哈希对不上说明树不对，不要发布。
++
++```bash
++git rev-parse HEAD                       # 必须是 ff58b02…
++git status --porcelain                   # 必须为空
++python3 tools/package.py --out dist
++sha256sum dist/HuaGuDuo-5.0.0.zip        # 必须是 e417c5de…bf39509c
++```
++
++4. **不要手工改 zip**：任何改动都会让 §1 的哈希与清单失效。
++
++## 3. Tag 与远端（按实测记录）
++
++| 项 | 实测 | 说明 |
++| --- | --- | --- |
++| `refactor/unified` | `ff58b02` | 91 提交，与正式包对应 |
++| `origin/main` | `56086c3` | **不等于** `ff58b02`（见 §3.1） |
++| `v5.0.0`（annotated） | tag 对象 `6e82ed4` → commit `51eba78` | 是 `ff58b02` 的**祖先**，早于 M6 HUD 修复 |
++| 远端推送 | 未执行，本机无远端凭据 | 记账见 HANDOFF |
++
++### 3.1 与口述不一致的两处（需确认，不擅自改动）
++
++1. **`main` 并未等于 `refactor/unified`**：bundle 内 `origin/main` = `56086c3`（4.9.0 骨架提交），
++   `refactor/unified` = `ff58b02`。若两者应一致，需要在有凭据的环境里推平或合并，本任务无权也不做。
++2. **不存在 `c857f2b`**：bundle 与交接件中均查无此对象；`v5.0.0` 仍是 `6e82ed4 → 51eba78`，
++   交接件原文亦为"**`v5.0.0` 标签仍为 `6e82ed4`，未移动**"。
++
++**因此：正式包虽由 `ff58b02` 产出，但当前没有任何 tag 指向 `ff58b02`。** 发布前必须显式建立该指向
++（新打或移动 `v5.0.0`），否则"包 ↔ tag"无法互证。本任务按指示**不创建、不移动任何 tag**。
++
++## 4. 门禁与签字口径（诚实表述）
++
++- 12 组门禁总体 `rc=0`；包内复跑：语法 0 错、TOC 43/50/53/57/134、冒烟 72/74/68/55、
++  逐拍 1998 条 `diff=0`、UI 冒烟 392/393。
++- **第 8 组「Node 静态 API」是「跳过」不是「通过」**：缺 `docs/qa/api_factbase/api_facts.json`。
++  对外只能说"该项未执行"。
++- **实机**：泰坦端已由 QA 验收；**熊猫人 / 燃烧远征 / 经典旧世三端与战斗面未签**。
++  签字前不发布；三端六列状态见 `compatibility-matrix.md` §3。
++
++## 5. 安装
++
++把整个 `HuaGuDuo` 目录放进对应客户端的 `Interface\AddOns\`，客户端自动挑一个 TOC：
++
++| 客户端 | 目标目录 | 应加载 TOC（条目数） |
++| --- | --- | --- |
++| 泰坦 / 巫妖王 3.80.2 | `_classic_titan_\Interface\AddOns\HuaGuDuo` | `HuaGuDuo_Wrath.toc`（53） |
++| 熊猫人之谜 5.5.4 | `_classic_\Interface\AddOns\HuaGuDuo` | `HuaGuDuo_Mists.toc`（57） |
++| 燃烧的远征 2.5.6 | `_anniversary_\Interface\AddOns\HuaGuDuo` | `HuaGuDuo_TBC.toc`（50） |
++| 经典旧世 1.15.9 | `_classic_era_\Interface\AddOns\HuaGuDuo` | `HuaGuDuo_Vanilla.toc`（43） |
++
++- 装过旧版的先**删除整个 `HuaGuDuo\` 目录**再放新目录，不要覆盖混装。
++- 进游戏 `/hgd diag` 核对 flavor / TOC / 专精挂载；插件列表应只有一个 `HuaGuDuo`。
++- 完整性校验：目录内 `sha256sum -c HuaGuDuo-5.0.0-SHA256SUMS.txt`。
++
++## 6. 回滚
++
++| 端 | 可回滚到 | 动作 |
++| --- | --- | --- |
++| 泰坦 / 巫妖王 | 4.9.0 | 删整个 `HuaGuDuo\` → 解压 `HuaGuDuo-4.9.0-rollback.zip`（`93bf2f49…30aee26` / 143 文件）→ `sha256sum -c` → `/reload` |
++| 熊猫人 / 燃烧远征 / 经典旧世 | **无旧版可退** | ① 删四个 `HuaGuDuo_*.toc` 回落兜底 TOC（功能不丢），或 ② 卸载 |
++
++**不要让三端用户使用 4.9.0 回滚包**（单端包，Interface 38002）。详见 `m5-rollback-drill.md` §3.3。
++
++## 7. 已知问题（记录在案，本轮不修）
++
++| 项 | 影响 | 处置 |
++| --- | --- | --- |
++| `Core/Executor.lua` 带 UTF-8 BOM | 门禁剥 BOM 后编译能过；三端老客户端对 BOM 容忍度未经实机确认 | 交主线决定；三端实机验收时先看 `/reload` 有无 Lua 报错 |
++| `tools/__pycache__/*.pyc` 入库 | 不影响安装包（`tools/` 不进包） | 交主线加 `.gitignore` 并清理 |
++| 语音为 espeak 机械音 | 听感一般 | 已知取舍 |
++| 无施放前视线/距离 API | 超距/卡视野表现为"按了没反应" | 客户端能力限制 |
++| Vanilla 无治疗专精 APL | 一键驱散在该端不激活 | 数据边界 |
++
++## 8. 发布前检查（顺序执行）
++
++- [ ] 熊猫人 / 远征 / 经典旧世三端实机签字 + 战斗面签字
++- [ ] `git rev-parse HEAD` = `ff58b02`，`git status` 干净
++- [ ] 重打包 `sha256sum` = `e417c5de…bf39509c`（或直接发 QA 签字件，不重打）
++- [ ] `python3 tools/package.py --verify` / `check_toc` / `check_voice` 通过
++- [ ] 包内有 `LICENSE`、`THIRD_PARTY_NOTICES.md`、`Libs/LibCustomGlow-1.0/LICENSE`
++- [ ] **建立指向 `ff58b02` 的 tag**（当前无 tag 指向正式包，见 §3.1）
++- [ ] 推送分支与 tag（需远端凭据；当前无）
++- [ ] 发布文案如实标注：门禁 #8 未执行、三端无回滚包
++- [ ] 回滚值班就绪（§6）
++
++## 9. 发布登记（Release Register）
++
++**状态：挂起（HOLD）** —— 等三端实机与战斗面签字。签字前不发布、不打新 tag、不推远端。
++
++### 9.1 现行发布物（唯一有效）
++
++| 项 | 登记值 |
++| --- | --- |
++| 包路径 | `<工作区>/dist/HuaGuDuo-5.0.0.zip`（交接副本：`huaguduo-hud-minimal-handoff/dist/`） |
++| 文件数 / 原始字节 / zip 字节 | **5005 / 11 602 326 / 8 717 112** |
++| SHA256 | **`e417c5de4681661c5354c27076b046a0fcdfbe0cf9700009fde3e170bf39509c`** |
++| 代码基线 | `ff58b0211c3aabd2fcdc9646c80738221ff08d12`（91 提交） |
++| 与 QA 件关系 | 同包未重打 |
++| 状态 | **HOLD**（等三端 + 战斗面） |
++
++### 9.2 作废登记
++
++| 包 | 文件数 | SHA256 | 作废原因 | 处置 |
++| --- | --- | --- | --- | --- |
++| 评审整改包（`ca6e745`+补丁） | 5005 | `a976ab37a0b40cc1ceb6773527fead4e03c19c8fbd9b0f0d637d452b7cc8476b` | 代码基线过期（缺 M6 HUD 修复），已被正式包取代 | **作废**：不再分发、不作回滚源、文档不再引用 |
++| 评审前包（`ca6e745`） | 5003 | `f780d779b26a66c735adebc3ecb39c755ab5d7c757fd53ab1bbe581e0d888e24` | 缺包内许可文件 + 基线过期 | 作废 |
++| `41ce196` 重建 | 5003 | `5d670ee4…8117f4` | 历史读数 | 作废 |
++| M5 演练包 | — | `64ed5cf5…33ee30a` | 历史读数 | 作废 |
++
++### 9.3 补丁登记
++
++| 补丁 | 适用基线 | 状态 |
++| --- | --- | --- |
++| `0001-release-5.0.0-readiness.patch` | `ca6e745` | **不再应用**：其 `tools/package.py` 部分已被主线等价实现（`ROOT_COMPLIANCE`），矩阵部分主线已更新；仅留档追溯 |
++| `0002-release-register-5.0.0.patch` | `ff58b02` | 现行：把"三端回滚方案"补进 `m5-rollback-drill.md`（§2.5 / §3.3 / §4 行），并新增本文件与 `mainline-merge-note-5.0.0.md` |
++
++### 9.4 挂起原因与放行条件
++
++| 项 | 内容 |
++| --- | --- |
++| 挂起原因 | 熊猫人 / 远征 / 经典旧世三端实机未签；战斗面未签 |
++| 放行条件 | 三端 + 战斗面签字 → §8 清单全绿 → 建立指向 `ff58b02` 的 tag → 有凭据后推送 → 公示 §9.1 哈希 |
++| 挂起期间允许 | 合并补丁到主线、继续修业务、跑离线门禁 |
++| 挂起期间禁止 | 对外分发任一包、建/移动 tag、引用作废包哈希 |
+-- 
+2.47.3
+
