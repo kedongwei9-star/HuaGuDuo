@@ -26,6 +26,10 @@ docs/qa/api_factbase/.cache/
 tools/.cache/
 node_modules/
 
+# ---- Python 缓存（tools/ 脚本运行产生的字节码，不入库也不进包）----
+__pycache__/
+*.pyc
+
 # ---- 本机路径配置（每人一份，不入库）----
 sync.config.ps1
 
