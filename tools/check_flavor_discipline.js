@@ -13,9 +13,12 @@
  *   3. 诊断输出允许读原始接口：写在 `--@compat-allow <原因>` 与 `--@compat-end`
  *      之间的行不计违规（只打印、不参与业务分支），数量单独统计；
  *   4. 已知例外按文件登记（FRAMEWORK_EXCEPTIONS），必须写明原因。
+ *   5. [M2 Step 0] 直调原生 API 清单：14 个跨版本敏感 API 的逐处计数，
+ *      与 docs/design/m2-api-convergence.md §1 的冻结快照对拍，默认 warning 级；
+ *      加 --core-zero 时核心层（Engine/AuraQuery/Executor）非 0 即失败。
  *
- * 用法：node tools/check_flavor_discipline.js
- * 退出码：0 通过；1 有违规；2 环境/结构问题（缺文件等）。
+ * 用法：node tools/check_flavor_discipline.js [--core-zero]
+ * 退出码：0 通过；1 有违规（或有 --core-zero 且核心层未清零）；2 环境/结构问题（缺文件等）。
  */
 'use strict';
 
@@ -46,6 +49,114 @@ const FRAMEWORK_EXCEPTIONS = {
 };
 
 const SKIP_DIRS = new Set(['Libs', 'tools', 'docs', 'node_modules', '.git']);
+
+// ============================================================
+// M2 Step 0：直调原生 API 清单
+// 依据 docs/design/m2-api-convergence.md §1.3 的 14 个跨版本敏感 API。
+// 计数口径（与本文档 §1.4 冻结快照一致）：
+//   - 按"出现次数"计（一行内两处算两处）；正则 (?<![.\w])API\s*\( 排除 C_Spell.xxx( 形式；
+//   - 纯注释行不计（说明性提及不算调用）；
+//   - `--@compat-allow` 与 `--@compat-end` 之间的诊断只读探测不计（与上面第 3 条同口径）。
+// 冻结基线取自 Step 0 实施前（refactor/unified @ ea64cc8）。
+// 这里是 warning 级：只打印与对拍，不单独决定退出码；核心层清零由 --core-zero 强制。
+// ============================================================
+const SENSITIVE_APIS = [
+  'GetSpellTexture',
+  'GetSpellInfo',
+  'UnitChannelInfo',
+  'UnitCastingInfo',
+  'GetSpellCooldown',
+  'IsSpellInRange',
+  'IsSpellKnown',
+  'UnitBuff',
+  'UnitDebuff',
+  'UnitAura',
+  'GetItemSpell',
+  'GetInventoryItemCooldown',
+  'GetSpellCharges',
+  'GetSpellPowerCost',
+];
+
+// 核心层三件套：M2 内必须清零（方案 §3 Step 1/2）
+const CORE_ZERO_FILES = ['Engine.lua', 'AuraQuery.lua', 'Executor.lua'];
+
+const API_BASELINE = {
+  total: 551,
+  apl: 446,
+  core: 0, // 由 files 派生
+  files: {
+    'AuraQuery.lua': 9,
+    'Engine.lua': 10,
+    'Executor.lua': 62,
+    'UI.lua': 19,
+    'HGD_*': 5,
+  },
+};
+
+function scanSensitiveApis(files) {
+  const recs = [];
+  for (const rel of files) {
+    const lines = fs.readFileSync(path.join(ROOT, rel), 'utf8').split(/\r?\n/);
+    let inAllow = false;
+    lines.forEach((line, i) => {
+      if (/--@compat-allow/.test(line)) { inAllow = true; return; }
+      if (/--@compat-end/.test(line)) { inAllow = false; return; }
+      if (/^\s*--/.test(line)) return;
+      if (inAllow) return;
+      for (const api of SENSITIVE_APIS) {
+        const re = new RegExp('(?<![.\\w])' + api + '\\s*\\(', 'g');
+        const hits = line.match(re);
+        if (hits) {
+          for (let k = 0; k < hits.length; k++) recs.push({ file: rel, line: i + 1, api });
+        }
+      }
+    });
+  }
+  return recs;
+}
+
+function reportSensitiveApis(files) {
+  const recs = scanSensitiveApis(files);
+  const byFile = {};
+  const byApi = {};
+  for (const r of recs) {
+    byFile[r.file] = (byFile[r.file] || 0) + 1;
+    byApi[r.api] = (byApi[r.api] || 0) + 1;
+  }
+  const isApl = (f) => /^APL_[^/]+\.lua$/.test(f);
+  const aplTotal = recs.filter((r) => isApl(r.file)).length;
+  const coreTotal = recs.filter((r) => CORE_ZERO_FILES.includes(r.file)).length;
+  const otherRecs = recs.filter((r) => !isApl(r.file) && !CORE_ZERO_FILES.includes(r.file));
+
+  console.log('');
+  console.log(`直调原生 API 清单（${SENSITIVE_APIS.length} 个跨版本敏感 API，M2 Step 0 冻结口径）：`);
+  console.log(`  合计 ${recs.length} 处（冻结基线 ${API_BASELINE.total}，较基线 ${fmtDelta(recs.length - API_BASELINE.total)}）`);
+  console.log(`    APL 数据/导入层 ${aplTotal} 处（基线 ${API_BASELINE.apl}，较基线 ${fmtDelta(aplTotal - API_BASELINE.apl)}）→ M3 处理`);
+  console.log(`    核心层 Engine/AuraQuery/Executor ${coreTotal} 处（基线 ${Object.entries(API_BASELINE.files)
+    .filter(([f]) => CORE_ZERO_FILES.includes(f)).reduce((s, [, v]) => s + v, 0)}）→ M2 清零目标`);
+  console.log(`    其余 UI/HGD_* ${otherRecs.length} 处 → M4/后续处理`);
+  console.log('  按文件：');
+  for (const f of Object.keys(byFile).sort((a, b) => byFile[b] - byFile[a])) {
+    const mark = CORE_ZERO_FILES.includes(f) ? ' [核心层·M2清零]' : (isApl(f) ? ' [APL·M3]' : '');
+    console.log(`    ${f}: ${byFile[f]}${mark}`);
+  }
+  console.log('  按 API：');
+  for (const a of SENSITIVE_APIS) {
+    if (byApi[a]) console.log(`    ${a}: ${byApi[a]}`);
+  }
+
+  const coreHits = recs.filter((r) => CORE_ZERO_FILES.includes(r.file));
+  if (coreHits.length) {
+    console.log(`  核心层残留 ${coreHits.length} 处：`);
+    for (const r of coreHits) console.log(`    ${r.file}:${r.line}  ${r.api}()`);
+  }
+  return coreHits.length;
+}
+
+function fmtDelta(n) {
+  if (n === 0) return '持平';
+  return n > 0 ? `+${n}` : `${n}`;
+}
 
 function collectLua(dir, out) {
   for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -113,6 +224,12 @@ function check() {
     }
   }
   console.log(`  APL 数据文件越界项：${aplFiles.length} 处（M1 不改，登记为 M2 收敛范围）`);
+  const coreZero = process.argv.includes('--core-zero');
+  const coreLeft = reportSensitiveApis(files);
+  if (coreZero && coreLeft > 0) {
+    console.log(`  核心层未清零：${coreLeft} 处（--core-zero 下判失败）`);
+    return 1;
+  }
   if (violations.length) {
     console.log(`  违规：${violations.length} 处`);
     for (const v of violations) {

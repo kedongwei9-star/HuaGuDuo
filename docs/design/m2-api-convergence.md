@@ -45,6 +45,29 @@
 
 > 缺口 1 项：`Compat.SpellInRange(spell, unit)` 需在 M2 Step 1 补（36 处，含 4 处引擎判定）。
 
+### 1.4 Step 0 冻结快照（工具口径，实施前的基线）
+
+`tools/check_flavor_discipline.js` 已内置「直调原生 API 清单」段，为避免口径漂移，冻结如下：
+
+- **API 集合**：上表 14 个跨版本敏感 API（`GetSpellTexture` / `GetSpellInfo` / `UnitChannelInfo` /
+  `UnitCastingInfo` / `GetSpellCooldown` / `IsSpellInRange` / `IsSpellKnown` / `UnitBuff` / `UnitDebuff` /
+  `UnitAura` / `GetItemSpell` / `GetInventoryItemCooldown` / `GetSpellCharges` / `GetSpellPowerCost`）。
+- **正则**：`(?<![.\w])API\s*\(`，按出现次数计（一行两处算两处），排除 `C_Spell.xxx(` 形式。
+- **排除项**：纯注释行（`^\s*--`）与 `--@compat-allow` … `--@compat-end` 之间的诊断只读探测。
+
+| 分组 | 冻结值 | 说明 |
+| --- | --- | --- |
+| 合计 | **551** | 本文档 §1.2 的 592 是"含注释行与诊断块"的宽口径，两者差 43 处（注释提及 + 诊断探测），不是漏计 |
+| `APL_*.lua` | 446 | M3 处理（环境注入 + 少量逐点改）；与 §1.2 的 451 差 5 处，全部落在注释/诊断块 |
+| `Executor.lua` | 62 | M2 Step 2，分三批清零 |
+| `Engine.lua` | 10 | M2 Step 1 清零 |
+| `AuraQuery.lua` | 9 | M2 Step 1 清零；其中 1 处是 `local UnitAura = Compat.AuraRaw` 别名的调用点，Step 1 改成直呼 `Compat.AuraRaw` 后自然归零 |
+| `UI.lua` | 19 | M4 处理（§1.2 的 43 同为宽口径差额） |
+| `HGD_*.lua` | 5 | 非 M2 范围，留后续 |
+
+工具输出即为后续每步的对拍依据：默认 warning 级只打印计数，加 `--core-zero` 时
+`Engine/AuraQuery/Executor` 非 0 即判失败（M2 收口门禁用）。
+
 ---
 
 ## 2. 方案取舍
