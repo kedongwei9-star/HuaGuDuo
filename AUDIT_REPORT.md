@@ -407,15 +407,17 @@ Nodes 编译/条件命中/白名单拒绝/未知 kind/版本拒绝/版本告警/
   `S.power[4]`），以及"5 星时优先割裂/刺骨而不是继续攒星"的序列。按 §8.5 的 7 项清单交给 M6：
   木桩 2 分钟（猫德/战斗/敏锐/毁伤）、目标切换、`/hgd` 诊断、副本一致性。
 
-### 9.7 （原 7）R1 冻结四专精 —— **不动；但新登记 1 个实证缺陷**
+### 9.7 （原 7）R1 冻结四专精 —— **三专精不动；香草惩戒骑单点解冻后已修**
 
-- 保持冻结：`APL_FrostMage` / `APL_BalanceDruid` / `APL_RetPaladin` / `APL_BMHunter`（四端共 16 文件）。
+- 保持冻结：`APL_FrostMage` / `APL_BalanceDruid` / `APL_BMHunter`，以及 titan/mop/tbc 的 `APL_RetPaladin`
+  （即除香草惩戒骑外的全部 R1 文件，其体内 ActionList/Callback 一律未触碰）。
 - 审计工具新增 `@FROZEN` 通道：冻结项的问题只记录、不计入失败（否则审计永远红）。
-- **新发现（需解冻后修）**：`APL/vanilla/APL_RetPaladin.lua` 在 `all-cd` / `no-power` / `nocd-cp1`
-  场景返回 **31801（命令圣印）**，而该文件的 ActionList 没有 31801 行 → `Executor.mapSpellToIndex`
-  落空 → 推荐被清空（HUD 熄灭）。证据：`@FROZEN @UNMAPPED PALADIN:RETRIBUTION ... id=31801`。
-  同类问题在 titan/mop/tbc 的惩戒骑未复现。修复方案就是"补一行 31801"，但触碰冻结的 ActionList，
-  故只登记。
+- **第三轮登记、第四轮已修**：`APL/vanilla/APL_RetPaladin.lua` 在 `all-cd` / `no-power` / `nocd-cp1`
+  / `nocd-cp5` 场景返回 **31801（命令圣印）**，而该文件的 ActionList 没有 31801 行 →
+  `Executor.mapSpellToIndex` 落空 → 推荐被清空（HUD 熄灭）。证据：修复前
+  `@UNMAPPED PALADIN:RETRIBUTION ... id=31801`（4 条）。同类问题在 titan/mop/tbc 的惩戒骑未复现。
+- 原方案"直接补一行 31801"不可行：`pickSeal` 返回的是**本角色已学圣印的客户端 ID**
+  （随 rank/本端重编号变化），写死任何单个编号都会在别的角色上再次落空。最终方案见 §9.13。
 
 ### 9.8 （原 8）审计桩限制 —— **已大幅收窄，剩余 10 个专精已定性**
 
@@ -462,7 +464,7 @@ Nodes 编译/条件命中/白名单拒绝/未知 kind/版本拒绝/版本告警/
 | --- | --- |
 | 全量 `gates.sh` | **rc=0**（多 TOC / 语法 142 文件 0 错误 / flavor 纪律含 core-zero / 冒烟 72·74·68·55 / 核心层逐拍 diff=0 / UI 343·343·343·344 / 打包结构与哈希 / 音频） |
 | 1998 拍逐拍 | 四端 **diff=0**；对 M3 基线 diff=0；对兜底 TOC diff=0；四套同载 diff=0 |
-| 四端审计（27 场景） | titan 810 / mop 918 / tbc 729 / vanilla 540 = **2997 场景**：errors 0、unmapped 0（冻结项 4 条记 @FROZEN）、globalmiss 0、@RANGE 0、@WARN 0 |
+| 四端审计（27 场景） | titan 810 / mop 918 / tbc 729 / vanilla 540 = **2997 场景**：errors 0、unmapped 0（冻结项 4 条记 @FROZEN；第四轮单点解冻后已归零，见 §9.13）、globalmiss 0、@RANGE 0、@WARN 0 |
 | 导入用例 | 26/26 |
 | 装载器用例 | 8/8 |
 | 单结果专精 | 10 个，全部为治疗专精（设计行为） |
@@ -476,4 +478,61 @@ Nodes 编译/条件命中/白名单拒绝/未知 kind/版本拒绝/版本告警/
 | `9670784` test(tools) | 审计工具：27 场景（all-buffs/形态/宠物/连击点/资源）、`@FROZEN` 通道、`@RANGE`、香草可用性口径修正、`@WARN` 口径收窄 |
 | `0027269` docs(audit) | 本节及以下全部结论入报告 |
 
-分支累计：**18 个提交，50 文件，+2413 / −50**（基线 `51eba78`）。
+分支累计（截至 `0027269`）：**18 个提交，50 文件，+2413 / −50**（基线 `51eba78`）。
+
+### 9.13 第四轮：香草惩戒骑单点解冻（对 R1 冻结范围的**单点偏离**）
+
+> **偏离声明**：契约 §9 的 R1 冻结名单是 `APL_FrostMage` / `APL_BalanceDruid` / `APL_RetPaladin` /
+> `APL_BMHunter`。本轮经确认**只解冻 `APL/vanilla/APL_RetPaladin.lua` 这一个文件**（仅香草池的
+> `PALADIN:RETRIBUTION`），目的是修 §9.7 登记的 31801 缺陷；其余 15 个 R1 文件仍按契约冻结，
+> 一个字符未改。这是全程唯一一次偏离 R1 冻结，需在合并评审时单独确认。
+
+**根因（比第三轮的判断更准确）**
+
+- `Engine.pickSeal()`（`Core/Engine.lua:713-722`）返回 `Engine.resolveID(id) or id`，
+  即**本角色实际已学圣印的客户端 ID**（名称桥解析后的 rank/重编号 ID），不是 APL 里写死的规范 ID。
+- `Executor.mapSpellToIndex`（`Core/Executor.lua:1531-1554`）先按行内 ID 直比，再按 `resolveID` 两端
+  归一再比；都不中时 `Core/Executor.lua:2567-2574` 才用 `Compat.SpellName(返回值) == 行名` 兜底。
+- 香草端 `pickSeal` 实际给出 **31801**：行内没有该 ID、`resolveID(31801)` 归一后也不等于任何行 ID、
+  名称兜底又依赖本端 DBC 能解析该 ID ⇒ 三层全落空 ⇒ `chanPos/_displayPos` 被清空 ⇒ **HUD 熄灭**。
+  更糟的是圣印补不上 → 第 2 步"审判需有圣印"永远不成立 → 整个循环停摆。
+- 因此"往 ActionList 补一行 31801"是错解：换角色/换 rank 又会给出别的编号。
+
+**修复（提交 `061a9df`）**
+
+1. `APL/vanilla/APL_RetPaladin.lua`：新增 `sealRowID(seal)`，把 `pickSeal` 的返回值**归一到 ActionList
+   行 ID**（行内直通 → 按 `GetSpellInfo` 名称判"正义/命令" → 兜底命令圣印行），回调第 6 步改为
+   `return sealRowID(seal)`；`isSpellKnown/isUsable` 门控仍用**原始 ID**，不放宽"没学就不推"。
+2. 同一文件补 `{ 20154, "spell", "正义圣印" }` 一行，让归一有落点（施法侧安全按钮绑的是**行内名称**，
+   `Core/Executor.lua:2774-2798` 已把 spell 行统一按名字注入，客户端自动取最高 rank，与 ID 无关）。
+3. `tools/apl_audit.lua`：`FROZEN` 改为**按端区分**，仅 `profile == "vanilla"` 时移出
+   `PALADIN:RETRIBUTION`；其余三端与另外三个 R1 专精继续走 `@FROZEN` 只记录通道。
+
+**对照证据（同一份审计、同一档桩）**
+
+| 版本 | vanilla 审计结果 |
+| --- | --- |
+| 修复前（`HEAD~1` 的 APL 文件） | `@UNMAPPED PALADIN:RETRIBUTION` × 4（`all-cd` / `no-power` / `nocd-cp1` / `nocd-cp5`，均 `id=31801`） |
+| 修复后 | vanilla 540 场景：errors 0 / unmapped 0 / globalmiss 0；`@FROZEN` 归零 |
+
+**第四轮回归读数**
+
+| 门 | 结果 |
+| --- | --- |
+| 四端审计（27 场景） | titan 810 / mop 918 / tbc 729 / vanilla 540 = **2997 场景**：errors 0、unmapped 0、globalmiss 0、@RANGE 0、@WARN 0、**@FROZEN 0** |
+| 1998 拍逐拍（111 专精 × 18 拍） | 四端 **diff 行=0**、errors=0；四套同载 diff=0 |
+| 全量 `gates.sh` | **rc=0**（多 TOC / 语法 142 文件 0 错误 / flavor 纪律 / 冒烟 72·74·68·55 / 核心层逐拍 diff=0 / UI 343·343·343·344 / 打包结构哈希 / 音频） |
+| 导入用例 / 装载器用例 | 26/26 · 8/8 |
+
+**遗留**：`pickSeal` 的候选表 `{31801, 348704, 20375, 20164}` 本身是按泰坦/熊猫口径写的，香草端能命中
+31801 属于"名称桥兜底恰好生效"。本轮只在 APL 侧做了归一，未改引擎（改 `pickSeal` 属跨端行为变更，
+应由契约方裁决）；若后续要让香草端按玩家配置精确选圣印，需在引擎侧加"按端候选表"。
+
+**第四轮提交**
+
+| 提交 | 内容 |
+| --- | --- |
+| `061a9df` fix(vanilla/apl) | 香草惩戒骑 `sealRowID` 归一 + 正义圣印行；审计 `FROZEN` 按端区分（单点解冻） |
+| 本节 | 报告同步提交（`docs(audit)`，即分支尖端） |
+
+分支累计（截至本节）：**20 个提交，51 文件，+2499 / −51**（基线 `51eba78`）。
