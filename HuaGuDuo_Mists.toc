@@ -79,3 +79,5 @@ UI\HudManager.lua
 UI\UI.lua
 # 2026-12-29 技能朗读播放器(随包音频, 只 PlaySoundFile, 不碰受保护函数)
 UI\Voice.lua
+# 2026-12-30 六页设置面板(feat/settings-6page): 新面板默认入口, 依赖 UI/UI.lua 的注册表与 UI/Voice.lua 的音频目录
+UI\Settings6.lua
