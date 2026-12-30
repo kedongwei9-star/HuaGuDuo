@@ -2744,17 +2744,24 @@ if S12 and SET11 and ui11 then
 				cnt13["HuaGuDuo_Vanilla.toc"] or -1, cnt13["HuaGuDuo_TBC.toc"] or -1,
 				cnt13["HuaGuDuo_Wrath.toc"] or -1, cnt13["HuaGuDuo_Mists.toc"] or -1,
 				cnt13["HuaGuDuo.toc"] or -1)
-			-- (2) 文档「本轮实测」行必须等于现算值
-			local rowHit13, rowLines13 = false, 0
+			-- (2) 两处锚点行(§5 的 "TOC 内 .lua" 行 / §6.1 的 "本轮实测(remove-voice)" 行)
+			--     必须逐字等于现算值; 锚点行写错(如把 131 写成 134)必 FAIL
+			local sec5ok, sec61ok, rowLines13 = false, false, 0
+			local badRows13 = {}
 			for line in body13:gmatch("[^\n]+") do
-				if line:find("| " .. row13 .. " |", 1, true) then
+				if line:find("TOC 内 .lua", 1, true)
+					and line:find("| " .. row13 .. " |", 1, true) then sec5ok = true end
+				if line:find("本轮实测", 1, true) and line:find("remove-voice", 1, true) then
 					rowLines13 = rowLines13 + 1
-					if line:find("本轮实测", 1, true) then rowHit13 = true end
+					if line:find("| " .. row13 .. " |", 1, true) then sec61ok = true
+					else badRows13[#badRows13 + 1] = line:sub(1, 48) end
 				end
 			end
-			ok(rowHit13 and rowLines13 >= 2,
-				"13.6a: 矩阵「本轮实测」行 == 现算 TOC 行数(" .. row13 .. "), 命中 "
-				.. rowLines13 .. " 处")
+			ok(sec5ok and sec61ok and rowLines13 == 1 and #badRows13 == 0,
+				"13.6a: 矩阵「本轮实测」行 == 现算 TOC 行数(" .. row13 .. ")"
+				.. (sec5ok and "" or "; §5 TOC 内 .lua 行不符")
+				.. (sec61ok and "" or "; §6.1 本轮实测行不符")
+				.. (#badRows13 > 0 and ("; 冲突行: " .. table.concat(badRows13, " / ")) or ""))
 			-- (3) §1 表逐 flavor 的最后一列同样要等于现算值
 			local head13 = { "| Vanilla 经典旧世", "| TBC 燃烧远征", "| Wrath 巫妖王 / 泰坦",
 				"| Mists 熊猫人", "| （兜底）" }
