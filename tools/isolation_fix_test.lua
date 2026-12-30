@@ -277,6 +277,7 @@ elseif profile == "tbc" then
 	ok(HS ~= nil, "TBC: Data/HealSpells 已导出")
 	eq(HS.lastFlavor, "TBC", "TBC: 加载期按本端 flavor 登记")
 	ok(HS.Count("TBC") >= 31, "TBC: 治疗表条数 ≥31(实际 " .. tostring(HS.Count("TBC")) .. ")")
+	eq(HS.Count("tbc"), HS.Count("TBC"), "TBC: 小写 flavor 键与文档/TOC 写法同口径")
 	-- 五个治疗专精各取代表技能(ID 见 Data/HealSpells.lua 的逐条来源注释)
 	local reps = {
 		{ "戒律牧", 25218 }, { "戒律牧", 25222 }, { "戒律牧", 25235 }, { "戒律牧", 25213 },

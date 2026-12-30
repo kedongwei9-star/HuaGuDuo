@@ -88,6 +88,14 @@ local TBC = {
 local VANILLA = {}
 
 local BY_FLAVOR = { TITAN = TITAN, MOP = MOP, TBC = TBC, VANILLA = VANILLA }
+--[键名统一按 Compat.Flavor 的大写口径(TITAN/MOP/TBC/VANILLA); 调用方传小写(titan/mop/tbc/vanilla)
+--也接受, 避免本表与 TOC/文档里的写法不一致时静默落到兜底]
+local function keyOf(flavor)
+	if type(flavor) ~= "string" then return nil end
+	local up = flavor:upper()
+	if BY_FLAVOR[up] then return up end
+	return nil
+end
 
 local M = {
 	BY_FLAVOR = BY_FLAVOR,
@@ -100,7 +108,7 @@ HuaGuDuo.HealSpells = M
 
 -- 某 flavor 的治疗表; 未知 flavor 走兜底键(只读, 不要就地修改)
 function M.ForFlavor(flavor)
-	return BY_FLAVOR[flavor] or BY_FLAVOR[M.FALLBACK]
+	return BY_FLAVOR[keyOf(flavor) or M.FALLBACK]
 end
 
 function M.Count(flavor)
@@ -110,7 +118,7 @@ end
 
 -- 把某 flavor 的表登记进引擎; 返回 登记条数, 实际采用的 flavor
 function M.Register(flavor)
-	local use = BY_FLAVOR[flavor] and flavor or M.FALLBACK
+	local use = keyOf(flavor) or M.FALLBACK
 	local list = BY_FLAVOR[use]
 	local n = 0
 	if Engine and Engine.registerHealSpell and list then
