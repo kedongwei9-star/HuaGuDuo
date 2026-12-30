@@ -1,0 +1,83 @@
+﻿分类,编号,文件,行号,当前值,为什么非HGD,建议HGD值,风险,动作,批量替换规则
+必须改,M01,HuaGuDuo.toc,11,## SavedVariables: LianYunDB,旧插件存档变量名（练云/LianYun）残留在随包 TOC，玩家侧可见、且是唯一非 HGD 的存档变量,（删除该行；迁移窗口期内保留，见报告 §7）,低（迁移分支会失效，需按 §7 顺序执行）,改,整行删除；不得改名为 HuaGuDuoDB（会让迁移分支恒假）
+必须改,M02,HuaGuDuo_Vanilla.toc,8,## SavedVariables: LianYunDB,同上，经典旧世 TOC 仍声明旧存档变量,（删除该行；迁移窗口期内保留）,低（同上）,改,整行删除（与 M01 同步）
+必须改,M03,HuaGuDuo.toc,12-13,# [2026-12-29 M6 预检修复] 旧版迁移: ... LianYunDB,注释把外部旧插件名写进发布物（TOC 随包）,# [HGD-SV] 历史存档迁移：见 docs/…/naming 迁移说明；变量名为历史遗留，勿改名,极低,改,人工改写注释，保留“历史遗留”语义
+必须改,M04,HuaGuDuo_Vanilla.toc,9-11,# ... LianYunDB(M0 基线 Vanilla TOC 的两行原样保留) ...,同上,同上,极低,改,人工改写注释
+必须改,M05,UI/UI.lua,5794,"if _G.HuaGuDuoDB == loadTimeDB and type(LianYunDB) == ""table"" and next(LianYunDB) ~= nil then",运行时读旧插件全局 LianYunDB 做存档迁移；是“残留 SavedVariables”的唯一代码入口,"type(_G.HGD_LEGACY_SV) == ""table"" …（改名为中性常量，见 §7 方案 A）",中（改错会丢迁移或误覆盖存档）,改,仅在 §7 的第 3 步执行；先加 meta.migratedFrom 标记
+必须改,M06,UI/UI.lua,5802,HuaGuDuoDB = deepCopy(LianYunDB),同上，源表名为外部旧插件名,HuaGuDuoDB = deepCopy(HGD_LEGACY_SV),中（同 M05）,改,与 M05 同批
+必须改,M07,UI/UI.lua,"36,38,5793",--[2026-10-19 质检修复U7: LianYunDB迁移原在文件加载期执行…,随包注释直接写外部旧插件名,--[HGD-SV] 历史存档迁移时序说明（去掉旧名）,极低,改,人工改写三处注释
+必须改,M08,tools/check_toc.py,46-53,LEGACY_SV = { 'LianYunDB': {...} },门禁脚本把旧插件变量名固化为常量；产物不入包但属自有代码,随 §7 第 3 步一并删除；窗口期内改注释为“历史变量”,低,改,整段删除（与 M01/M02 同步）
+必须改,M09,tools/check_toc.py,"142,336-339",for sv in LEGACY_SV: … / '%s 已无代码引用…',同上（引用 LEGACY_SV 的两处逻辑与提示文案）,随 LEGACY_SV 一并删除,低,改,整段删除
+必须改,M10,UI/UI.lua,4836,"SLASH_HUAGUDUO2 = ""/ly""",/ly 是旧插件（练云）的斜杠命令，属“外部品牌”进入界面与帮助文本,（删除；如需过渡，保留一版并在首次使用时 print 弃用提示）,低（老用户肌肉记忆）,改,"删除该行；SLASH_HUAGUDUO1=""/hgd"" 保持"
+必须改,M11,README.md,41,| `/hgd`、`/ly` | 打开配置面板 |,文档把旧品牌命令当官方命令列出,| `/hgd` | 打开配置面板 |,极低（docs 不进包）,改,"删除 , /ly"
+必须改,M12,DEVELOPMENT.md,38,/hgd 或 /ly      打开配置面板,同上,/hgd              打开配置面板,极低,改,删除 或 /ly
+必须改,M13,APL/tbc/*.lua（20 个文件）,见 CSV 逐行,"Name = ""wowsims/tbc …"" / ""wowsims/tbc + NGA …""",APL 方案显示名（UI 下拉/切换提示/`/hgd test` 可见）直接暴露外部项目名；泰坦/熊猫人端已是纯中文名，四端不一致,与 titan/mop 同款纯中文专精名（逐行见 M13-*）,低（Name 不参与推荐逻辑）,改,"正则 ^(\s*)Name = "".*(wowsims|NGA|Hekili).*"",?$ → 逐文件替换为对应中文专精名"
+必须改,M14,APL/vanilla/*.lua（20 个文件）,见 CSV 逐行,"Name = ""NGA经典60…"" / ""wowsims/classic(纯60) + NGA…""",同上,与 titan/mop 同款纯中文专精名（逐行见 M14-*）,低,改,同上
+必须改,M15,APL/titan/APL_BMHunter.lua,"53,71",local function getSpellCDHubert(spellId) / getItemCDHubert(itemId),函数名带外部 APL 作者人名（Hubert），且全文件无调用（死代码）,删除（死代码）；若保留则改名 getSpellCDCompat/getItemCDCompat,低（经确认无调用点）,删/改,"grep -n ""Hubert"" 该文件应为 0"
+必须改,M16,UI/UI.lua,5142-5145,"elseif msg:match(""^shadow"") then … HuaGuDuo.Shadow.cmd(sub, rest)",Shadow.lua 未随 5.0.0 发布，命令恒走“模块未加载”；该功能是“与 WeakAuras 影子双跑”的外部集成残留,删除该命令分支（或恢复模块并改名 HGD_Shadow.lua 后正式随包）,低（当前恒不可用）,删,整块删除 + 同步 M17 帮助行
+必须改,M17,UI/UI.lua,4862,"print(""花咕朵: /hgd shadow start [WA区域名] 影子双跑 …"")",帮助文本承诺了未随包功能，并点名外部插件 WA,删除该行,低,删,整行删除
+必须改,M18,Core/Compat.lua,20,— 诊断命令（/hgd diag、/lyid）为了如实报告…,/lyid 是已删除的旧诊断工具命令名（HuaGuDuoIDCheck），注释仍引用,— 诊断命令（/hgd diag）…,极低,改,s/、\/lyid//
+必须改,M19,APL/APL_Loader.lua,660,--@compat-allow 诊断只读探测: /lydiag 如实报告…,/lydiag 是从未注册的旧命令名,—@compat-allow 诊断只读探测: /hgd diag 如实报告…,极低,改,s/\/lydiag/\/hgd diag/
+必须改,M20,APL/APL_Importer.lua,"256,258",local VF_CD_UNAVAILABLE = 999 / VF_SPELL_KNOWN_PASS = {…},内部局部常量以外部 APL 格式缩写 VF 命名（非导入契约，纯内部实现）,IMP_CD_UNAVAILABLE / IMP_SPELL_KNOWN_PASS,低（局部名，机械替换）,改,\bVF_CD_UNAVAILABLE\b→IMP_…；\bVF_SPELL_KNOWN_PASS\b→IMP_…
+必须改,M21,APL/APL_Importer.lua,271-332（多处）,VF_CD_UNAVAILABLE 引用（约 12 处）,同上,IMP_CD_UNAVAILABLE,低,改,与 M20 同批 replace_all
+必须保留,K01,Libs/LibStub/LibStub.lua,1-4,"$Id: … / http://www.wowace.com/addons/libstub/ / Public Domain / Credits: Kaelten, …",第三方库版权与 Public Domain 声明；删除即违反许可与来源事实,原样保留,高（删改=许可违规）,保留,禁止任何替换
+必须保留,K02,Libs/LibCustomGlow-1.0/LibCustomGlow-1.0.lua,1-4,"This library contains work of Hendrick ""nevcairiel"" Leppkes / wowace URL",MIT 许可要求保留版权与出处,原样保留,高,保留,禁止任何替换
+必须保留,K03,Libs/LibCustomGlow-1.0/LICENSE,全文,"MIT License, Copyright (c) 2022 Benjamin Staneck",THIRD_PARTY_NOTICES 明示“分发时不得删除”,原样保留,高,保留,禁止删除
+必须保留,K04,THIRD_PARTY_NOTICES.md,"3,9-11,17-24",LibStub / LibCustomGlow / Hekili GPL-3.0 / wowsims MIT 归属,外部项目名在此处是“合规归属”，不是品牌残留；删了反而侵权,原样保留；若 APL 头注释改写，归属集中到本文件,高,保留,禁止删除；可增补不可删减
+必须保留,K05,LICENSE,全文,GNU GPL v3.0（含 FSF 版权行与 fsf.org 链接）,仓库自身许可证，非外部品牌,原样保留,高,保留,禁止修改
+必须保留,K06,所有 .lua/.toc（Blizzard 侧）,—,Interface\Icons\…、Interface\Buttons\WHITE8X8、GameFontNormal、SpellQueueWindow、UnitAura/GetSpellInfo/C_* 等,暴雪 API 与客户端资源，非第三方插件品牌,原样保留,高（改名=坏功能）,保留,禁止替换
+必须保留,K07,HuaGuDuo*.toc,17（各端 8/9/…）,## OptionalDeps: LibCustomGlow-1.0,内嵌第三方库名，改了库就找不到,原样保留,高,保留,禁止替换
+必须保留,K08,APL/APL_Importer.lua,467-473,env.VF_Common / env.VF_getSpellCD / VF_getBuff / VF_getDebuff / VF_getItemCD / VF_getTargetDeadTime / VF_registerAPL,第三方 APL 文本（用户导入的）按这些全局名调用，是导入契约而非 HGD 品牌,原样保留（注释可中文化为“外部APL格式兼容别名”）,高（删改=导入的APL全崩）,保留,禁止替换 env.VF_*
+必须保留,K09,APL/APL_Importer.lua,"450-461,519-523,596-601",env.WeakAuras / WA_GetUnitBuff / WA_GetUnitDebuff / isVFStyleText 探测,同上：导入沙箱对第三方 APL 生态的兼容契约,原样保留,高,保留,禁止替换
+必须保留,K10,UI/UI.lua,769-778,Interface\AddOns\CleanIcons*\ / HDIcons\ / Aptech_HDIcons\,第三方高清图标包的目录名，仅用于“探测本机是否装了图标包”；这是功能依赖，不是品牌归属,原样保留（建议补一行注释说明“第三方图标包目录名，只探测不依赖”）,高（删改=高清图标映射失效）,保留,禁止替换；可加注释
+必须保留,K11,Media/、docs/assets/,文件名,HGD_*.tga、HuaGuDuo.tga、favicon-*.png、icon.png、social-preview.png,自家美术资源，命名已符合 HGD 特征,原样保留,—,保留,不改名（改名需同步 5 个 TOC 与 UI 引用）
+必须保留,K12,Media/Voice/**,4851 个文件,"female_calm|female_bright|male_calm/{low,mid,high}/<hash>.mp3",生成物，文件名为内容哈希，无品牌特征,原样保留,—,保留,不改名（改名需重跑 gen_voice.py）
+必须保留,K13,tools/gen_voice.py,"4,27,32-35",espeak-ng / piper / ffmpeg,构建期第三方工具，非插件品牌；产物才是发布物,原样保留,低,保留,不改
+待确认,P01,HuaGuDuo*.toc,2-5（五个 TOC）,## Title: 花咕朵输出助手 / ## Author: 大咕咕 / ## Notes…,中文品牌“花咕朵”= HuaGuDuo 的音译，本身不是外部品牌；但要确认发布物是否要统一出现拉丁名 HuaGuDuo,待用户拍板：Title 是否改为「花咕朵输出助手（HuaGuDuo）」,低（仅显示）,待定,五个 TOC 必须一起改
+待确认,P02,UI/UI.lua 等 169 行,多处 print/SetText,"print(""花咕朵: …"") / SetText(""作者:大咕咕"")",同 P01：中文品牌与拉丁品牌混用，属自有品牌内部一致性问题,待用户拍板,低,待定,不改逻辑，仅文案
+待确认,P03,"APL/{tbc,vanilla}/*.lua 头注释",约 48 个文件,循环来源: wowsims/… + Hekili-… / NGA 标准循环 / TalentEmuX bcc.lua,既是外部项目名（品牌），也是循环数据来源与 GPL/MIT 归属；直接删有授权风险，且 Hekili 为 GPL-3.0 衍生来源,建议：保留出处（集中到 THIRD_PARTY_NOTICES），头注释改为中性表述「参考公开循环数据（来源见 THIRD_PARTY_NOTICES）」,中（法务归属）,待定,不自动替换；逐端评审后统一改写
+待确认,P04,"README.md:108, DEVELOPMENT.md:22, .github/*, SPEC_OWNERS.md",多条,https://github.com/kedongwei9-star/HuaGuDuo…,个人 GitHub 账号名（维护者身份）而非外部插件品牌；若未来换组织账号需统一替换,待用户拍板（当前保留）,低（docs 不进包）,待定,若换账号：全局替换该前缀
+待确认,P05,"docs/design/m1-*.md, PROCESS.md","25,30,35,46-49,100",HGD_Expansion.lua / VFCompat.lua / HuaGuDuoIDCheck.lua / Shadow.lua,记录已删除的历史模块与旧分支文件名；属“历史事实”而非现存品牌残留,保留（或加“已删除”标注）,极低（docs 不进包）,待定,建议只在文首加“历史文档”标注
+待确认,P06,APL/APL_Importer.lua,"164-195,407-422,596-601 等（42 行含 VF）",注释：“VF明文Manager”“VF口径”“VF兼容码数”,注释用缩写指代外部 APL 格式；改文案不影响代码，但会降低后续维护者对照依据,建议中文化为「外部APL格式口径」，保留 env.VF_* 契约,低,待定,仅注释，人工改写
+待确认,P07,UI/UI.lua,769-778,第三方高清图标包探测,若产品决定“不做第三方图标兼容”，这 10 个外部目录名可整体移除,待用户拍板（默认保留）,中（影响外观）,待定,—
+待确认,P08,APL/titan/APL_BMHunter.lua,53-88,getSpellCDHubert/getItemCDHubert 的 999 语义,人名去掉后需确认“未知技能=999/就绪=0”的语义来源记录在何处,删除时把语义说明并入注释（见 M15）,低,待定,—
+必须改,M13-01,APL/tbc/APL_AfflictionWarlock.lua,231,"Name = ""wowsims/tbc + NGA TBC 痛苦标准循环"",",APL 方案显示名含外部项目名（用户可见）,"Name = ""痛苦术士""",低（不参与推荐逻辑）,改,只改“值里含 wowsims/NGA/Hekili 的 Name 行”，保留行尾逗号；同文件其它 Name=（技能名）不动
+必须改,M13-02,APL/tbc/APL_ArcaneMage.lua,135,"Name = ""wowsims/tbc 奥术标准(奥冲+节能飞弹)"",",APL 方案显示名含外部项目名（用户可见）,"Name = ""奥术法师""",低（不参与推荐逻辑）,改,只改“值里含 wowsims/NGA/Hekili 的 Name 行”，保留行尾逗号；同文件其它 Name=（技能名）不动
+必须改,M13-03,APL/tbc/APL_ArmsWarrior.lua,164,"Name = ""wowsims/tbc 标准"",",APL 方案显示名含外部项目名（用户可见）,"Name = ""武器战士""",低（不参与推荐逻辑）,改,只改“值里含 wowsims/NGA/Hekili 的 Name 行”，保留行尾逗号；同文件其它 Name=（技能名）不动
+必须改,M13-04,APL/tbc/APL_BMHunter.lua,140,"Name = ""wowsims/tbc 标准"",",APL 方案显示名含外部项目名（用户可见）,"Name = ""兽王猎人""",低（不参与推荐逻辑）,改,只改“值里含 wowsims/NGA/Hekili 的 Name 行”，保留行尾逗号；同文件其它 Name=（技能名）不动
+必须改,M13-05,APL/tbc/APL_BalanceDruid.lua,182,"Name = ""wowsims/tbc 平衡标准(星火+三DoT)"",",APL 方案显示名含外部项目名（用户可见）,"Name = ""平衡德鲁伊""",低（不参与推荐逻辑）,改,只改“值里含 wowsims/NGA/Hekili 的 Name 行”，保留行尾逗号；同文件其它 Name=（技能名）不动
+必须改,M13-06,APL/tbc/APL_CombatRogue.lua,142,"Name = ""wowsims/tbc 战斗标准"",",APL 方案显示名含外部项目名（用户可见）,"Name = ""战斗潜行者""",低（不参与推荐逻辑）,改,只改“值里含 wowsims/NGA/Hekili 的 Name 行”，保留行尾逗号；同文件其它 Name=（技能名）不动
+必须改,M13-07,APL/tbc/APL_DemoWarlock.lua,189,"Name = ""wowsims/tbc + NGA TBC 恶魔学识标准循环"",",APL 方案显示名含外部项目名（用户可见）,"Name = ""恶魔术士""",低（不参与推荐逻辑）,改,只改“值里含 wowsims/NGA/Hekili 的 Name 行”，保留行尾逗号；同文件其它 Name=（技能名）不动
+必须改,M13-08,APL/tbc/APL_DestroWarlock.lua,199,"Name = ""wowsims/tbc + NGA TBC 毁灭标准循环"",",APL 方案显示名含外部项目名（用户可见）,"Name = ""毁灭术士""",低（不参与推荐逻辑）,改,只改“值里含 wowsims/NGA/Hekili 的 Name 行”，保留行尾逗号；同文件其它 Name=（技能名）不动
+必须改,M13-09,APL/tbc/APL_ElementalShaman.lua,178,"Name = ""wowsims/tbc 标准"",",APL 方案显示名含外部项目名（用户可见）,"Name = ""元素萨满""",低（不参与推荐逻辑）,改,只改“值里含 wowsims/NGA/Hekili 的 Name 行”，保留行尾逗号；同文件其它 Name=（技能名）不动
+必须改,M13-10,APL/tbc/APL_EnhancementShaman.lua,225,"Name = ""wowsims/tbc 增强标准(风暴打击+地震术)"",",APL 方案显示名含外部项目名（用户可见）,"Name = ""增强萨满""",低（不参与推荐逻辑）,改,只改“值里含 wowsims/NGA/Hekili 的 Name 行”，保留行尾逗号；同文件其它 Name=（技能名）不动
+必须改,M13-11,APL/tbc/APL_FeralDruid.lua,249,"Name = ""wowsims/tbc 野性(猫/熊坦)标准"",",APL 方案显示名含外部项目名（用户可见）,"Name = ""野性德鲁伊""",低（不参与推荐逻辑）,改,只改“值里含 wowsims/NGA/Hekili 的 Name 行”，保留行尾逗号；同文件其它 Name=（技能名）不动
+必须改,M13-12,APL/tbc/APL_FireMage.lua,193,"Name = ""wowsims/tbc 火焰标准(火球+强化灼烧)"",",APL 方案显示名含外部项目名（用户可见）,"Name = ""火焰法师""",低（不参与推荐逻辑）,改,只改“值里含 wowsims/NGA/Hekili 的 Name 行”，保留行尾逗号；同文件其它 Name=（技能名）不动
+必须改,M13-13,APL/tbc/APL_FrostMage.lua,178,"Name = ""wowsims/tbc 冰霜标准(寒冰箭+碎冰)"",",APL 方案显示名含外部项目名（用户可见）,"Name = ""冰霜法师""",低（不参与推荐逻辑）,改,只改“值里含 wowsims/NGA/Hekili 的 Name 行”，保留行尾逗号；同文件其它 Name=（技能名）不动
+必须改,M13-14,APL/tbc/APL_FuryWarrior.lua,137,"Name = ""wowsims/tbc 标准"",",APL 方案显示名含外部项目名（用户可见）,"Name = ""狂怒战士""",低（不参与推荐逻辑）,改,只改“值里含 wowsims/NGA/Hekili 的 Name 行”，保留行尾逗号；同文件其它 Name=（技能名）不动
+必须改,M13-15,APL/tbc/APL_MarksmanHunter.lua,153,"Name = ""wowsims/tbc 标准"",",APL 方案显示名含外部项目名（用户可见）,"Name = ""射击猎人""",低（不参与推荐逻辑）,改,只改“值里含 wowsims/NGA/Hekili 的 Name 行”，保留行尾逗号；同文件其它 Name=（技能名）不动
+必须改,M13-16,APL/tbc/APL_MutilateRogue.lua,135,"Name = ""wowsims/tbc 刺杀标准"",",APL 方案显示名含外部项目名（用户可见）,"Name = ""刺杀潜行者""",低（不参与推荐逻辑）,改,只改“值里含 wowsims/NGA/Hekili 的 Name 行”，保留行尾逗号；同文件其它 Name=（技能名）不动
+必须改,M13-17,APL/tbc/APL_RetPaladin.lua,156,"Name = ""wowsims/tbc 标准"",",APL 方案显示名含外部项目名（用户可见）,"Name = ""惩戒圣骑士""",低（不参与推荐逻辑）,改,只改“值里含 wowsims/NGA/Hekili 的 Name 行”，保留行尾逗号；同文件其它 Name=（技能名）不动
+必须改,M13-18,APL/tbc/APL_ShadowPriest.lua,227,"Name = ""wowsims/tbc 暗牧标准(三DoT+震爆/鞭笞)"",",APL 方案显示名含外部项目名（用户可见）,"Name = ""暗影牧师""",低（不参与推荐逻辑）,改,只改“值里含 wowsims/NGA/Hekili 的 Name 行”，保留行尾逗号；同文件其它 Name=（技能名）不动
+必须改,M13-19,APL/tbc/APL_SubRogue.lua,148,"Name = ""wowsims/tbc 敏锐出血标准"",",APL 方案显示名含外部项目名（用户可见）,"Name = ""敏锐潜行者""",低（不参与推荐逻辑）,改,只改“值里含 wowsims/NGA/Hekili 的 Name 行”，保留行尾逗号；同文件其它 Name=（技能名）不动
+必须改,M13-20,APL/tbc/APL_SurvivalHunter.lua,146,"Name = ""wowsims/tbc 标准"",",APL 方案显示名含外部项目名（用户可见）,"Name = ""生存猎人""",低（不参与推荐逻辑）,改,只改“值里含 wowsims/NGA/Hekili 的 Name 行”，保留行尾逗号；同文件其它 Name=（技能名）不动
+必须改,M14-01,APL/vanilla/APL_AfflictionWarlock.lua,188,"Name = ""wowsims/classic(纯60) + NGA 香草60 痛苦标准循环"",",APL 方案显示名含外部项目名（用户可见）,"Name = ""痛苦术士""",低（不参与推荐逻辑）,改,只改“值里含 wowsims/NGA/Hekili 的 Name 行”，保留行尾逗号；同文件其它 Name=（技能名）不动
+必须改,M14-02,APL/vanilla/APL_ArcaneMage.lua,105,"Name = ""NGA经典60 奥术标准(飞弹+火球填充)"",",APL 方案显示名含外部项目名（用户可见）,"Name = ""奥术法师""",低（不参与推荐逻辑）,改,只改“值里含 wowsims/NGA/Hekili 的 Name 行”，保留行尾逗号；同文件其它 Name=（技能名）不动
+必须改,M14-03,APL/vanilla/APL_ArmsWarrior.lua,140,"Name = ""NGA经典60标准(wowsims/classic ID溯源)"",",APL 方案显示名含外部项目名（用户可见）,"Name = ""武器战士""",低（不参与推荐逻辑）,改,只改“值里含 wowsims/NGA/Hekili 的 Name 行”，保留行尾逗号；同文件其它 Name=（技能名）不动
+必须改,M14-04,APL/vanilla/APL_BMHunter.lua,109,"Name = ""NGA经典60标准(wowsims/classic ID溯源)"",",APL 方案显示名含外部项目名（用户可见）,"Name = ""兽王猎人""",低（不参与推荐逻辑）,改,只改“值里含 wowsims/NGA/Hekili 的 Name 行”，保留行尾逗号；同文件其它 Name=（技能名）不动
+必须改,M14-05,APL/vanilla/APL_BalanceDruid.lua,139,"Name = ""wowsims/classic(纯60) + NGA 香草60 平衡标准循环"",",APL 方案显示名含外部项目名（用户可见）,"Name = ""平衡德鲁伊""",低（不参与推荐逻辑）,改,只改“值里含 wowsims/NGA/Hekili 的 Name 行”，保留行尾逗号；同文件其它 Name=（技能名）不动
+必须改,M14-06,APL/vanilla/APL_CombatRogue.lua,122,"Name = ""NGA经典60 战斗标准(冲动+剑刃乱舞)"",",APL 方案显示名含外部项目名（用户可见）,"Name = ""战斗潜行者""",低（不参与推荐逻辑）,改,只改“值里含 wowsims/NGA/Hekili 的 Name 行”，保留行尾逗号；同文件其它 Name=（技能名）不动
+必须改,M14-07,APL/vanilla/APL_DemoWarlock.lua,161,"Name = ""wowsims/classic(纯60) + NGA 香草60 恶魔学识标准循环"",",APL 方案显示名含外部项目名（用户可见）,"Name = ""恶魔术士""",低（不参与推荐逻辑）,改,只改“值里含 wowsims/NGA/Hekili 的 Name 行”，保留行尾逗号；同文件其它 Name=（技能名）不动
+必须改,M14-08,APL/vanilla/APL_DestroWarlock.lua,169,"Name = ""wowsims/classic(纯60) + NGA 香草60 毁灭标准循环"",",APL 方案显示名含外部项目名（用户可见）,"Name = ""毁灭术士""",低（不参与推荐逻辑）,改,只改“值里含 wowsims/NGA/Hekili 的 Name 行”，保留行尾逗号；同文件其它 Name=（技能名）不动
+必须改,M14-09,APL/vanilla/APL_ElementalShaman.lua,154,"Name = ""wowsims/classic(纯60) + NGA 香草60 元素标准循环"",",APL 方案显示名含外部项目名（用户可见）,"Name = ""元素萨满""",低（不参与推荐逻辑）,改,只改“值里含 wowsims/NGA/Hekili 的 Name 行”，保留行尾逗号；同文件其它 Name=（技能名）不动
+必须改,M14-10,APL/vanilla/APL_EnhancementShaman.lua,150,"Name = ""wowsims/classic(纯60) + NGA 香草60 增强标准循环"",",APL 方案显示名含外部项目名（用户可见）,"Name = ""增强萨满""",低（不参与推荐逻辑）,改,只改“值里含 wowsims/NGA/Hekili 的 Name 行”，保留行尾逗号；同文件其它 Name=（技能名）不动
+必须改,M14-11,APL/vanilla/APL_FeralDruid.lua,177,"Name = ""wowsims/classic(纯60) + NGA 香草60 猫德标准循环"",",APL 方案显示名含外部项目名（用户可见）,"Name = ""野性德鲁伊""",低（不参与推荐逻辑）,改,只改“值里含 wowsims/NGA/Hekili 的 Name 行”，保留行尾逗号；同文件其它 Name=（技能名）不动
+必须改,M14-12,APL/vanilla/APL_FireMage.lua,98,"Name = ""NGA经典60 火焰标准(灼烧debuff+火球)"",",APL 方案显示名含外部项目名（用户可见）,"Name = ""火焰法师""",低（不参与推荐逻辑）,改,只改“值里含 wowsims/NGA/Hekili 的 Name 行”，保留行尾逗号；同文件其它 Name=（技能名）不动
+必须改,M14-13,APL/vanilla/APL_FrostMage.lua,90,"Name = ""NGA经典60 冰霜标准(寒冰箭+冰冷血脉)"",",APL 方案显示名含外部项目名（用户可见）,"Name = ""冰霜法师""",低（不参与推荐逻辑）,改,只改“值里含 wowsims/NGA/Hekili 的 Name 行”，保留行尾逗号；同文件其它 Name=（技能名）不动
+必须改,M14-14,APL/vanilla/APL_FuryWarrior.lua,116,"Name = ""NGA经典60标准(wowsims/classic ID溯源)"",",APL 方案显示名含外部项目名（用户可见）,"Name = ""狂怒战士""",低（不参与推荐逻辑）,改,只改“值里含 wowsims/NGA/Hekili 的 Name 行”，保留行尾逗号；同文件其它 Name=（技能名）不动
+必须改,M14-15,APL/vanilla/APL_MarksmanHunter.lua,109,"Name = ""NGA经典60标准(wowsims/classic ID溯源)"",",APL 方案显示名含外部项目名（用户可见）,"Name = ""射击猎人""",低（不参与推荐逻辑）,改,只改“值里含 wowsims/NGA/Hekili 的 Name 行”，保留行尾逗号；同文件其它 Name=（技能名）不动
+必须改,M14-16,APL/vanilla/APL_MutilateRogue.lua,121,"Name = ""NGA经典60 刺杀标准(影袭攒点)"",",APL 方案显示名含外部项目名（用户可见）,"Name = ""刺杀潜行者""",低（不参与推荐逻辑）,改,只改“值里含 wowsims/NGA/Hekili 的 Name 行”，保留行尾逗号；同文件其它 Name=（技能名）不动
+必须改,M14-17,APL/vanilla/APL_RetPaladin.lua,153,"Name = ""NGA经典60标准(wowsims/classic ID溯源)"",",APL 方案显示名含外部项目名（用户可见）,"Name = ""惩戒圣骑士""",低（不参与推荐逻辑）,改,只改“值里含 wowsims/NGA/Hekili 的 Name 行”，保留行尾逗号；同文件其它 Name=（技能名）不动
+必须改,M14-18,APL/vanilla/APL_ShadowPriest.lua,151,"Name = ""wowsims/classic(纯60) + NGA 香草60 暗牧标准循环"",",APL 方案显示名含外部项目名（用户可见）,"Name = ""暗影牧师""",低（不参与推荐逻辑）,改,只改“值里含 wowsims/NGA/Hekili 的 Name 行”，保留行尾逗号；同文件其它 Name=（技能名）不动
+必须改,M14-19,APL/vanilla/APL_SubRogue.lua,138,"Name = ""NGA经典60 敏锐背刺标准"",",APL 方案显示名含外部项目名（用户可见）,"Name = ""敏锐潜行者""",低（不参与推荐逻辑）,改,只改“值里含 wowsims/NGA/Hekili 的 Name 行”，保留行尾逗号；同文件其它 Name=（技能名）不动
+必须改,M14-20,APL/vanilla/APL_SurvivalHunter.lua,108,"Name = ""NGA经典60标准(wowsims/classic ID溯源)"",",APL 方案显示名含外部项目名（用户可见）,"Name = ""生存猎人""",低（不参与推荐逻辑）,改,只改“值里含 wowsims/NGA/Hekili 的 Name 行”，保留行尾逗号；同文件其它 Name=（技能名）不动
