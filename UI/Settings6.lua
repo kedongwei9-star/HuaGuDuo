@@ -1817,7 +1817,7 @@ end
 
 function S6.state()
 	local counts = {}
-	for i = 1, 6 do counts[i] = 0 end
+	for i = 1, 5 do counts[i] = 0 end
 	for _, e in ipairs(SEARCH) do counts[e.page] = (counts[e.page] or 0) + 1 end
 	local seenId, dup = {}, 0
 	for _, e in ipairs(SEARCH) do
