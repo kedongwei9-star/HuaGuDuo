@@ -118,6 +118,15 @@ end
 
 resetState()
 
+--[A4/A5 回归旋钮(2026-12-30): HGD_CD_ALL=1 时, 除 HGD_CD_READY 用逗号列出的 ID 外一律按长CD处理.
+--用途: 把推荐逼到指定分支(如武器战的致命平静 85730)做正/负向对照; 默认关闭, 不影响常规对拍.]
+local function forcedCooldown(id)
+	if os.getenv("HGD_CD_ALL") ~= "1" then return false end
+	local ready = os.getenv("HGD_CD_READY") or ""
+	if ready:find(tostring(id), 1, true) then return false end
+	return true
+end
+
 -- ================================================================ 帧/事件
 local frames = {}
 local noop = function() end
@@ -383,6 +392,8 @@ local function baseEnv()
 	GetSpellLink = function(q) return "|cff71d5ff|Hspell:" .. tostring(q) .. "|h[技能]|h|r" end
 	GetSpellDescription = function() return "" end
 	GetSpellCooldown = function(q)
+		local id = tonumber(q) or q
+		if forcedCooldown(id) then return S.now, 3600, 1 end
 		local c = S.cd[tonumber(q) or q]
 		if not c then return 0, 0, 1 end
 		return c[1], c[2], c[3]
@@ -439,6 +450,12 @@ local PROFILES = {}
 
 function PROFILES.titan()
 	baseEnv()
+	--[A7 回归(2026-12-30): HGD_NO_TALENT_API=1 模拟"泰坦客户端没有 GetTalentInfo"的加载期环境.
+	--必须在 Core/Compat 与 APL 之前置 nil, 才能验证"加载期取值有守卫、冰法仍注册".]
+	if os.getenv("HGD_NO_TALENT_API") == "1" then GetTalentInfo = nil end
+	--[A6 回归: HGD_NO_CLEU=1 模拟"战斗日志 API 缺失 / CVar 关闭"——Compat 加载时就拿不到该全局,
+	--Compat.CombatLog() 返回 nil, 用于验证 CLEU 回调不再直调 nil 报错.]
+	if os.getenv("HGD_NO_CLEU") == "1" then CombatLogGetCurrentEventInfo = nil end
 	GetBuildInfo = function() return "3.80.2", "38002", "Nov 2025", 38002 end
 	WOW_PROJECT_ID = 11
 	GetSpellInfo = rankInfo
@@ -463,6 +480,7 @@ function PROFILES.titan()
 		end,
 		GetSpellCooldown = function(q)
 			if type(q) ~= "number" then return nil end
+			if forcedCooldown(q) then return { startTime = S.now, duration = 3600, isEnabled = 1 } end
 			local c = S.cd[q]
 			if not c then return { startTime = 0, duration = 0, isEnabled = 1 } end
 			return { startTime = c[1], duration = c[2], isEnabled = c[3] }
@@ -516,6 +534,7 @@ function PROFILES.mop()
 		end,
 		GetSpellCooldown = function(q)
 			if type(q) ~= "number" then return nil end
+			if forcedCooldown(q) then return { startTime = S.now, duration = 3600, isEnabled = 1 } end
 			local c = S.cd[q]
 			if not c then return { startTime = 0, duration = 0, isEnabled = 1 } end
 			return { startTime = c[1], duration = c[2], isEnabled = c[3] }
@@ -647,6 +666,34 @@ if not (HuaGuDuo and HuaGuDuo.Engine) then
 end
 local Engine = HuaGuDuo.Engine
 
+--[A4 回归(2026-12-30): HGD_UNRESOLVED_IDS=85730 让这些 ID "IsSpellKnown 为真但解析不出来"
+--(模拟不同 rank / 客户端无此 ID). 用于验证"known + resolveID 双门"的第二道门真的挡住推荐;
+--只包一层 Engine.resolveID, 不改别名表本身.]
+do
+	local list = os.getenv("HGD_UNRESOLVED_IDS")
+	if list and list ~= "" and Engine and Engine.resolveID then
+		local bad = {}
+		for one in list:gmatch("%d+") do bad[tonumber(one)] = true end
+		local orig = Engine.resolveID
+		Engine.resolveID = function(id)
+			if bad[tonumber(id) or 0] then return nil end
+			return orig(id)
+		end
+	end
+	--[A4 回归另一半: HGD_UNKNOWN_IDS=85730 让这些 ID "未学"(IsSpellKnown=false),
+	--用来分别验证 known 门与 resolveID 门都能独立挡住推荐]
+	local unknown = os.getenv("HGD_UNKNOWN_IDS")
+	if unknown and unknown ~= "" and Engine and Engine.isKnownSpell then
+		local bad = {}
+		for one in unknown:gmatch("%d+") do bad[tonumber(one)] = true end
+		local orig = Engine.isKnownSpell
+		Engine.isKnownSpell = function(id)
+			if bad[tonumber(id) or 0] then return false end
+			return orig(id)
+		end
+	end
+end
+
 -- APL 目录里的文件(按 TOC 顺序, 与游戏实际装载一致; 目录不在仓库内时退回 ls)
 --[2026-12-29 M5 多 TOC] HGD_TOC 可指定 flavor TOC, 用于验证"按端 TOC 装载 == 单池装载"
 local function tocEntries()
@@ -739,6 +786,10 @@ if os.getenv("APL_ALL") == "1" then
 		for _, f in ipairs(one) do files[#files + 1] = f end
 	end
 end
+--[A5 回归(2026-12-30): HGD_BURST_OFF=1 预置 HuaGuDuoDB.autoBurst=false(等价用户关掉爆发总开关),
+--用于验证"爆发宏关闭时 Callback 返回真实技能(如痛苦术 113860)仍能映射到 ActionList 行".]
+if os.getenv("HGD_BURST_OFF") == "1" then _G.HuaGuDuoDB = { autoBurst = false } end
+
 -- 公共判定层(APLUtil/HealerCore)先于数据文件; 它们定义在 APL/ 根, 数据在 APL/<flavor>/
 loadFile(here .. "/APL/HGD_APLUtil.lua")
 loadFile(here .. "/APL/HGD_HealerCore.lua")
@@ -758,6 +809,25 @@ if useLoader then
 	if not fileExists(loaderPath) then loaderPath = here .. "/APL/APL_Loader.lua" end
 	if not fileExists(loaderPath) then loaderPath = here .. "/APL_Loader.lua" end
 	loadFile(loaderPath)
+end
+
+--[A6 回归(2026-12-30): HGD_FIRE_CLEU=1 在装载完成后把 COMBAT_LOG_EVENT_UNFILTERED 真的
+--派发给所有注册了该事件的帧, 验证"CLEU 取参走 Compat.CombatLog()"之后, 即使该端没有这个
+--全局(配合 HGD_NO_CLEU=1)回调也不抛错. 有错即 @CLEUFAIL 并退出码 1.]
+if os.getenv("HGD_FIRE_CLEU") == "1" then
+	local fired, failed = 0, 0
+	for _, f in ipairs(frames) do
+		if f.__events and f.__events["COMBAT_LOG_EVENT_UNFILTERED"] and f.__scripts.OnEvent then
+			fired = fired + 1
+			local ok, err = pcall(f.__scripts.OnEvent, f, "COMBAT_LOG_EVENT_UNFILTERED")
+			if not ok then
+				failed = failed + 1
+				print("@CLEUFAIL " .. tostring(err))
+			end
+		end
+	end
+	print("# cleu-frames=" .. fired .. " failed=" .. failed)
+	if failed > 0 then os.exit(1) end
 end
 
 -- ================================================================ 专精枚举
@@ -790,6 +860,16 @@ table.sort(specs, function(a, b) return a.key < b.key end)
 
 for _, s in ipairs(specs) do
 	print("@REG " .. s.key)
+	--[A8 回归(2026-12-30): HGD_DUMP_IDS=1 打印该专精 ActionList 的"行ID=行内容"清单.
+	--行 ID 是自增的, 只有把"ID→哪个单位/哪个技能"一起打出来才能看出分配顺序;
+	--两个独立进程各跑一次再 diff, 就能证明"行 ID 固定顺序"(旧写法 pairs(S) 每次进程都不同)]
+	if os.getenv("HGD_DUMP_IDS") == "1" then
+		local ids = {}
+		for _, row in ipairs(type(s.apl.ActionList) == "table" and s.apl.ActionList or {}) do
+			ids[#ids + 1] = tostring(row[1]) .. "=" .. tostring(row[3])
+		end
+		print("@IDS " .. s.key .. " " .. table.concat(ids, "|"))
+	end
 end
 
 if os.getenv("APL_DEBUG") then
@@ -912,14 +992,19 @@ local function seedAuras(apl)
 	S.debuffs = debuffs
 end
 
+--[稳定性回归(2026-12-30): HGD_TICKS=N 让每个专精跑满 N 拍(循环使用上面的 18 个节拍,
+--状态跨轮延续). 默认不设 = 只跑一轮 18 拍, 输出与旧版逐字节一致.
+--用途: 3000 拍稳定性(泰坦 30 专精 × 100 拍 = 3000)与"同输入两进程重放一致".
+local beatsPerSpec = tonumber(os.getenv("HGD_TICKS") or "") or #TICKS
+
 for _, s in ipairs(specs) do
 	resetState()
 	S.focusID = 133
 	seedAuras(s.apl)
 	local keyTag = s.key:gsub(":", "_")
-	for ti = 1, #TICKS do
+	for ti = 1, beatsPerSpec do
 		S.now = 1000 + ti * 0.25
-		TICKS[ti]()
+		TICKS[((ti - 1) % #TICKS) + 1]()
 		Engine.beginFrame()
 		local ok, res = pcall(s.apl.Callback, s.apl)
 		if not ok then

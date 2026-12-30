@@ -41,7 +41,7 @@ local SpellId = {
     UnstableAffliction = 30108, -- 痛苦无常
     MaleficGrasp    = 103103, -- 灾难之握（人形态填充，MoP 专有）
     DrainSoul       = 1120,   -- 吸取灵魂（<=20% 斩杀填充）
-    FelFlame        = 77779,  -- 邪焰（移动填充；社区模板记 77799，待核）
+    FelFlame        = 77799,  -- 邪焰（移动填充；A1: 77779 不是邪焰，全树统一 77799）
     CurseElements   = 1490,   -- 元素诅咒
     Soulburn        = 74434,   -- 灵魂燃烧
     SoulSwap        = 86121,   -- 灵魂交换
@@ -96,6 +96,10 @@ local ActionList = {
     { SpellId.LifeTap, "spell", "生命分流" },
     { SpellId.SummonDoomguard, "spell", "召唤末日守卫" },
     { SpellId.ShadowBolt, "spell", "暗影箭" },
+    --[A5 2026-12-30 数据审计: autoBurst 关闭时 Callback 返回的是真实技能 113860(黑暗灵魂:苦难),
+    --原 ActionList 里只有 9000001 爆发宏行, 映射不到 → Executor 清空推荐(HUD 熄灭).
+    --补真实技能行, 保证 Callback 的两种返回(宏/技能)都可映射; 宏行保留不动]
+    { SpellId.DarkSoulMisery, "spell", "黑暗灵魂：苦难" },
     { 6603, "macro", "/startattack" },
     { 9000001, "macro", BurstMacroBody, GetSpellTexture("黑暗灵魂：苦难") },
 }

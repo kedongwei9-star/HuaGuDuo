@@ -41,7 +41,7 @@ local SpellId = {
     DragonRoar    = 118000,  -- 巨龙怒吼（天赋爆发）
     Bloodbath     = 12292,   -- 浴血奋战（天赋爆发）
     StormBolt     = 107570,  -- 风暴之锤（天赋）
-    SkullBanner   = 114203,  -- 骷髅旗（团队爆发对齐）
+    SkullBanner   = 114206,  -- 骷髅旗（团队爆发对齐；A2: 114203 不是骷髅旗）
 }
 local AuraId = {
     ColossusSmash    = 86346,  -- 巨人打击 目标破甲debuff
