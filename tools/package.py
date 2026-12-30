@@ -119,6 +119,28 @@ def collect(root):
     return sorted(set(files)), problems
 
 
+# [2026-12-31 P3] 包内文本零关键字：英文标识符 + 中文自然语言残留(语音/播报/口播/音频)
+TOKEN_RE = re.compile(r'(voice|tts|mp3|朗读|试听|音色|语音|播报|口播|音频)', re.I)
+TOKEN_EXT = ('.lua', '.toc', '.md', '.txt')
+
+
+def token_hits(base, files):
+    """返回 [(rel, 命中数)]；只扫文本类运行文件/合规物（贴图是二进制，按字节扫描会误报）。"""
+    out = []
+    for rel in files:
+        if not rel.lower().endswith(TOKEN_EXT):
+            continue
+        path = os.path.join(base, rel)
+        try:
+            text = open(path, encoding='utf-8', errors='replace').read()
+        except OSError:
+            continue
+        n = len(TOKEN_RE.findall(text))
+        if n:
+            out.append((rel, n))
+    return out
+
+
 def audio_stats(root, files):
     """[2026-12-31 语音/朗读下线] 原先统计随包音频；现在改为"必须零音频"的反向断言。"""
     problems = []
@@ -128,6 +150,9 @@ def audio_stats(root, files):
     voice = [r for r in files if VOICE_FILE_RE.search(r)]
     if voice:
         problems.append('主包不得含语音索引/播放器: %s' % voice[:5])
+    hits = token_hits(root, files)
+    if hits:
+        problems.append('包内文本仍有已下线功能关键字: %s' % hits[:5])
     return audio, 0, problems
 
 
@@ -199,7 +224,7 @@ def build(root, out_dir, version, label, toc_check=True):
     print('打包完成：%s' % zip_path)
     print('  版本 %s | 文件 %d | 原始 %d 字节 | zip %d 字节 | sha256 %s'
           % (version, len(files), total, os.path.getsize(zip_path), sha256_file(zip_path)))
-    print('  音频/语音模块 0 个（语音功能已移除；整包红线 12MB，实际 %.2f MB）'
+    print('  音频/语音模块 0 个 / 文本关键字 0 处（语音功能已移除；整包红线 12MB，实际 %.2f MB）'
           % (os.path.getsize(zip_path) / 1048576.0,))
     print('  合规物 %s' % '/'.join([c for c in ROOT_COMPLIANCE if c in files]))
     print('  清单：%s-{SHA256SUMS,MD5SUMS,MANIFEST}.txt' % name)
@@ -276,6 +301,10 @@ def verify(zip_path, out_dir):
         voice = [r for r in got if VOICE_FILE_RE.search(r)]
         if voice:
             problems.append('包内出现语音索引/播放器: %s' % voice[:5])
+        # [2026-12-31 P3] 包内文本关键字复算（解压后逐文件）：必须 0
+        tok = token_hits(top, list(got))
+        if tok:
+            problems.append('包内文本仍有已下线功能关键字: %s' % tok[:5])
         if os.path.getsize(zip_path) > MAX_ZIP_BYTES:
             problems.append('整包 %.2fMB 超红线 12MB' % (os.path.getsize(zip_path) / 1048576.0))
     finally:

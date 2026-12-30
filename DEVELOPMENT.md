@@ -318,6 +318,9 @@ python3 tools/check_audio_removed.py       # 音频播报下线：零音频、�
 
 - 主包**不分发任何音频**（本次重构起音频播报功能整体下线）：运行目录或包里出现任何音频后缀文件、
   语音索引表/播放器模块、或对已删播放器出口的引用，都判失败。
+- 关键字扫描覆盖 `voice|tts|mp3|朗读|试听|音色` 与 `语音|播报|口播|音频`：运行期零容忍；
+  文档/门禁实现只允许出现在 `tools/check_audio_removed.py` 的 `TOKEN_EXCEPTIONS` 登记过的文件里，
+  新增命中即失败（登记失效也会失败）。包内由 `tools/package.py` 独立复算为 0。
   整包 zip 红线 12MB（当前约 1MB）；`tools/check_audio_removed.py --negative all` 用五条负向对照
   证明"加回去一定被抓"。
 
