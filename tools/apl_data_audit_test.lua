@@ -124,6 +124,51 @@ check(not badSkullBanner(stripComments(fury)) and fury:find("SkullBanner%s*=%s*1
 check(badSkullBanner((arms:gsub("SkullBanner%s*=%s*114206", "SkullBanner   = 114203"))),
 	"A2 负向对照: 判定函数对旧写法(SkullBanner = 114203)必须报错")
 
+-- ================================================================ A2b 四文件一致性 + TOC 装载登记
+--[2026-12-30 总览复核(overview-5.0.0): A1/A2 的修复已在 integration/5.0.0-fixes(代码面 2e5ed1b) 落地.
+-- 本轮补一条"四文件 + 装载登记 + 旧 ID 在 APL/mop 全树绝迹"的汇总断言:
+-- 只看单个文件的话, "只改了一两处"或"文件没进 TOC(装不上)"都抓不住]
+local mopToc = readFile("HuaGuDuo_Mists.toc") or ""
+local FOUR_MOP = {
+	{ path = "APL/mop/APL_AfflictionWarlock.lua", pat = "FelFlame%s*=%s*77799", name = "痛苦术 邪焰 77799" },
+	{ path = "APL/mop/APL_DestroWarlock.lua", pat = "FelFlame%s*=%s*77799", name = "毁灭术 邪焰 77799" },
+	{ path = "APL/mop/APL_ArmsWarrior.lua", pat = "SkullBanner%s*=%s*114206", name = "武器战 颅骨战旗 114206" },
+	{ path = "APL/mop/APL_FuryWarrior.lua", pat = "SkullBanner%s*=%s*114206", name = "狂暴战 颅骨战旗 114206" },
+}
+local notLoaded, notFixed = {}, {}
+for _, f in ipairs(FOUR_MOP) do
+	local tocPath = f.path:gsub("/", "\\")
+	if not mopToc:find(tocPath, 1, true) then notLoaded[#notLoaded + 1] = f.path end
+	local body = stripComments(readFile(f.path) or "")
+	if not body:find(f.pat) then notFixed[#notFixed + 1] = f.name end
+end
+check(#notLoaded == 0, "A2b 正向: 四份 MoP APL 都登记在 HuaGuDuo_Mists.toc("
+	.. (#notLoaded == 0 and "4/4" or table.concat(notLoaded, ",")) .. ")")
+check(#notFixed == 0, "A2b 正向: 四份文件的 邪焰/颅骨战旗 ID 均为修后值("
+	.. (#notFixed == 0 and "4/4" or table.concat(notFixed, ",")) .. ")")
+--[判定只看代码不看注释: 修复说明里会正当地写"77779 不是邪焰", 因此逐文件剥注释后再扫]
+local function badIdIn(src)
+	local s = stripComments(src)
+	return s:find("77779", 1, true) ~= nil or s:find("114203", 1, true) ~= nil
+end
+local badIdFiles = {}
+do
+	local p = io.popen("cd '" .. here .. "' && grep -rlE '77779|114203' APL/mop 2>/dev/null")
+	local list = {}
+	if p then
+		for line in p:read("*a"):gmatch("[^\n]+") do list[#list + 1] = line end
+		p:close()
+	end
+	for _, rel in ipairs(list) do
+		if badIdIn(readFile(rel) or "") then badIdFiles[#badIdFiles + 1] = rel end
+	end
+end
+check(#badIdFiles == 0, "A2b 正向: APL/mop 全树代码里不再出现旧 ID 77779/114203"
+	.. (#badIdFiles == 0 and "" or ("(命中: " .. table.concat(badIdFiles, ",") .. ")")))
+check(badIdIn("local x = { FelFlame = 77779 }") and badIdIn("local y = { SkullBanner = 114203 }")
+	and not badIdIn("-- 77779 不是邪焰"),
+	"A2b 负向对照: 旧 ID 判定能命中注入值, 且不把注释误判")
+
 -- ================================================================ A3 经典旧世冰法语义
 --[判定: Era 里 12472=急速冷却(唯一), 11958=寒冰屏障(不得再被写成急速冷却/循环), 且不得再引用"冰冷血脉"]
 local function badEraFrost(src)
