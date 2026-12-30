@@ -2,7 +2,7 @@
 UI/Settings6.lua  5.0.0 六页设置面板（feat/settings-6page）
 
 定位：
-  这是默认设置面板（左侧 6 页 + 右侧可滚动内容）。旧的四页签面板（UI/UI.lua 里的
+  这是默认设置面板（左侧 5 页 + 右侧可滚动内容）。旧的四页签面板（UI/UI.lua 里的
   HuaGuDuoConfig）**保留一版**，从"高级与诊断 → 经典设置入口"以及 /hgd classic 进入，
   两套界面共用同一份设置键注册表（UI.SETTINGS.keys）、同一份存档（HuaGuDuoDB）、
   同一套即时生效出口（UI.applyScale / applyHudVisibility / applyHudAlpha / Executor.set* …），
@@ -13,22 +13,19 @@ UI/Settings6.lua  5.0.0 六页设置面板（feat/settings-6page）
   - 不改 APL 推荐逻辑、皮肤系统、四端实机；版本差异仍在 Core/Compat.lua；
   - 所有旧存档键原样保留；新增键只有 db.ui / db.hudAlpha / db.perfTier 三个，且只加不改；
   - 不升 CONFIG_VERSION（migrateConfig 的语义没变）；
-  - 语音只 PlaySoundFile 随包音频：未安装音色位显式提示并禁用试听，绝不静默回落；
-  - 战斗安全：面板只创建普通 Frame/Button，不调用受保护函数；语音试听/停止全程 pcall。
+  - 战斗安全：面板只创建普通 Frame/Button，不调用受保护函数。
 
 对外（供冒烟与其它模块）：
   HuaGuDuo.Settings6 / UI.Settings6
   S6.open(page) / S6.close() / S6.toggle()
-  S6.state()           当前页/行数/置顶/搜索结果/语音下拉/高亮（只读审计口）
+  S6.state()           当前页/行数/置顶/搜索结果/高亮（只读审计口）
   S6.search(q)         返回命中列表（中文/英文/拼音首字母）
   S6.jump(page, key)   跳页并高亮该行
   S6.pins()            置顶项副本
   S6.addPin(kind,id) / S6.removePin(kind,id) / S6.movePin(kind,id,dir) / S6.renamePin(kind,id,label)
   S6.resetPage(n)      分区重置（只动该页注册表键，返回被重置键清单）
   S6.resetAll()        全量恢复默认（返回被重置键清单；UI 侧按钮有二次确认）
-  S6.pageOf(key)       键 → 六页页号（来自注册表 spage）
-  S6.voiceMenuOpen()   语音下拉是否展开
-  S6.previewCurrent()  试听当前音色（未安装/缺索引返回 false + 原因）
+  S6.pageOf(key)       键 → 面板页号（来自注册表 spage）
   UI.showPage(1..4)    旧页号映射到新页（1→常用, 2→HUD显示, 3→循环与推荐, 4→治疗与驱散）
 ]]
 
@@ -53,7 +50,6 @@ local CARD_HEAD_H, CARD_GAP = 30, 10
 local C = UI.C
 local function cv(t, a) return t[1], t[2], t[3], a or t[4] end
 local function gdb() return _G.HuaGuDuoDB or {} end
-local function voiceMod() return HuaGuDuo.Voice end
 
 -- 注册表按 key 建索引（页面/类型/默认值/枚举/边界只认这一份）
 local KM = {}
@@ -63,13 +59,12 @@ local PAGES = {
 	{ id = 1, label = "常用", kw = "changyong common pin" },
 	{ id = 2, label = "循环与推荐", kw = "xunhuanyutuijian rotation apl recommend" },
 	{ id = 3, label = "HUD 显示", kw = "hud xianshi display" },
-	{ id = 4, label = "语音播报", kw = "yuyin bobao voice tts" },
-	{ id = 5, label = "治疗与驱散", kw = "zhiliao yuqusan heal dispel" },
-	{ id = 6, label = "高级与诊断", kw = "gaoji yuzhenduan advanced diag" },
+	{ id = 4, label = "治疗与驱散", kw = "zhiliao yuqusan heal dispel" },
+	{ id = 5, label = "高级与诊断", kw = "gaoji yuzhenduan advanced diag" },
 }
 --[旧页号 → 新页号: 旧"基本"落在常用, 旧"显示"落在 HUD, 旧"输出"落在循环, 旧"治疗"落在治疗页.
 -- showPage(1..4) 必须按这张表走, 错位会让 /hgd 与角标菜单打开错误的页]
-local LEGACY_TO_NEW = { 1, 3, 2, 5 }
+local LEGACY_TO_NEW = { 1, 3, 2, 4 }
 S6.legacyPageMap = LEGACY_TO_NEW
 
 -- 行文案/悬浮说明/搜索关键词（中文 + 英文 + 拼音首字母）
@@ -84,8 +79,8 @@ local META = {
 	autoPotion = { "自动药水", "把药水纳入推荐/爆发序列", "zidongyaoshui potion zdys" },
 	disableAOE = { "禁用 AOE", "强制按单体循环推荐（多目标也不打 AOE）", "jinyong disable aoe jyaoe" },
 	showIcon = { "显示技能带", "横向技能信息带显示/隐藏；隐藏后按键施放照常", "xianshijinengdai showicon xsjnd" },
-	hideHud = { "隐藏信息带", "只影响信息带显示；推荐计算/按键/朗读照常", "yincang hidehud ycxxd" },
-	hideInCombat = { "战斗中隐藏", "进战自动隐藏信息带，脱战恢复（只影响显示，推荐/按键/朗读照常）", "zhandouzhongyincang hideincombat zzyc" },
+	hideHud = { "隐藏信息带", "只影响信息带显示；推荐计算/按键照常", "yincang hidehud ycxxd" },
+	hideInCombat = { "战斗中隐藏", "进战自动隐藏信息带，脱战恢复（只影响显示，推荐/按键照常）", "zhandouzhongyincang hideincombat zzyc" },
 	hudFade = { "非战斗渐隐", "非战斗且鼠标不在 HUD 上时整条淡出，进战/移入淡入", "feizhandoujianyin hudfade fzjy" },
 	showCD = { "GCD 圈", "GCD 期间中心槽显示转圈节奏（不显示数字）", "gcdquan showcd gcdq" },
 	dimCooldown = { "冷却暗化", "技能冷却中中心槽图标自动压暗，就绪恢复全彩", "lengquedianhua dimcooldown lqdh" },
@@ -97,10 +92,6 @@ local META = {
 	hudDensity = { "信息密度", "极简/标准/辅助：只改显示组合，不影响推荐与施法", "xinxmindu density xxmd" },
 	hudAutoAdapt = { "场景自动适配", "按战斗/目标/队伍/移动自动调整显示组合", "changjingzidong hudautoadapt cjzd" },
 	hideAutoAttack = { "隐藏普攻兜底", "按专精保存：兜底回普攻时保持上一个技能图标", "yincangpugong hideautoattack ycpg" },
-	ttsEnabled = { "开启朗读", "推荐变化时朗读技能名（默认关闭，节流 ≥0.5s）", "kaiqilangdu ttsenabled kqld" },
-	ttsVoice = { "音色", "已安装音色可试听；未安装音色位只有元数据", "yin se ttsvoice ys" },
-	ttsVolume = { "音量", "低/中/高：三档预生成增益文件", "yinliang volume yl" },
-	ttsScope = { "朗读范围", "当前推荐 / 下一个推荐 / 两者", "langdufanwei scope ldfw" },
 	dispelEnabled = { "一键驱散（治疗）", "仅治疗专精生效；默认关闭；战斗中切换脱战后生效", "yijianqusan dispel yjqs" },
 	healThreshold_flash = { "快速治疗阈值", "血量低于该百分比才用快速治疗", "kuaisuzhiliao healflash kszl" },
 	healThreshold_tank = { "坦克血量阈值", "坦克低于该血量才吃大治疗", "tanke tankheal tksl" },
@@ -119,16 +110,12 @@ local ENUM_TXT = {
 	hudCorner = { TOPLEFT = "左上", TOPRIGHT = "右上", BOTTOMLEFT = "左下", BOTTOMRIGHT = "右下" },
 	targetMode = { smart = "智能", single = "单体", aoe = "多目标" },
 	perfTier = { full = "流畅（每帧）", balanced = "均衡（30ms）", economy = "省电（60ms）" },
-	ttsVolume = SETTINGS.volumeLabel,
-	ttsScope = SETTINGS.scopeLabel,
 }
 local ENUM_ORDER = {
 	hudDensity = { "minimal", "standard", "assist" },
 	hudCorner = { "TOPLEFT", "TOPRIGHT", "BOTTOMLEFT", "BOTTOMRIGHT" },
 	targetMode = { "smart", "single", "aoe" },
 	perfTier = { "full", "balanced", "economy" },
-	ttsVolume = SETTINGS.volumeOrder,
-	ttsScope = SETTINGS.scopeOrder,
 }
 
 -- ============================================================
@@ -162,10 +149,6 @@ function EFFECT.hudDensity() if HuaGuDuo.HudManager then HuaGuDuo.HudManager.ref
 function EFFECT.hudAutoAdapt() if HuaGuDuo.HudManager then HuaGuDuo.HudManager.refresh(true) end end
 function EFFECT.dispelEnabled() local d = HuaGuDuo.Dispel; if d and d.Sync then d.Sync() end end
 function EFFECT.useDirectDispatch(v) local ex = HuaGuDuo.Executor; if ex then ex.useDirectDispatch = v ~= false end end
-function EFFECT.ttsEnabled() if UI.ttsRefresh then UI.ttsRefresh() end end
-function EFFECT.ttsVoice() if UI.ttsRefresh then UI.ttsRefresh() end end
-function EFFECT.ttsVolume() if UI.ttsRefresh then UI.ttsRefresh() end end
-function EFFECT.ttsScope() if UI.ttsRefresh then UI.ttsRefresh() end end
 function EFFECT.healThreshold_flash() local a = HuaGuDuo.APL; if a and a.applyThresholds then a.applyThresholds(gdb()) end end
 function EFFECT.healThreshold_tank() if EFFECT.healThreshold_flash then EFFECT.healThreshold_flash() end end
 function EFFECT.healThreshold_penance() if EFFECT.healThreshold_flash then EFFECT.healThreshold_flash() end end
@@ -208,8 +191,6 @@ local DEFAULT_PINS = {
 	{ kind = "key", id = "enabled" },
 	{ kind = "action", id = "apl" },
 	{ kind = "key", id = "showIcon" },
-	{ kind = "key", id = "ttsEnabled" },
-	{ kind = "action", id = "preview" },
 	{ kind = "action", id = "import" },
 	{ kind = "action", id = "export" },
 	{ kind = "key", id = "dispelEnabled" },
@@ -243,7 +224,7 @@ S6.ACTIONS = ACTIONS
 -- ============================================================
 -- §4 通用控件
 -- ============================================================
-local root, scroll, searchBox, resultsBox, tipFrame, tipText, voiceMenu, dlg
+local root, scroll, searchBox, resultsBox, tipFrame, tipText, dlg
 local navBtns, pageFrames, pageBars = {}, {}, {}
 local ROWS = {}      -- key → { refresh=fn, hl=texture, frame=row }
 local INFO = {}      -- 只读信息行（不占设置键，但值要随状态刷新）
@@ -627,218 +608,7 @@ local function endCard(card, cy, y)
 end
 
 -- ============================================================
--- §6 语音页/下拉
--- ============================================================
-local voiceLabel, voiceStatus, previewBtn, previewAllBtn, stopBtn, voiceBtn
-
-local function currentVoice()
-	return gdb().ttsVoice
-end
-
-local function voiceUsable(vk)
-	local v = voiceMod()
-	if not v then return false end
-	if not v.voicePrefix[vk] then return false end
-	return v.isInstalled and v.isInstalled(vk) or false
-end
-
-local function voiceTitle(vk)
-	local v = voiceMod()
-	if not v then return tostring(vk) end
-	local label = v.voiceLabel[vk] or tostring(vk)
-	if not (v.isInstalled and v.isInstalled(vk)) then return label .. "（未安装）" end
-	return label
-end
-
-local function refreshVoiceRow()
-	if not voiceBtn then return end
-	local vk = currentVoice()
-	voiceBtn.text:SetText("音色: " .. voiceTitle(vk))
-	local ok = voiceUsable(vk)
-	if previewBtn then previewBtn:SetAlpha(ok and 1 or 0.45) end
-	if voiceStatus then
-		local v = voiceMod()
-		if not (v and v.available and v.available()) then
-			voiceStatus:SetText("音频索引不可用（Data/VoiceIndex.lua 未加载）：朗读/试听不会生效")
-			voiceStatus:SetTextColor(cv(C.warm))
-		elseif not ok then
-			voiceStatus:SetText("当前音色未安装：只有元数据，试听已禁用（请安装对应可选音色包）")
-			voiceStatus:SetTextColor(cv(C.warm))
-		else
-			voiceStatus:SetText("已安装音色 " .. #(v.installedOrder or {}) .. " 个；未安装音色位 "
-				.. #v.uninstalled() .. " 个（下拉可见，不可选）")
-			voiceStatus:SetTextColor(cv(C.textMid))
-		end
-	end
-	if voiceLabel then voiceLabel:SetText("示例文本: 「" .. tostring((voiceMod() and voiceMod().sample and voiceMod().sample()) or "-") .. "」") end
-end
-
-local function buildVoiceMenu()
-	if voiceMenu then return voiceMenu end
-	voiceMenu = CreateFrame("Frame", nil, root)
-	voiceMenu:SetFrameStrata("DIALOG")
-	voiceMenu:SetSize(340, 200)
-	voiceMenu:EnableMouse(true)
-	panelBg(voiceMenu)
-	voiceMenu:Hide()
-	voiceMenu.rows = {}
-	return voiceMenu
-end
-
-local function closeVoiceMenu()
-	if voiceMenu then voiceMenu:Hide() end
-end
-
-local function rebuildVoiceMenu()
-	local v = voiceMod()
-	local menu = buildVoiceMenu()
-	for _, r in ipairs(menu.rows) do r:Hide() end
-	menu.rows = {}
-	if not v then return end
-	local y = -6
-	local function line(text, h, color, disabled, onClick, tip)
-		local b = CreateFrame("Button", nil, menu)
-		b:SetPoint("TOPLEFT", menu, "TOPLEFT", 6, y)
-		b:SetSize(328, h)
-		local t = b:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-		setSmall(t, 11)
-		t:SetAllPoints(b)
-		t:SetJustifyH("LEFT")
-		t:SetText(text)
-		t:SetTextColor(color)
-		if disabled then b:SetAlpha(0.45) end
-		if onClick then b:SetScript("OnClick", onClick) end
-		if tip then makeTip(b, tip) end
-		menu.rows[#menu.rows + 1] = b
-		y = y - h
-		return b, t
-	end
-	line("音色（按阵营/性别/风格分组）", 18, cv(C.textAccent))
-	for _, gk in ipairs(v.groupOrder or {}) do
-		local items = {}
-		for _, vk in ipairs(v.voiceOrder or {}) do
-			if v.voiceGroup[vk] == gk then items[#items + 1] = vk end
-		end
-		line("· " .. tostring(v.groupLabel[gk] or gk), 16, cv(C.textMid))
-		if #items == 0 then
-			line("    本包未提供（可选包）", 22, cv(C.textMid), true)
-		end
-		for _, vk in ipairs(items) do
-			local inst = v.isInstalled and v.isInstalled(vk)
-			local mark = (vk == currentVoice()) and "● " or "○ "
-			local tag = (inst and "已安装" or "未安装")
-			local gl = v.groupLabel[v.voiceGroup[vk]] or v.voiceGroup[vk] or "-"
-			local text = string.format("%s%s  [%s·%s] %s", mark, tostring(v.voiceLabel[vk] or vk),
-				tostring(gl), tostring(v.voiceStyle[vk] or "-"), tag)
-			line(text, 22, inst and cv(C.textHi) or cv(C.textMid), not inst, function()
-				if not inst then
-					print("花咕朵[朗读] 音色位「" .. tostring(v.voiceLabel[vk] or vk)
-						.. "」未安装：本包只有元数据，请安装对应可选音色包；不会自动换用其它音色")
-					return
-				end
-				S6.set("ttsVoice", vk)
-				closeVoiceMenu()
-				refreshVoiceRow()
-			end, inst and "点击切换音色" or "未安装：音频在可选音色包，本包不伪造音频")
-		end
-	end
-	menu:SetHeight(-y + 6)
-end
-
-function S6.voiceMenuOpen()
-	return voiceMenu ~= nil and voiceMenu:IsShown()
-end
-
---[语音下拉开关(冒烟直接驱动; 按钮 OnClick 走同一入口)]
-function S6.toggleVoiceMenu()
-	if S6.voiceMenuOpen() then closeVoiceMenu() return false end
-	if not voiceBtn then return false end
-	rebuildVoiceMenu()
-	if not voiceMenu then return false end
-	voiceMenu:ClearAllPoints()
-	voiceMenu:SetPoint("TOPLEFT", voiceBtn, "BOTTOMLEFT", 0, -2)
-	voiceMenu:Show()
-	return true
-end
-
-local function buildVoicePage(pg)
-	local y = 0
-	local card, cy = beginCard(pg, y, "朗读开关")
-	cy = addBool(4, card, cy, "ttsEnabled", "朗读开关")
-	y = endCard(card, cy, y)
-	card, cy = beginCard(pg, y, "音色（主包 6 个音色位）")
-	-- 音色行：下拉
-	local row, info = baseRow(card, cy, "ttsVoice", META.ttsVoice[1], META.ttsVoice[2], META.ttsVoice[3], 4)
-	voiceBtn = makeButton(row, "音色: --", 250, 20)
-	voiceBtn:SetPoint("RIGHT", row, "RIGHT", -6, 0)
-	voiceBtn:SetScript("OnClick", function() S6.toggleVoiceMenu() end)
-	info.refresh = function()
-		refreshVoiceRow()
-		local st = voiceUsable(currentVoice()) and "on" or "na"
-		info.badge:SetText(BADGE_TXT[st])
-		info.badge:SetTextColor(badgeColor(st))
-	end
-	ROWS.ttsVoice = info
-	pushSearch(4, "音色", META.ttsVoice[1], "ttsVoice", META.ttsVoice[3])
-	cy = cy - ROW_H
-	-- 试听 / 试听全部 / 停止
-	local btnRow, binfo = baseRow(card, cy, nil, "试听与停止", "试听 ≤2.5 秒；面板关闭立即停止；战斗中只出声不弹 UI", "shiting stop preview st", 4)
-	previewBtn = makeButton(btnRow, "试听", 76, 20)
-	previewBtn:SetPoint("RIGHT", btnRow, "RIGHT", -6, 0)
-	previewAllBtn = makeButton(btnRow, "试听全部", 86, 20)
-	previewAllBtn:SetPoint("RIGHT", previewBtn, "LEFT", -6, 0)
-	stopBtn = makeButton(btnRow, "停止", 66, 20)
-	stopBtn:SetPoint("RIGHT", previewAllBtn, "LEFT", -6, 0)
-	previewBtn:SetScript("OnClick", function() S6.previewCurrent() end)
-	previewAllBtn:SetScript("OnClick", function()
-		local v = voiceMod()
-		if not v or not v.previewAll then return end
-		local n, why = v.previewAll()
-		if n == 0 then print("花咕朵[朗读] " .. tostring(why)) else print("花咕朵[朗读] 试听全部: " .. tostring(n) .. " 个已安装音色（每个 1.2s）") end
-	end)
-	stopBtn:SetScript("OnClick", function()
-		local v = voiceMod()
-		if v and v.stopAll then v.stopAll() end
-		print("花咕朵[朗读] 已停止试听与朗读队列")
-	end)
-	cy = cy - ROW_H
-	cy = addEnum(4, card, cy, "ttsVolume", "音量与范围")
-	cy = addEnum(4, card, cy, "ttsScope", "音量与范围")
-	-- 状态/示例
-	local stRow, sinfo = baseRow(card, cy, nil, "安装状态", nil, "zhuangtai install zt", 4)
-	voiceStatus = stRow:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-	setSmall(voiceStatus, 11)
-	voiceStatus:SetPoint("LEFT", stRow, "LEFT", 100, 0)
-	voiceStatus:SetWidth(CARD_W - 130)
-	voiceStatus:SetJustifyH("LEFT")
-	voiceStatus:SetText("--")
-	cy = cy - ROW_H
-	voiceLabel = card:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-	setSmall(voiceLabel, 11)
-	voiceLabel:SetPoint("TOPLEFT", card, "TOPLEFT", 48, cy + 4)
-	voiceLabel:SetTextColor(cv(C.textMid))
-	voiceLabel:SetText("示例文本: --")
-	cy = cy - 24
-	pushSearch(4, "安装状态", "已安装/未安装音色", nil, "anzhuang yianzhuang install")
-	y = endCard(card, cy, y)
-	card, cy = beginCard(pg, y, "说明")
-	local note = card:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-	setSmall(note, 11)
-	note:SetPoint("TOPLEFT", card, "TOPLEFT", 14, cy + 4)
-	note:SetWidth(CARD_W - 28)
-	note:SetJustifyH("LEFT")
-	note:SetWordWrap(true)
-	note:SetText("音频是构建期用 espeak-ng→ffmpeg 合成的技能名口播，随包分发；客户端不能运行期合成。"
-		.. "未安装音色位只提供元数据（下拉可见、试听禁用），不会静默换用其它音色。"
-		.. "音色命名是风格原型，不使用/克隆任何暴雪 NPC 或演员声音。")
-	note:SetTextColor(cv(C.textMid))
-	cy = cy - 54
-	y = endCard(card, cy, y)
-	pg:SetHeight(-y + 4)
-end
-
--- ============================================================
--- §7 六页内容
+-- §6 五页内容
 -- ============================================================
 local function specName()
 	return (HuaGuDuo.APLLoader and HuaGuDuo.APLLoader.GetSpecName and HuaGuDuo.APLLoader.GetSpecName()) or "--"
@@ -909,18 +679,17 @@ ACTIONS.spell = { label = "自定义技能", page = 2, run = function() legacyDi
 ACTIONS.aplImport = { label = "导入 APL", page = 2, run = function() legacyDialog("openAPLImport", 2) end }
 ACTIONS.import = { label = "导入设置", page = 2, run = importDialog }
 ACTIONS.export = { label = "导出设置", page = 2, run = exportDialog }
-ACTIONS.preview = { label = "试听语音", page = 4, run = function() S6.previewCurrent() end }
-ACTIONS.resetPage = { label = "分区重置", page = 6, run = function() S6.resetChooser() end }
-ACTIONS.reload = { label = "重载界面", page = 6, run = function()
+ACTIONS.resetPage = { label = "分区重置", page = 5, run = function() S6.resetChooser() end }
+ACTIONS.reload = { label = "重载界面", page = 5, run = function()
 	S6.showDialog("重载界面", "将重新加载全部插件界面（战斗中也安全，但会掉未保存的界面状态）。", {
 		ok = "重载", onOK = function() ReloadUI() end,
 	})
 end }
-ACTIONS.classic = { label = "经典设置", page = 6, run = function() openLegacy(1) end }
+ACTIONS.classic = { label = "经典设置", page = 5, run = function() openLegacy(1) end }
 ACTIONS.keybind = { label = "按键绑定（经典）", page = 2, run = function() openLegacy(1) end }
-ACTIONS.classicHeal = { label = "治疗辅助（经典）", page = 5, run = function() openLegacy(4) end }
-ACTIONS.diag = { label = "诊断输出", page = 6, run = function() runSlash("diag") end }
-ACTIONS.hudstats = { label = "HUD 统计", page = 6, run = function() runSlash("hudstats") end }
+ACTIONS.classicHeal = { label = "治疗辅助（经典）", page = 4, run = function() openLegacy(4) end }
+ACTIONS.diag = { label = "诊断输出", page = 5, run = function() runSlash("diag") end }
+ACTIONS.hudstats = { label = "HUD 统计", page = 5, run = function() runSlash("hudstats") end }
 ACTIONS.burst = { label = "爆发策略（经典）", page = 2, run = function() openLegacy(3) end }
 
 --[F1/F2: 搜索索引在加载期一次性建立, 不依赖"访问过页面".
@@ -944,7 +713,7 @@ local function buildSearchIndex()
 	STATIC[1][#STATIC[1] + 1] = { "置顶", "恢复默认置顶", nil, "置顶 pinned huifumoren 恢复默认" }
 	for _, e in ipairs(SETTINGS.keys) do
 		local page, m = e.spage, META[e.key]
-		if page and page >= 1 and page <= 6 and m then
+		if page and page >= 1 and page <= 5 and m then
 			STATIC[page] = STATIC[page] or {}
 			STATIC[page][#STATIC[page] + 1] = { "设置", m[1], e.key, m[3] .. " " .. e.key }
 		end
@@ -955,7 +724,7 @@ local function buildSearchIndex()
 			STATIC[a.page][#STATIC[a.page] + 1] = { "操作", a.label, nil, (a.label or "") .. " " .. tostring(id) .. " 操作 action" }
 		end
 	end
-	for i = 1, 6 do addStaticPage(i) end
+	for i = 1, 5 do addStaticPage(i) end
 end
 buildSearchIndex()
 
@@ -1029,7 +798,7 @@ local function buildPage3(pg)
 	pg:SetHeight(-y + 4)
 end
 
-local function buildPage5(pg)
+local function buildPage4(pg)
 	local y = 0
 	local healer = isHealer()
 	local card, cy = beginCard(pg, y, "驱散（默认关闭）")
@@ -1044,11 +813,11 @@ local function buildPage5(pg)
 		note:SetTextColor(cv(C.warm))
 		cy = cy - 34
 	end
-	cy = addBool(5, card, cy, "dispelEnabled", "驱散")
-	cy = addInfo(5, card, cy, "目标模式", function() return "治疗=坦克/治疗优先；非治疗=自己>目标>焦点>队员（固定策略）" end, "驱散", "mubiao target")
-	cy = addInfo(5, card, cy, "优先级", function() return "坦克 > 治疗/自己 > 目标 > 焦点 > 其他队员（同档按队伍顺序，GUID 去重）" end, "驱散", "youxianji priority")
-	cy = addInfo(5, card, cy, "战斗中行为", function() return "战斗中切换开关：脱战后由 Dispel.Sync 生效；驱散动作本身不打破推荐节流" end, "驱散", "zhandou combat")
-	cy = addInfo(5, card, cy, "本端驱散法术", function()
+	cy = addBool(4, card, cy, "dispelEnabled", "驱散")
+	cy = addInfo(4, card, cy, "目标模式", function() return "治疗=坦克/治疗优先；非治疗=自己>目标>焦点>队员（固定策略）" end, "驱散", "mubiao target")
+	cy = addInfo(4, card, cy, "优先级", function() return "坦克 > 治疗/自己 > 目标 > 焦点 > 其他队员（同档按队伍顺序，GUID 去重）" end, "驱散", "youxianji priority")
+	cy = addInfo(4, card, cy, "战斗中行为", function() return "战斗中切换开关：脱战后由 Dispel.Sync 生效；驱散动作本身不打破推荐节流" end, "驱散", "zhandou combat")
+	cy = addInfo(4, card, cy, "本端驱散法术", function()
 		local d = HuaGuDuo.Dispel
 		if not (d and d.SpellList) then return "-" end
 		local list = d.SpellList()
@@ -1060,17 +829,17 @@ local function buildPage5(pg)
 	y = endCard(card, cy, y)
 	card, cy = beginCard(pg, y, "治疗阈值（即时回灌 APL）")
 	if healer then
-		cy = addSlider(5, card, cy, "healThreshold_flash", "阈值", 0, 100, 1, function(v) return math.floor(v) .. "%" end)
-		cy = addSlider(5, card, cy, "healThreshold_tank", "阈值", 0, 100000, 1000, function(v) return tostring(math.floor(v)) end)
+		cy = addSlider(4, card, cy, "healThreshold_flash", "阈值", 0, 100, 1, function(v) return math.floor(v) .. "%" end)
+		cy = addSlider(4, card, cy, "healThreshold_tank", "阈值", 0, 100000, 1000, function(v) return tostring(math.floor(v)) end)
 		local key = specKey()
 		if key == "PRIEST:DISCIPLINE" then
-			cy = addSlider(5, card, cy, "healThreshold_penance", "阈值", 0, 100, 1, function(v) return math.floor(v) .. "%" end)
-			cy = addSlider(5, card, cy, "healThreshold_shield", "阈值", 0, 100, 1, function(v) return math.floor(v) .. "%" end)
+			cy = addSlider(4, card, cy, "healThreshold_penance", "阈值", 0, 100, 1, function(v) return math.floor(v) .. "%" end)
+			cy = addSlider(4, card, cy, "healThreshold_shield", "阈值", 0, 100, 1, function(v) return math.floor(v) .. "%" end)
 		end
 		if key == "PRIEST:DISCIPLINE" or key == "PRIEST:HOLY" then
-			cy = addSlider(5, card, cy, "healThreshold_pom", "阈值", 0, 100, 1, function(v) return math.floor(v) .. "%" end)
+			cy = addSlider(4, card, cy, "healThreshold_pom", "阈值", 0, 100, 1, function(v) return math.floor(v) .. "%" end)
 		end
-		cy = addAction(5, card, cy, "classicHeal", "阈值", "更多治疗辅助开关（经典面板）", "逐技能自动减伤/回蓝/预铺等开关仍在经典面板治疗页", "zhiliao fuzhu zlfz", 190)
+		cy = addAction(4, card, cy, "classicHeal", "阈值", "更多治疗辅助开关（经典面板）", "逐技能自动减伤/回蓝/预铺等开关仍在经典面板治疗页", "zhiliao fuzhu zlfz", 190)
 	else
 		local note = card:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
 		setSmall(note, 11)
@@ -1097,33 +866,33 @@ local function versionText()
 	return tostring(v or "5.0.0")
 end
 
-local function buildPage6(pg)
+local function buildPage5(pg)
 	local y = 0
 	local card, cy = beginCard(pg, y, "性能")
-	cy = addEnum(6, card, cy, "perfTier", "性能")
-	cy = addInfo(6, card, cy, "推荐求值节流", function()
+	cy = addEnum(5, card, cy, "perfTier", "性能")
+	cy = addInfo(5, card, cy, "推荐求值节流", function()
 		local t = tonumber(gdb().throttleInterval) or 0
 		return string.format("%.0f ms（0=每帧）", t * 1000)
 	end, "性能", "jieliu throttle")
-	cy = addBool(6, card, cy, "useDirectDispatch", "性能")
+	cy = addBool(5, card, cy, "useDirectDispatch", "性能")
 	y = endCard(card, cy, y)
 	card, cy = beginCard(pg, y, "诊断")
-	cy = addBool(6, card, cy, "debugPower", "诊断")
-	cy = addBool(6, card, cy, "debugMT", "诊断")
-	cy = addAction(6, card, cy, "diag", "诊断", "专精诊断输出到聊天框", "与 /hgd diag 同一条命令，只读", "zhenduan diag zd", 130)
-	cy = addAction(6, card, cy, "hudstats", "诊断", "HUD 调度统计", "密度/场景/刷新/活跃模块/Frame/错误（/hgd hudstats）", "hud tongji", 130)
-	cy = addInfo(6, card, cy, "迁移状态", cfgVersionText, "诊断", "qianyi migrate")
-	cy = addInfo(6, card, cy, "版本", versionText, "诊断", "banben version")
+	cy = addBool(5, card, cy, "debugPower", "诊断")
+	cy = addBool(5, card, cy, "debugMT", "诊断")
+	cy = addAction(5, card, cy, "diag", "诊断", "专精诊断输出到聊天框", "与 /hgd diag 同一条命令，只读", "zhenduan diag zd", 130)
+	cy = addAction(5, card, cy, "hudstats", "诊断", "HUD 调度统计", "密度/场景/刷新/活跃模块/Frame/错误（/hgd hudstats）", "hud tongji", 130)
+	cy = addInfo(5, card, cy, "迁移状态", cfgVersionText, "诊断", "qianyi migrate")
+	cy = addInfo(5, card, cy, "版本", versionText, "诊断", "banben version")
 	y = endCard(card, cy, y)
 	card, cy = beginCard(pg, y, "恢复与兼容")
-	cy = addInfo(6, card, cy, "恢复范围", function()
+	cy = addInfo(5, card, cy, "恢复范围", function()
 		return string.format("新面板：全部可见设置 %d 键 + 置顶；经典面板：%d 键（口径不同）",
 			#newResetKeys(), classicResetCount())
 	end, "恢复", "huifufanwei scope reset")
-	cy = addActionButton(6, card, cy, "重置本页", "只重置『高级与诊断』这一页的注册表键，不动其它页", function()
-		S6.resetPage(6)
+	cy = addActionButton(5, card, cy, "重置本页", "只重置『高级与诊断』这一页的注册表键，不动其它页", function()
+		S6.resetPage(5)
 	end, 130)
-	cy = addActionButton(6, card, cy, "恢复全部默认",
+	cy = addActionButton(5, card, cy, "恢复全部默认",
 		string.format("二次确认后重置全部可见设置（%d 键）并恢复默认置顶；经典面板的恢复默认只重置 %d 个用户设置键，两者口径不同",
 			#newResetKeys(), classicResetCount()), function()
 			local n = #newResetKeys()
@@ -1136,7 +905,7 @@ local function buildPage6(pg)
 				ok = "确认恢复", onOK = function() S6.resetAll() end,
 			})
 		end, 150)
-	cy = addAction(6, card, cy, "classic", "恢复与兼容", "经典设置入口（旧面板保留一版）", "旧四页签面板：APL 选择/爆发策略/治疗逐技能开关/键位捕捉都在那里", "jingdian classic jd", 150)
+	cy = addAction(5, card, cy, "classic", "恢复与兼容", "经典设置入口（旧面板保留一版）", "旧四页签面板：APL 选择/爆发策略/治疗逐技能开关/键位捕捉都在那里", "jingdian classic jd", 150)
 	y = endCard(card, cy, y)
 	card, cy = beginCard(pg, y, "关于")
 	local about = card:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
@@ -1145,8 +914,7 @@ local function buildPage6(pg)
 	about:SetWidth(CARD_W - 28)
 	about:SetJustifyH("LEFT")
 	about:SetWordWrap(true)
-	about:SetText("花咕朵输出助手 " .. versionText() .. " · 只推荐、不代打。\n"
-		.. "语音为构建期合成的技能名口播；音色命名是风格原型，不使用/克隆暴雪 NPC 或演员声音。")
+	about:SetText("花咕朵输出助手 " .. versionText() .. " · 只推荐、不代打。")
 	about:SetTextColor(cv(C.textMid))
 	cy = cy - 44
 	y = endCard(card, cy, y)
@@ -1241,7 +1009,7 @@ end
 
 local function buildPage1(pg)
 	local y = 0
-	local card, cy = beginCard(pg, y, "置顶项（默认 10 个高频项）")
+	local card, cy = beginCard(pg, y, "置顶项（默认 8 个高频项）")
 	local p = pins()
 	if #p == 0 then
 		local empty = card:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
@@ -1249,7 +1017,7 @@ local function buildPage1(pg)
 		empty:SetPoint("TOPLEFT", card, "TOPLEFT", 14, cy + 2)
 		empty:SetWidth(CARD_W - 28)
 		empty:SetWordWrap(true)
-		empty:SetText("还没有置顶项。点『添加置顶』从全部设置里挑，或点『恢复默认置顶』找回 10 个默认高频项。")
+		empty:SetText("还没有置顶项。点『添加置顶』从全部设置里挑，或点『恢复默认置顶』找回 8 个默认高频项。")
 		empty:SetTextColor(cv(C.textMid))
 		cy = cy - 30
 	end
@@ -1282,11 +1050,6 @@ local function buildPage1(pg)
 	cy = addInfo(1, card, cy, "专精", specName, "状态", "zhuangtai spec zt")
 	cy = addInfo(1, card, cy, "APL 方案", aplName, "状态", "apl")
 	cy = addInfo(1, card, cy, "插件启用", function() return gdb().enabled ~= false and "开" or "关" end, "状态", "qiyong enable")
-	cy = addInfo(1, card, cy, "朗读", function()
-		if gdb().ttsEnabled ~= true then return "关" end
-		local v = voiceMod()
-		return "开 · " .. tostring(voiceTitle(currentVoice())) .. (v and v.isInstalled and v.isInstalled(currentVoice()) and "" or " · 试听禁用")
-	end, "状态", "langdu tts")
 	cy = addInfo(1, card, cy, "一键驱散", function()
 		local on = gdb().dispelEnabled == true
 		if not isHealer() then return (on and "开" or "关") .. "（非治疗专精不生效）" end
@@ -1297,10 +1060,10 @@ local function buildPage1(pg)
 end
 
 -- ============================================================
--- §8 页面/导航/搜索
+-- §7 页面/导航/搜索
 -- ============================================================
 local pageBuilders = {
-	buildPage1, buildPage2, buildPage3, buildVoicePage, buildPage5, buildPage6,
+	buildPage1, buildPage2, buildPage3, buildPage4, buildPage5,
 }
 
 local function ensurePage(n)
@@ -1344,12 +1107,10 @@ local function applyScroll()
 end
 
 local function switchPage(n)
-	if n < 1 or n > 6 then n = 1 end
-	--[F7: 下拉锚在音色按钮上, 切页后按钮被隐藏/换页, 必须强制收起, 否则悬空]
-	closeVoiceMenu()
+	if n < 1 or n > 5 then n = 1 end
 	--[F6: 切页销毁旧页控件(只保留目标页), 不在 scroll 下堆积隐藏帧;
 	-- 目标页已存在则复用, 未访问过的页按静态索引+行构建]
-	for i = 1, 6 do
+	for i = 1, 5 do
 		if i ~= n then destroyPage(i) end
 	end
 	curPage = n
@@ -1475,7 +1236,7 @@ function S6.openCatalog()
 end
 
 -- ============================================================
--- §9 置顶 API
+-- §8 置顶 API
 -- ============================================================
 function S6.pins()
 	local out = {}
@@ -1529,7 +1290,7 @@ function S6.renamePin(kind, id, label)
 end
 
 -- ============================================================
--- §10 重置（分区/全量）
+-- §9 重置（分区/全量）
 -- ============================================================
 --[P3-03: 新面板"恢复全部默认"= 全部可见设置(有 spage 且未显式 reset=false);
 -- 经典面板"恢复默认设置"= 注册表 reset 标记的 30 个用户设置键. 两者口径不同,
@@ -1645,7 +1406,7 @@ function S6.resetAll()
 end
 
 -- ============================================================
--- §11 对话框（二次确认 / 导入导出 / 分区选择）
+-- §10 对话框（二次确认 / 导入导出 / 分区选择）
 -- ============================================================
 function S6.showDialog(title, msg, opts)
 	opts = opts or {}
@@ -1706,7 +1467,7 @@ function S6.showDialog(title, msg, opts)
 	return dlg
 end
 
--- 分区重置选择器：六个页各一个按钮（只重置该页键集）
+-- 分区重置选择器：五个页各一个按钮（只重置该页键集）
 local chooser
 function S6.resetChooser()
 	if not chooser then
@@ -1740,19 +1501,7 @@ function S6.resetChooser()
 end
 
 -- ============================================================
--- §12 试听
--- ============================================================
-function S6.previewCurrent()
-	local v = voiceMod()
-	if not v then return false, "语音模块未加载" end
-	local ok, info = v.preview()
-	if not ok then print("花咕朵[朗读] 试听未播放: " .. tostring(info)) end
-	refreshVoiceRow()
-	return ok, info
-end
-
--- ============================================================
--- §13 刷新与重建
+-- §11 刷新与重建
 -- ============================================================
 local function refreshList(list)
 	for _, info in ipairs(list) do
@@ -1810,8 +1559,6 @@ end
 function S6.rebuild(page)
 	if not root then return end
 	page = page or curPage
-	--[重建会换掉旧控件: 语音下拉锚在音色按钮上, 先收起, 避免浮在已销毁的锚点旁]
-	closeVoiceMenu()
 	destroyPage(page)
 	local pg = ensurePage(page)
 	addStaticPage(page)
@@ -1827,13 +1574,6 @@ function S6.set(key, v)
 	local nv = clampFor(key, v)
 	if nv == nil then return false end
 	local d = gdb()
-	if key == "ttsVoice" then
-		local vm = voiceMod()
-		if vm and vm.isInstalled and not vm.isInstalled(nv) then
-			print("花咕朵[朗读] 音色位未安装，拒绝切换: " .. tostring(nv))
-			return false
-		end
-	end
 	d[key] = nv
 	local fx = EFFECT[key]
 	if fx then pcall(fx, nv) end
@@ -1842,7 +1582,7 @@ function S6.set(key, v)
 end
 
 -- ============================================================
--- §14 根面板
+-- §12 根面板
 -- ============================================================
 local function buildTipFrame()
 	tipFrame = CreateFrame("Frame", nil, UIParent)
@@ -2021,9 +1761,9 @@ local function buildRoot()
 	thumb:SetSize(8, 24)
 	thumb:SetTexture(cv(C.accent, 0.8))
 	sbar:SetThumbTexture(thumb)
-	--[F3: 之前只登记 pageBars[1], 2~6 页 applyScroll 找不到滚动条 → 范围恒为 0,
-	-- 拖到底也到不了底部; 六页共用同一根 sbar, 每页切换时只换范围]
-	for i = 1, 6 do pageBars[i] = sbar end
+	--[F3: 之前只登记 pageBars[1], 2~5 页 applyScroll 找不到滚动条 → 范围恒为 0,
+	-- 拖到底也到不了底部; 五页共用同一根 sbar, 每页切换时只换范围]
+	for i = 1, 5 do pageBars[i] = sbar end
 	sbar:SetScript("OnValueChanged", function(_, v)
 		if scroll.SetVerticalScroll then scroll:SetVerticalScroll(v) end
 	end)
@@ -2035,7 +1775,6 @@ local function buildRoot()
 	end
 	root:SetScript("OnKeyDown", function(_, key)
 		if key == "ESCAPE" then
-			if S6.voiceMenuOpen() then closeVoiceMenu() return end
 			if resultsBox and resultsBox:IsShown() then resultsBox:Hide() return end
 			S6.close()
 		elseif key == "DOWN" then
@@ -2045,51 +1784,31 @@ local function buildRoot()
 		elseif key == "HOME" then
 			switchPage(1)
 		elseif key == "END" then
-			switchPage(6)
+			switchPage(5)
 		end
 	end)
 	root:HookScript("OnHide", function()
-		closeVoiceMenu()
 		if resultsBox then resultsBox:Hide() end
-		local v = voiceMod()
-		if v and v.stopPreview then v.stopPreview() end
-		if v and v.stopPreviewAll then v.stopPreviewAll() end
 	end)
 	root:HookScript("OnShow", function()
 		applyFit()
 		S6.refresh()
-		refreshVoiceRow()
 	end)
 	-- 自适应：4K/低分辨率都不溢出（每次打开重算，UI 缩放改过也能跟上）
 	applyFit()
 	root:SetPoint("CENTER", UIParent, "CENTER", 0, 0)
 end
 
--- 语音下拉的锚点依赖字体按钮；页面重建后按钮换新，菜单要在打开时重挂
-local function syncVoiceMenuOwner()
-	if voiceMenu and voiceMenu:IsShown() and voiceBtn then
-		voiceMenu:ClearAllPoints()
-		voiceMenu:SetPoint("TOPLEFT", voiceBtn, "BOTTOMLEFT", 0, -2)
-	end
-end
-S6.syncVoiceMenuOwner = syncVoiceMenuOwner
-
 function S6.open(page)
 	if not root then buildRoot() end
 	applyFit()
 	root:Show()
 	switchPage(tonumber(page) or curPage)
-	syncVoiceMenuOwner()
 end
 
 function S6.close()
-	--[F7: 关闭面板强制收起下拉; 不能只依赖 OnHide 钩子(钩子在不同客户端/测试桩上时机不一)]
-	closeVoiceMenu()
 	if resultsBox then resultsBox:Hide() end
 	if root then root:Hide() end
-	local v = voiceMod()
-	if v and v.stopPreview then v.stopPreview() end
-	if v and v.stopPreviewAll then v.stopPreviewAll() end
 end
 
 function S6.toggle()
@@ -2111,14 +1830,13 @@ function S6.state()
 	return {
 		shown = root ~= nil and root:IsShown(),
 		page = curPage,
-		pages = 6,
+		pages = 5,
 		built = { pageFrames[1] ~= nil, pageFrames[2] ~= nil, pageFrames[3] ~= nil,
-			pageFrames[4] ~= nil, pageFrames[5] ~= nil, pageFrames[6] ~= nil },
+			pageFrames[4] ~= nil, pageFrames[5] ~= nil },
 		rows = rowCount,
 		pins = #pins(),
 		editMode = editMode,
 		highlight = highlightKey,
-		voiceMenu = S6.voiceMenuOpen(),
 		searchCounts = counts,
 		searchTotal = #SEARCH,
 		searchDup = dup,
@@ -2131,11 +1849,11 @@ function S6.state()
 end
 
 -- ============================================================
--- §15 覆盖旧入口：showPage 1..4 → 新页（5/6 直通）
+-- §13 覆盖旧入口：showPage 1..4 → 新页（5 直通）
 -- ============================================================
 function UI.showPage(i)
 	i = tonumber(i)
-	if i and i >= 5 and i <= 6 then return S6.open(i) end
+	if i and i == 5 then return S6.open(i) end
 	local n = (i and LEGACY_TO_NEW[i]) or 1
 	return S6.open(n)
 end
