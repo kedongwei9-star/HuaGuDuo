@@ -25,8 +25,6 @@ Data\Mechanism.lua
 Data\BurstPolicy.lua
 # 2026-12-30 版本隔离 A01: 治疗技能表按 flavor 分键, 加载期登记(本端沿用泰坦表, 行为不变)
 Data\HealSpells.lua
-# 2026-12-29 技能朗读: 技能名→音频哈希查表(由 tools/gen_voice.py 生成, 生成物勿手改)
-Data\VoiceIndex.lua
 APL\HGD_APLUtil.lua
 APL\HGD_HealerCore.lua
 
@@ -79,7 +77,5 @@ Core\HudData.lua
 # 2026-12-30 M6 阶段1: HUD 统一调度层(模块注册/P0-P3/密度/场景/临时提示/性能账本)
 UI\HudManager.lua
 UI\UI.lua
-# 2026-12-29 技能朗读播放器(随包音频, 只 PlaySoundFile, 不碰受保护函数)
-UI\Voice.lua
-# 2026-12-30 六页设置面板(feat/settings-6page): 新面板默认入口, 依赖 UI/UI.lua 的注册表与 UI/Voice.lua 的音频目录
+# 2026-12-30 六页设置面板(feat/settings-6page): 新面板默认入口, 依赖 UI/UI.lua 的注册表与配色表
 UI\Settings6.lua
