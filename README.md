@@ -38,7 +38,7 @@
 
 | 命令 | 作用 |
 | --- | --- |
-| `/hgd`、`/ly` | 打开配置面板 |
+| `/hgd`、`/ly` | 打开设置面板（六页；`/hgd classic` 打开保留一版的经典四页签面板） |
 | `/hgd help` | 打印全部子命令 |
 | `/hgd diag` / `detect` / `data` / `status` / `rec` / `mech` / `cd` | 专精诊断、施放对比、数据诊断、实时状态、推荐刷新记录、机制诊断、冷却圈判定 |
 | `/hgd test`、`/hgd test w` | 查看 APL 状态、监控推荐 10 秒 |
@@ -52,7 +52,10 @@
 
 ## 配置与存档
 
-- 配置面板分四个标签：**基本 / 显示 / 输出 / 治疗**。
+- 设置面板默认六页：**常用 / 循环与推荐 / HUD 显示 / 语音播报 / 治疗与驱散 / 高级与诊断**，
+  左导航 + 可滚动内容，顶部支持中文 / 英文 / 拼音首字母搜索；常用页为可增删改的置顶项（默认 10 个）。
+- 经典四页签面板（基本 / 显示 / 输出 / 治疗）保留一版：高级与诊断页的「经典设置入口」或 `/hgd classic`，
+  两套界面共用同一份设置键注册表、存档与即时生效出口。
 - 存档变量：`HuaGuDuoDB`（SavedVariables）。
 - 面板上的设置可用 `/hgd export` 导出成字符串、`/hgd import <串>` 导入。
 - 外部 APL 方案通过 `/hgd apl` 命令组管理，格式契约见 [contracts/apl_schema.md](contracts/apl_schema.md)。
@@ -74,7 +77,7 @@
 | `Data\` | `BossLibrary.lua`（首领时间轴）、`BurstPolicy.lua` / `Mechanism.lua`（爆发与机制判定），均为纯数据/只读判定 |
 | `APL\` | `APL_Loader.lua` / `APL_Importer.lua` / `APL_ImportDecode.lua` 三个入口 + 按客户端分池的专精循环数据 |
 | `APL\titan\` `APL\mop\` `APL\tbc\` `APL\vanilla\` | 四端各自的 `APL_<职业><专精>.lua`（一专精一文件，装载器只挂本端那一池） |
-| `UI\` | `UI.lua` 主面板与设置页、`HudManager.lua` HUD 调度层（唯一宿主）、`Voice.lua` 技能朗读播放器 |
+| `UI\` | `Settings6.lua` 六页设置面板（默认）、`UI.lua` 主面板与经典设置页、`HudManager.lua` HUD 调度层（唯一宿主）、`Voice.lua` 技能朗读播放器 |
 | `Media\` | 面板与 HUD 贴图（九宫格窗框、蚀刻边框、徽记、图标 logo） |
 | `Libs\` | 内嵌第三方库（LibStub） |
 | `contracts\` | 引擎 / UI / APL / 遥测接口契约 |

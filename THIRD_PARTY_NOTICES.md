@@ -35,7 +35,7 @@ Public Domain 与 GPL-3.0 兼容，可随本仓库再分发。
 | --- | --- | --- |
 | 语音文件 | **4,851** 个 mp3（539 个技能名 × 3 音色 × 3 音量档） | `find Media/Voice -name '*.mp3' \| wc -l`；`python3 tools/check_voice.py` |
 | 音频总量 | 7.31 MB（红线 8 MB） | `du -sb Media/Voice`；`docs/qa/voice_manifest.txt` |
-| 音色 | 3 档：`female_calm` 女声沉稳 / `female_bright` 女声明亮 / `male_calm` 男声沉稳 | `Data/VoiceIndex.lua` 的 `voices`（生成物，运行期唯一来源） |
+| 音色 | 3 档已安装：`female_calm` 女声沉稳 / `female_bright` 女声明亮 / `male_calm` 男声沉稳；另有 3 个"音色位"只有元数据（未安装，无音频） | `Data/VoiceIndex.lua` 的 `voices`（生成物，运行期唯一来源；`installed=false` 即未安装） |
 | 音量 | 3 档：`low` −9 dB / `mid` −3 dB / `high` 0 dB | `Data/VoiceIndex.lua` 的 `volumes`；`docs/qa/voice_manifest.txt` |
 | 编码 | mp3 单声道 16000 Hz 8 kbps（去首尾静音） | `tools/gen_voice.py` 的 ffmpeg 参数 |
 
@@ -52,6 +52,9 @@ Public Domain 与 GPL-3.0 兼容，可随本仓库再分发。
 ### 3.3 授权与来源记录
 
 - **语音内容来源**：由上述离线 TTS 管线从**仓库内 APL 技能名文本**合成，不含任何第三方录音素材。
+- **未安装音色位**：`alliance_king` / `horde_war_song` / `neutral_time` 只有元数据（`installed=false`），
+  本包不带音频、不伪造音频；设置页显式标"未安装"并禁用试听，绝不静默回落基础音色。
+  可选音色包清单与授权边界见 `docs/qa/voice-packs.md`（不使用/克隆暴雪 NPC 或演员声音）。
 - **生成工具**：`espeak-ng` 与 `ffmpeg` 只在构建机使用，**不随包分发**（`tools/` 不进安装包）。
 - **许可结论**：`espeak-ng` 及其语音数据的许可证文本、以及"合成音频的再分发授权"结论，
   **仓库内没有留档记录 → 来源记录待补**。在补齐前，本仓库不对这批 mp3 主张任何第三方许可证条款，

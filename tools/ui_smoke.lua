@@ -2225,12 +2225,15 @@ end
 
 if SET11 and ui11 then
 	-- 11.1 键集: 导出 vs 恢复默认必须同一套(含 8 个此前漏掉的键), 注册表覆盖全部活键
-	local exportKeys, resetKeys, resetExtra = {}, {}, {}
+	local exportKeys, resetKeys, resetExtra, resetInternal = {}, {}, {}, {}
 	for _, e in ipairs(SET11.keys) do
 		if e.export then exportKeys[#exportKeys + 1] = e.key end
 		if e.reset then
 			if e.kind == "map" then resetExtra[#resetExtra + 1] = e.key
-			else resetKeys[#resetKeys + 1] = e.key end
+			elseif e.group == "setting" then resetKeys[#resetKeys + 1] = e.key
+			--[2026-12-30 六页设置面板: 性能档是内部键(不进设置串), 但"恢复全部默认"要复位它,
+			-- 所以单独记一份内部重置项, 不参与"导出键集 == 用户重置键集"这条断言]
+			else resetInternal[#resetInternal + 1] = e.key end
 		end
 	end
 	local function sameSet(a, b)
@@ -2247,6 +2250,8 @@ if SET11 and ui11 then
 	ok(same, "11.1: 导出键集 == 恢复默认键集(" .. #exportKeys .. " 项)" .. (same and "" or (": " .. tostring(why))))
 	ok(#resetExtra == 1 and resetExtra[1] == "hideAutoAttack",
 		"11.1: 非标量表只有 hideAutoAttack 属额外重置项(实际 " .. table.concat(resetExtra, ",") .. ")")
+	ok(#resetInternal == 1 and resetInternal[1] == "perfTier",
+		"11.1: 内部重置项只有性能档 perfTier(实际 " .. table.concat(resetInternal, ",") .. ")")
 	local function hasKey(list, k)
 		for _, v in ipairs(list) do if v == k then return true end end
 		return false
@@ -2330,18 +2335,20 @@ if SET11 and ui11 then
 	local identity = true
 	for i = 1, 4 do if not ui11.pageMap or ui11.pageMap[i] ~= i then identity = false end end
 	ok(identity, "11.2: PAGE_MAP 为恒等映射(公开页号==内部帧下标)")
+	ok(type(ui11.showPageClassic) == "function" and ui11.showPage ~= ui11.showPageClassic,
+		"11.2: 经典面板页签独立为 showPageClassic, 公开 showPage 改为六页调度")
 	local pageOk, pageErr = pcall(function()
 		for i = 1, 4 do
-			ui11.showPage(i)
+			ui11.showPageClassic(i)
 			for k = 1, 4 do
 				if (k == i) ~= ui11.pages[k]:IsShown() then
 					error("showPage(" .. i .. ") 后页帧 " .. k .. " 显示态不符")
 				end
 			end
 		end
-		ui11.showPage(99)
+		ui11.showPageClassic(99)
 	end)
-	ok(pageOk, "11.2: showPage(1..4) 每次只显示对应页帧, 非法页号回落基本页" ..
+	ok(pageOk, "11.2: showPageClassic(1..4) 每次只显示对应页帧, 非法页号回落基本页" ..
 		(pageOk and "" or (": " .. tostring(pageErr))))
 	ok(ui11.pages[1]:IsShown(), "11.2: 非法页号(99) 回落到基本页")
 	if slashFn then
@@ -2492,6 +2499,190 @@ if SET11 and ui11 then
 		"11.6: package.py --verify 按同一命名规则查清单(候选包可直接校验)")
 	ok(pkgSrc:find("--label candidate", 1, true) ~= nil,
 		"11.6: 用法注释记录候选包 = --label candidate(同时产出 zip 与 -SHA256SUMS.txt)")
+end
+
+
+-- ============================================================
+-- §12 六页设置面板（feat/settings-6page）：导航/搜索/置顶/分区重置/映射/语音
+-- ============================================================
+local S12 = _G.HuaGuDuo and _G.HuaGuDuo.Settings6
+ok(type(S12) == "table", "12.0: HuaGuDuo.Settings6 已导出")
+if S12 and SET11 and ui11 then
+	local gdb12 = _G.HuaGuDuoDB
+	local V12 = _G.HuaGuDuo.Voice
+
+	-- 12.1 六页可切换/构建
+	S12.open(1)
+	local st12 = S12.state()
+	ok(st12.shown == true and st12.pages == 6, "12.1: 面板可打开且声明 6 页")
+	for n = 1, 6 do
+		S12.open(n)
+		local s2 = S12.state()
+		ok(s2.page == n and s2.built[n] == true, "12.1: 第 " .. n .. " 页可切换并构建")
+	end
+	ok(S12.state().searchTotal >= 40, "12.1: 可搜索行/操作 ≥40(实际 " .. S12.state().searchTotal .. ")")
+	local counts12 = S12.state().searchCounts
+	local minPage = true
+	for i = 1, 6 do if (counts12[i] or 0) < 3 then minPage = false end end
+	ok(minPage, "12.1: 每页至少 3 个可搜索项/操作")
+
+	-- 12.2 旧 showPage(1..4) → 新页 {1,3,2,5}，不错位
+	local MAP12 = { 1, 3, 2, 5 }
+	local mapOk = true
+	for old = 1, 4 do
+		ui11.showPage(old)
+		if S12.state().page ~= MAP12[old] then mapOk = false end
+	end
+	ok(mapOk, "12.2: showPage(1..4) 映射到新页 {1,3,2,5}(不错位)")
+	ui11.showPage(2)
+	ok(S12.state().page ~= 2, "12.2 负向: 旧页2 不再落到新页2(显示页已归 HUD 页)")
+	ui11.showPage(6)
+	ok(S12.state().page == 6, "12.2: showPage(6) 直达高级与诊断页")
+	local classicOk = pcall(function() ui11.showPageClassic(2) end)
+	ok(classicOk and ui11.pages[2]:IsShown(), "12.2: 经典面板页签仍按 1..4 独立工作")
+
+	-- 12.3 搜索：中文/英文/拼音首字母 + 跳转高亮
+	local function hasKey12(list, key)
+		for _, e in ipairs(list) do if e.key == key then return true end end
+		return false
+	end
+	ok(hasKey12(S12.search("qiyong"), "enabled"), "12.3: 拼音首字母 qiyong 命中启用")
+	ok(hasKey12(S12.search("启用"), "enabled"), "12.3: 中文搜索命中启用")
+	ok(#S12.search("hud") > 0, "12.3: 英文/缩写 hud 命中 HUD 项")
+	S12.search("yincang")
+	S12.jump(3, "hideHud")
+	ok(S12.state().page == 3 and S12.state().highlight == "hideHud", "12.3: 搜索结果跳转到所属页并高亮目标行")
+
+	-- 12.4 置顶：默认 10 项 / 增删改 / 空状态引导
+	S12.resetPage(1)
+	ok(S12.state().pins == 10, "12.4: 默认置顶 10 项")
+	ok(S12.addPin("key", "scale") == true and S12.state().pins == 11, "12.4: 可添加置顶")
+	ok(S12.addPin("key", "scale") == false and S12.state().pins == 11, "12.4: 重复添加被拒")
+	S12.movePin("key", "scale", -1)
+	local pinList12 = S12.pins()
+	ok(pinList12[#pinList12 - 1] and pinList12[#pinList12 - 1].id == "scale", "12.4: 置顶可重排(上移一位)")
+	ok(S12.removePin("key", "scale") and S12.state().pins == 10, "12.4: 可移除置顶")
+	for _, p in ipairs(S12.pins()) do S12.removePin(p.kind, p.id) end
+	ok(S12.state().pins == 0, "12.4: 置顶可清空(空状态有引导文案)")
+	S12.resetPage(1)
+	ok(S12.state().pins == 10, "12.4: 重置常用页恢复默认置顶")
+
+	-- 12.5 分区重置：按注册表 spage 逐键执行，不误伤其它页
+	local seed = { scale = 2.0, showCD = false, hudAlpha = 0.5,
+		ttsEnabled = true, ttsVoice = "male_calm", healThreshold_flash = 33,
+		autoRacial = false, perfTier = "economy", throttleInterval = 0.06 }
+	for k, v in pairs(seed) do gdb12[k] = v end
+	local function pageKeys12(n)
+		local out = {}
+		for _, e in ipairs(SET11.keys) do
+			if e.spage == n and e.reset ~= false then out[#out + 1] = e.key end
+		end
+		table.sort(out)
+		return out
+	end
+	local done12 = S12.resetPage(3)
+	table.sort(done12)
+	local want12 = pageKeys12(3)
+	local sameKeys12 = (#done12 == #want12)
+	if sameKeys12 then
+		for i = 1, #want12 do if done12[i] ~= want12[i] then sameKeys12 = false end end
+	end
+	ok(sameKeys12, string.format("12.5: 分区重置按注册表 spage=3 逐键执行(实际 %d / 期望 %d)", #done12, #want12))
+	ok(gdb12.ttsEnabled == true and gdb12.healThreshold_flash == 33 and gdb12.autoRacial == false
+		and gdb12.ttsVoice == "male_calm",
+		"12.5 负向: 重置 HUD 页不误伤语音/治疗/循环页")
+	ok(gdb12.scale == 1 and gdb12.showCD == true and gdb12.hudAlpha == 1, "12.5: HUD 页键已恢复默认并即时生效")
+
+	-- 12.6 全量重置（UI 按钮有二次确认；这里直测重置体）
+	gdb12.ttsEnabled, gdb12.scale, gdb12.dispelEnabled = true, 2.5, true
+	local allDone12 = S12.resetAll()
+	ok(#allDone12 > 20, "12.6: 全量恢复默认覆盖设置键(实际 " .. #allDone12 .. " 项)")
+	ok(gdb12.ttsEnabled == false and gdb12.scale == 1 and gdb12.dispelEnabled == false, "12.6: 全量恢复默认即时生效")
+	ok(S12.state().pins == 10, "12.6: 全量恢复默认同时恢复默认置顶")
+	ok(gdb12.perfTier == "full" and gdb12.throttleInterval == 0,
+		"12.6: 性能档与求值节流同步恢复默认(默认每帧, 与旧版一致)")
+	S12.set("perfTier", "economy")
+	ok(gdb12.throttleInterval == 0.06, "12.6: 性能档=省电 → 60ms 求值节流")
+	S12.set("perfTier", "full")
+	ok(gdb12.throttleInterval == 0, "12.6: 性能档=流畅 → 每帧求值")
+	S12.set("hudAlpha", 0.5)
+	ok(_G.HuaGuDuo.UI.hudFade.state().userAlpha == 0.5, "12.6: HUD 透明度即时生效(渐隐仍按 0/1 目标)")
+	S12.set("hudAlpha", 1.0)
+	-- 12.6b 战斗中隐藏（默认关；开启后进战隐藏、脱战恢复）
+	local hm12 = _G.HuaGuDuo.HudManager
+	gdb12.hideInCombat = true
+	local origCombat12 = _G.InCombatLockdown
+	_G.InCombatLockdown = function() return true end
+	_G.HuaGuDuo.UI.applyHudVisibility()
+	ok(hm12 and hm12.hudShown() == false, "12.6b: 战斗中隐藏开关进战生效")
+	_G.InCombatLockdown = origCombat12
+	_G.HuaGuDuo.UI.applyHudVisibility()
+	ok(hm12 and hm12.hudShown() == true, "12.6b: 脱战恢复显示")
+	gdb12.hideInCombat = false
+	_G.HuaGuDuo.UI.applyHudVisibility()
+
+	-- 12.7 语音：6 音色位 / 分组 / 未安装禁用 / 试听与停止
+	local vst12 = V12.state()
+	ok(#vst12.voices == 6 and #vst12.installedVoices == 3 and #vst12.uninstalledVoices == 3,
+		"12.7: 6 个音色位(3 已安装 / 3 未安装)")
+	ok(#vst12.groups == 6 and vst12.groupLabel.female and vst12.groupLabel.enemy,
+		"12.7: 下拉分组含 基础男女/联盟/部落/中立/敌对")
+	S12.open(4)
+	ok(S12.toggleVoiceMenu() == true and S12.voiceMenuOpen() == true, "12.7: 语音下拉可展开")
+	S12.toggleVoiceMenu()
+	ok(S12.voiceMenuOpen() == false, "12.7: 再点收起")
+	local before12 = gdb12.ttsVoice
+	ok(S12.set("ttsVoice", "alliance_king") == false and gdb12.ttsVoice == before12,
+		"12.7 负向: 未安装音色位不可选")
+
+	local realPlay12, realTime12 = _G.PlaySoundFile, GetTime
+	local paths12 = {}
+	_G.PlaySoundFile = function(p) paths12[#paths12 + 1] = tostring(p) return true end
+	local okU12, whyU12 = V12.preview(nil, "alliance_king", "mid")
+	ok(okU12 == false and #paths12 == 0 and tostring(whyU12):find("未安装", 1, true) ~= nil,
+		"12.7 负向: 未安装音色试听被拒且零播放(无静默回落)")
+	gdb12.ttsVoice = "horde_war_song"
+	local bad0 = V12.stats.badPreset or 0
+	paths12 = {}
+	local okP12 = V12.play("冲锋")
+	ok(okP12 == false and (V12.stats.badPreset or 0) == bad0 + 1 and #paths12 == 0,
+		"12.7 负向: 存档含未安装音色时播放显式失败(不换用其它音色)")
+	gdb12.ttsVoice = "female_calm"
+	ok(V12.preview(nil, "female_calm", "mid") == true, "12.7: 已安装音色试听可播放")
+	ok(V12.previewAll() == 3, "12.7: 试听全部只排已安装的 3 个音色")
+	local t12 = 9000
+	GetTime = function() return t12 end
+	t12 = t12 + 1
+	V12.previewAllTick()
+	ok(V12.state().previewing == true, "12.7: 试听全部逐个播放(第 1 个已开始)")
+	V12.stopAll()
+	ok(V12.state().previewing == false, "12.7: 停止关闭试听")
+	GetTime = realTime12
+	_G.PlaySoundFile = realPlay12
+	V12.preview(nil, "female_calm", "mid")
+	S12.close()
+	ok(V12.state().previewing == false, "12.7: 面板关闭立即停试听")
+
+	-- 12.8 经典入口 / 默认新面板
+	ok(S12.state().classicEntry == true and type(ui11.showPageClassic) == "function", "12.8: 经典设置入口保留")
+	if slashFn then
+		slashFn("")
+		ok(_G.HuaGuDuoSettings6 ~= nil and _G.HuaGuDuoSettings6:IsShown(), "12.8: /hgd 默认打开六页面板")
+		slashFn("classic")
+		ok(_G.HuaGuDuoConfig ~= nil and _G.HuaGuDuoConfig:IsShown(), "12.8: /hgd classic 打开经典面板(保留一版)")
+		S12.close()
+	end
+
+	-- 12.9 注册表 spage 覆盖 + 旧键未改
+	local spageN = 0
+	for _, e in ipairs(SET11.keys) do if e.spage then spageN = spageN + 1 end end
+	ok(spageN >= 36, "12.9: 注册表 spage 标注 " .. spageN .. " 个键(分区重置唯一清单)")
+	ok(gdb12.enabled ~= nil and SET11.fields and SET11.fields.ui == "map"
+		and SET11.fields.hudAlpha == "num" and SET11.fields.perfTier == "enum",
+		"12.9: 新增键只加不改(ui/hudAlpha/perfTier 已登记)")
+	for _, oldKey in ipairs({ "enabled", "keybind", "scale", "ttsVoice", "dispelEnabled", "hudCorner", "x", "y" }) do
+		ok(SET11.fields[oldKey] ~= nil, "12.9: 旧键仍在注册表 " .. oldKey)
+	end
 end
 
 print(string.format("结果: %d 通过, %d 失败", pass, fail))
