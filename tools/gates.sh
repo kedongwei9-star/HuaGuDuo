@@ -195,6 +195,13 @@ for f in "$OUT"/ui-*.txt; do
 done
 echo "  A04 门控与 A06 文档读数: 见第 9 组 ui_smoke §13（无 FAIL 即通过）" | tee -a "$OUT/isolation.txt"
 
+echo "== 13) 语音/朗读下线校验 + 负向对照 ==" | tee "$OUT/voice.txt"
+# 正向: 音频/语音模块/TOC/注册表全零 + 面板五页; 负向: 故意加回音频/TOC 行/Voice 引用/tts 键, 必须失败
+python3 tools/check_audio_removed.py 2>&1 | tee -a "$OUT/voice.txt"
+[ "${PIPESTATUS[0]}" -eq 0 ] || rc_all=1
+python3 tools/check_audio_removed.py --negative all 2>&1 | tee -a "$OUT/voice.txt"
+[ "${PIPESTATUS[0]}" -eq 0 ] || rc_all=1
+
 {
   echo "总体 rc=$rc_all"
   [ "$na_count" -gt 0 ] && echo "显式 N/A 组数=$na_count（N/A-未构建，不计为通过）"

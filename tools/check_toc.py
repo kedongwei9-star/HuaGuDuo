@@ -36,6 +36,11 @@ REQUIRED_KEYS = ['Interface', 'Title', 'Notes', 'Author', 'Version',
                  'SavedVariables', 'IconTexture', 'OptionalDeps']
 ENTRY_RE = re.compile(r'^APL\\(titan|mop|tbc|vanilla)\\', re.I)
 VERSION_RE = re.compile(r'^\d+(\.\d+)+$')
+# [2026-12-31 语音/朗读下线] 随包音频与语音模块已整体移除：运行目录里出现下列任何形态都判失败
+#   · 音频文件（.mp3/.ogg/.wav）：语音功能的随包素材，主包不再分发任何音频；
+#   · TOC 行或 .lua 源码里的语音模块引用（Data\VoiceIndex.lua / UI\Voice.lua / HuaGuDuo.Voice）。
+AUDIO_RE = re.compile(r'\.(mp3|ogg|wav)$', re.I)
+VOICE_TOKEN_RE = re.compile(r'(VoiceIndex|UI[\\/]Voice\.lua|Media[\\/]Voice|HuaGuDuo\.Voice\b)', re.I)
 
 errors = []
 notes = []
@@ -246,19 +251,38 @@ def check(root, quiet=False):
     # ---- 一一对应（只针对可加载的 .lua；贴图/Libs 内的 LICENSE 属素材，由路径引用，不进 TOC）
     runtime_lua = {e for e in runtime if e.lower().endswith('.lua')}
     runtime_asset = runtime - runtime_lua
-    # ---- 素材目录卫生（2026-12-29 技能朗读 / 去主题）：
-    #   Media/Voice 只允许 .mp3（口播音频），Media 下不允许出现 .txt/.md/.json 等非素材；
-    #   同时不得出现文件名带 skin/theme 的主题/皮肤专用资源（主题系统已下架）。
+    # ---- 素材目录卫生（2026-12-31 语音/朗读下线）：
+    #   随包音频（Media/Voice 下约 4851 个 mp3）与语音索引/播放器已整体删除，主包不再分发音频；
+    #   运行目录内出现 .mp3/.ogg/.wav 一律判失败（语音残留）。
+    #   Media 下只允许贴图/字体；不得出现文件名带 skin/theme 的主题/皮肤专用资源（主题系统已下架）。
     for rel in sorted(runtime_asset):
         low = rel.lower().replace(chr(92), '/')
-        if low.startswith('media/voice/'):
-            if not low.endswith('.mp3'):
-                err('Media/Voice 下只允许 .mp3 音频: %s' % rel)
+        if AUDIO_RE.search(low):
+            err('运行目录内出现音频文件（语音功能已移除）: %s' % rel)
         elif low.startswith('media/'):
             if not (low.endswith('.tga') or low.endswith('.blp') or low.endswith('.ttf')):
                 err('Media 下出现非素材文件: %s' % rel)
-        if ('skin' in low or 'theme' in low) and not low.startswith(('libs/', 'media/voice/')):
+        if ('skin' in low or 'theme' in low) and not low.startswith('libs/'):
             err('出现主题/皮肤专用资源文件: %s' % rel)
+
+    # ---- 语音模块引用卫生（负向对照的落点）：
+    #   给任何一个 TOC 加回一行音频/语音模块，或在业务源码里写回 HuaGuDuo.Voice，都必须失败。
+    for fn, entries in [(BASE_TOC, bentries)] + [(t[4], t[1]) for t in tocs.values()]:
+        for e in entries:
+            if VOICE_TOKEN_RE.search(e):
+                err('%s: 仍登记语音模块/音频（功能已移除）: %s' % (fn, e))
+    for rel in sorted(runtime_lua):
+        path = os.path.join(root, rel.replace('\\', os.sep))
+        try:
+            text = open(path, encoding='utf-8', errors='replace').read()
+        except OSError:
+            continue
+        for lineno, line in enumerate(text.split('\n'), 1):
+            if line.lstrip().startswith('--'):
+                continue
+            if VOICE_TOKEN_RE.search(line):
+                err('%s:%d: 仍引用语音模块（功能已移除）' % (rel.replace('\\', '/'), lineno))
+                break
 
     base_only = runtime_lua - set(bentries)
     if base_only:

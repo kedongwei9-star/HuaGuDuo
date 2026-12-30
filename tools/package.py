@@ -42,11 +42,10 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import check_toc  # noqa: E402  （同目录的 TOC 校验器，打包前必须过）
 
 ADDON_DIR = 'HuaGuDuo'
-# [2026-12-29 技能朗读] 随包音频白名单目录: 3 音色 × 3 音量 × N 个技能名的 mp3.
-# 硬约束: 只允许 .mp3(口播音频), 音频总量 ≤8MB, 整包 zip ≤12MB; 超限直接判失败.
-AUDIO_DIR = 'Media/Voice'
-AUDIO_SUFFIX = '.mp3'
-MAX_AUDIO_BYTES = 8 * 1024 * 1024
+# [2026-12-31 语音/朗读下线] 主包不再分发任何音频音频/语音模块: 出现即判失败(负向对照落点).
+# 原红线(音频 ≤8MB / 整包 ≤12MB)保留整包上限, 音频红线随功能一起删除.
+AUDIO_RE = re.compile(r'\.(mp3|ogg|wav)$', re.I)
+VOICE_FILE_RE = re.compile(r'(VoiceIndex\.lua$|UI/Voice\.lua$|Media/Voice/)', re.I)
 MAX_ZIP_BYTES = 12 * 1024 * 1024
 TOCS = ['HuaGuDuo.toc', 'HuaGuDuo_Vanilla.toc', 'HuaGuDuo_TBC.toc',
         'HuaGuDuo_Wrath.toc', 'HuaGuDuo_Mists.toc']
@@ -121,18 +120,15 @@ def collect(root):
 
 
 def audio_stats(root, files):
-    """随包音频统计 + 结构断言: 只允许 mp3、必须有文件、总量 ≤8MB。"""
+    """[2026-12-31 语音/朗读下线] 原先统计随包音频；现在改为"必须零音频"的反向断言。"""
     problems = []
-    audio = [r for r in files if r.startswith(AUDIO_DIR + '/')]
-    if not audio:
-        problems.append('随包音频缺失: %s/ 下没有任何 %s' % (AUDIO_DIR, AUDIO_SUFFIX))
-    bad = [r for r in audio if not r.lower().endswith(AUDIO_SUFFIX)]
-    if bad:
-        problems.append('%s 下出现非音频文件: %s' % (AUDIO_DIR, bad[:5]))
-    total = sum(os.path.getsize(os.path.join(root, r)) for r in audio)
-    if total > MAX_AUDIO_BYTES:
-        problems.append('音频总量 %.2fMB 超红线 8MB' % (total / 1048576.0))
-    return audio, total, problems
+    audio = [r for r in files if AUDIO_RE.search(r)]
+    if audio:
+        problems.append('主包不得再含随包音频（语音功能已移除）: %s' % audio[:5])
+    voice = [r for r in files if VOICE_FILE_RE.search(r)]
+    if voice:
+        problems.append('主包不得含语音索引/播放器: %s' % voice[:5])
+    return audio, 0, problems
 
 
 def build(root, out_dir, version, label, toc_check=True):
@@ -153,7 +149,7 @@ def build(root, out_dir, version, label, toc_check=True):
 
     audio, audio_bytes, audio_problems = audio_stats(root, files)
     if audio_problems:
-        print('随包音频校验失败：')
+        print('音频/语音残留校验失败：')
         for p in audio_problems:
             print('  - ' + p)
         return 1
@@ -203,8 +199,8 @@ def build(root, out_dir, version, label, toc_check=True):
     print('打包完成：%s' % zip_path)
     print('  版本 %s | 文件 %d | 原始 %d 字节 | zip %d 字节 | sha256 %s'
           % (version, len(files), total, os.path.getsize(zip_path), sha256_file(zip_path)))
-    print('  随包音频 %d 个 / %.2f MB（红线 8MB；整包红线 12MB，实际 %.2f MB）'
-          % (len(audio), audio_bytes / 1048576.0, os.path.getsize(zip_path) / 1048576.0))
+    print('  音频/语音模块 0 个（语音功能已移除；整包红线 12MB，实际 %.2f MB）'
+          % (os.path.getsize(zip_path) / 1048576.0,))
     print('  合规物 %s' % '/'.join([c for c in ROOT_COMPLIANCE if c in files]))
     print('  清单：%s-{SHA256SUMS,MD5SUMS,MANIFEST}.txt' % name)
     return verify(zip_path, out_dir)
@@ -273,16 +269,13 @@ def verify(zip_path, out_dir):
             problems.append('包内缺合规物: %s' % ROOT_COMPLIANCE[0])
         if any(rel.startswith('.git/') for rel in got):
             problems.append('包内出现 .git')
-        # [2026-12-29 技能朗读] 包内音频体积/后缀复算（解压后逐文件）
-        audio = {r: h for r, h in got.items() if r.startswith(AUDIO_DIR + '/')}
-        if not audio:
-            problems.append('包内缺随包音频: %s/' % AUDIO_DIR)
-        bad = [r for r in audio if not r.lower().endswith(AUDIO_SUFFIX)]
-        if bad:
-            problems.append('包内 %s 下出现非音频文件: %s' % (AUDIO_DIR, bad[:5]))
-        audio_bytes = sum(os.path.getsize(os.path.join(top, r)) for r in audio)
-        if audio_bytes > MAX_AUDIO_BYTES:
-            problems.append('包内音频总量 %.2fMB 超红线 8MB' % (audio_bytes / 1048576.0))
+        # [2026-12-31 语音/朗读下线] 包内必须零音频、零语音索引/播放器（解压后逐文件复算）
+        audio = {r: h for r, h in got.items() if AUDIO_RE.search(r)}
+        if audio:
+            problems.append('包内出现随包音频（语音功能已移除）: %s' % sorted(audio)[:5])
+        voice = [r for r in got if VOICE_FILE_RE.search(r)]
+        if voice:
+            problems.append('包内出现语音索引/播放器: %s' % voice[:5])
         if os.path.getsize(zip_path) > MAX_ZIP_BYTES:
             problems.append('整包 %.2fMB 超红线 12MB' % (os.path.getsize(zip_path) / 1048576.0))
     finally:
@@ -296,8 +289,7 @@ def verify(zip_path, out_dir):
     n_toc = len([r for r in want if '/' not in r and r.endswith('.toc')])
     print('  结构校验：顶层 %s/、%d 个 TOC、%d 个文件、无 docs/tools/contracts/.git、哈希逐条复算一致'
           % (ADDON_DIR, n_toc, len(want)))
-    print('  随包音频：%d 个 mp3，合计 %.2f MB（红线 8MB）'
-          % (len(audio), audio_bytes / 1048576.0))
+    print('  音频/语音模块：0 个（语音功能已移除）')
     return 0
 
 

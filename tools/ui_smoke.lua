@@ -668,8 +668,8 @@ if _G.HuaGuDuo and _G.HuaGuDuo.UI then
 	ok(type(ui.C) == "table", "UI 默认配色表存在")
 	ok(ui.skins == nil and ui.applySkin == nil and ui.skinWidgets == nil and ui.skinAdd == nil,
 		"主题/皮肤系统已移除(无 skins/applySkin/skinWidgets/skinAdd)")
-	ok(_G.HuaGuDuo.Voice ~= nil, "技能朗读模块已加载")
-	ok(_G.HuaGuDuo.VoiceIndex ~= nil, "朗读音频索引已加载")
+	ok(_G.HuaGuDuo.Voice == nil and _G.HuaGuDuo.VoiceIndex == nil,
+		"语音模块/音频索引已随功能移除(不再加载)")
 end
 
 -- ============================================================
@@ -708,21 +708,18 @@ if _G.HuaGuDuo.UI and type(_G.HuaGuDuo.UI.applyDefaults) == "function" then
 	ok(legacy.scale == 1.5 and legacy.lockPos == true, "清理残留不影响其它设置(scale/lockPos)")
 	ok(u.showName == nil and u.showBorder == nil, "applyDefaults 不再写入 showName/showBorder")
 	ok(u.hudCorner == "TOPLEFT", "applyDefaults 补角标默认角落=左上(避开 ElvUI 小地图热区)")
-	--[2026-12-29 新增设置项: hideHud / hudSideScale / 朗读四键]
+	--[2026-12-29 新增设置项: hideHud / hudSideScale]
 	ok(u.hideHud == false, "applyDefaults 补 hideHud 默认 false")
 	ok(u.hudSideScale == 0.75, "applyDefaults 补 hudSideScale 默认 0.75")
-	ok(u.ttsEnabled == false and u.ttsVoice == "female_calm" and u.ttsVolume == "mid" and u.ttsScope == "both",
-		"applyDefaults 补朗读默认值(关/女声沉稳/中/两者)")
+	ok(u.ttsEnabled == nil and u.ttsVoice == nil and u.ttsVolume == nil and u.ttsScope == nil,
+		"applyDefaults 不再写入朗读键(语音功能已移除)")
 	local keep = { hideHud = true, hudSideScale = 1.0, ttsEnabled = true, ttsVoice = "male_calm",
 		ttsVolume = "high", ttsScope = "next" }
 	apply(keep)
-	ok(keep.hideHud == true and keep.hudSideScale == 1.0 and keep.ttsEnabled == true
-		and keep.ttsVoice == "male_calm" and keep.ttsVolume == "high" and keep.ttsScope == "next",
-		"applyDefaults 保留用户已设的 hideHud/hudSideScale/tts*")
-	local badEnum = { ttsVoice = "nope", ttsVolume = "loud", ttsScope = "all" }
-	apply(badEnum)
-	ok(badEnum.ttsVoice == "female_calm" and badEnum.ttsVolume == "mid" and badEnum.ttsScope == "both",
-		"applyDefaults 非法朗读枚举值回落默认")
+	ok(keep.hideHud == true and keep.hudSideScale == 1.0,
+		"applyDefaults 保留用户已设的 hideHud/hudSideScale")
+	ok(keep.ttsEnabled == true and keep.ttsVoice == "male_calm" and keep.ttsVolume == "high"
+		and keep.ttsScope == "next", "旧存档朗读键原样忽略(不清理也不消费)")
 	local legacySkin = { skin = "gold", skinCustom = { accent = { 1, 0, 0, 1 } } }
 	apply(legacySkin)
 	ok(legacySkin.skin == nil and legacySkin.skinCustom == nil, "applyDefaults 清理旧皮肤键 skin/skinCustom")
@@ -742,7 +739,6 @@ if not seeded then
 	ok(gdb.hudCorner == "TOPLEFT", "加载后角标默认角落=左上")
 	ok(gdb.hideHud == false, "加载后默认值 hideHud = false(只影响信息带显示)")
 	ok(gdb.hudSideScale == 0.75, "加载后默认值 hudSideScale = 0.75")
-	ok(gdb.ttsEnabled == false and gdb.ttsScope == "both", "加载后朗读默认关闭/范围两者")
 	ok(gdb.skin == nil and gdb.skinCustom == nil, "加载后不写入 skin/skinCustom")
 end
 
@@ -763,7 +759,6 @@ if seeded then
 	ok(gdb.skin == nil and gdb.skinCustom == nil, "旧存档皮肤键 skin/skinCustom 已清理")
 	ok(gdb.hideHud == false, "旧档缺 hideHud 按 false 兜底")
 	ok(gdb.hudSideScale == 0.75, "旧档缺 hudSideScale 按 0.75 兜底")
-	ok(gdb.ttsEnabled == false and gdb.ttsVoice == "female_calm", "旧档缺朗读键按默认兜底")
 	ok(gdb.keybind == "F8" and gdb.scale == 1.0, "其它设置(keybind/scale)未被残留清理波及")
 end
 
@@ -1478,127 +1473,11 @@ if slashFn then
 	ok(not panelF:IsShown(), "导入 hideHud=true 后信息带立即隐藏")
 	slashFn("import hideHud=false")
 	ok(gdb.hideHud == false and panelF:IsShown(), "导入 hideHud=false 后信息带恢复")
-	slashFn("import hudSideScale=0.5 ttsEnabled=true ttsVoice=male_calm ttsVolume=high ttsScope=next")
-	ok(gdb.hudSideScale == 0.5 and gdb.ttsEnabled == true and gdb.ttsVoice == "male_calm"
-		and gdb.ttsVolume == "high" and gdb.ttsScope == "next",
-		"导入白名单接受 hudSideScale/ttsEnabled/ttsVoice/ttsVolume/ttsScope")
-	slashFn("import hudSideScale=0.75 ttsEnabled=false ttsVoice=female_calm ttsVolume=mid ttsScope=both")
+	slashFn("import hudSideScale=0.5")
+	ok(gdb.hudSideScale == 0.5, "导入白名单接受 hudSideScale")
+	slashFn("import hudSideScale=0.75")
 end
 ui.layoutHud()
-
--- 7.6 技能朗读: 索引/解析/播放/节流/缺音频跳过/设置项
-local V = _G.HuaGuDuo.Voice
-ok(V ~= nil, "朗读模块 HuaGuDuo.Voice 已加载")
-if V then
-	local vst = V.state()
-	ok(vst.available == true, "朗读音频索引可用(Data/VoiceIndex.lua)")
-	ok(vst.names >= 300, "索引覆盖 APL 技能名(≥300, 实际 " .. tostring(vst.names) .. ")")
-	ok(vst.throttle >= 0.5, "朗读节流 ≥0.5s(实际 " .. tostring(vst.throttle) .. ")")
-	local nameA, nameB, hashA
-	for k, h in pairs(_G.HuaGuDuo.VoiceIndex.names) do
-		if not nameA then nameA, hashA = k, h
-		elseif not nameB and k ~= nameA then nameB = k
-		elseif nameB then break end
-	end
-	ok(nameA ~= nil and nameB ~= nil, "索引可枚举(名字→哈希)")
-	ok(V.has(nameA), "V.has 命中已生成音频")
-	ok(V.resolveName(nil, nameA) == nameA, "resolveName: APL 名字直接命中")
-	ok(V.resolveName(nil, "绝不存在的技能名") == nil, "resolveName: 缺音频返回 nil(静默跳过)")
-	--[2026-12-30 修复(c029de1 泰坦实测): 之前只判 pcall, 文件缺失(PlaySoundFile 返回 false)
-	--也会被算成"播放成功", missing 恒 0, QA 看到 noindex 但统计为空. 这里三条回归钉住新口径]
-	ok(V.has("圣光之锤"), "索引含手工补充名单里的客户端专有技能名(圣光之锤)")
-	ok(V.has("圣光闪现") and V.has("治疗链"), "索引含治疗系显示名表里的技能(圣光闪现/治疗链)")
-	local realPlay = _G.PlaySoundFile
-	local miss0 = V.stats.missing
-	_G.PlaySoundFile = function() return true end
-	ok(V.play("绝不存在的技能名") == false and V.stats.missing == miss0 + 1,
-		"未登记名字: 直接计入 missing(索引校验)")
-	local miss1 = V.stats.missing
-	_G.PlaySoundFile = function() return false end
-	ok(V.play("圣光之锤") == false and V.stats.missing == miss1 + 1,
-		"PlaySoundFile 返回 false(文件缺失): 计入 missing, 不抛错不刷屏")
-	local miss2, play0 = V.stats.missing, V.stats.played
-	_G.PlaySoundFile = function() return true end
-	ok(V.play("圣光之锤") == true and V.stats.played == play0 + 1 and V.stats.missing == miss2,
-		"文件存在时正常播放并计入 played")
-	_G.PlaySoundFile = function() error("模拟客户端拒绝") end
-	local miss3 = V.stats.missing
-	local okErr = pcall(function() return V.play("圣光之锤") end)
-	ok(okErr and V.stats.missing == miss3 + 1, "PlaySoundFile 抛错: 静默计入 missing, 不向上抛")
-	_G.PlaySoundFile = realPlay
-	local played = {}
-	_G.PlaySoundFile = function(path, ch)
-		played[#played + 1] = tostring(path) .. "@" .. tostring(ch)
-		return true
-	end
-	local realGetTime2 = GetTime
-	local tnow = 5000
-	GetTime = function() return tnow end
-	gdb.ttsEnabled = true
-	gdb.ttsVoice = "female_bright"
-	gdb.ttsVolume = "high"
-	gdb.ttsScope = "current"
-	V.flush()
-	local okp = V.notify(133, nameA, false)
-	ok(okp == true and #played == 1, "开启朗读: 推荐变化时播放一次")
-	ok(played[1] ~= nil and played[1]:find("Media\\Voice\\female_bright\\high\\", 1, true) ~= nil,
-		"播放路径含 音色/音量 目录")
-	ok(played[1] ~= nil and hashA ~= nil and played[1]:find(hashA, 1, true) ~= nil,
-		"播放路径含索引哈希文件名")
-	ok(played[1] ~= nil and played[1]:find("@Dialog", 1, true) ~= nil, "优先走 Dialog 语音通道")
-	local beforeThr = V.stats.throttled
-	V.notify(133, nameA, false)
-	ok(V.stats.throttled > beforeThr, "同一时刻再次触发被节流(≥0.5s)")
-	tnow = tnow + 0.6
-	local beforeMiss = V.stats.missing
-	-- id 也置空: 只靠名字查表, 保证"确实没有音频"而不是回落到技能名
-	V.notify(nil, "绝不存在的技能名", false)
-	ok(V.stats.missing > beforeMiss, "缺音频的技能名静默跳过并计入 missing")
-	gdb.ttsScope = "both"
-	tnow = tnow + 1
-	V.flush()
-	local n0 = #played
-	V.notify(133, nameA, false, 116, nameB)
-	ok(#played == n0 + 1, "scope=both: 先读当前")
-	ok(V.state().queued >= 1, "scope=both: 下一个已入队")
-	V.flush()
-	-- 集成: 推荐变化经 updateDisplay 链路自动触发朗读(证明不是只导出函数)
-	played = {}
-	tnow = tnow + 5
-	gdb.ttsScope = "current"
-	ex2.lastSpellID, ex2.lastMacro = 133, nameA
-	ui.refreshNow()
-	ok(#played >= 1, "推荐变化经 HUD 刷新链路自动触发朗读")
-	gdb.ttsEnabled = false
-	tnow = tnow + 1
-	local n1 = #played
-	ok(V.notify(133, nameA, false) == false and #played == n1, "ttsEnabled=false 时完全不播放")
-	gdb.ttsEnabled = true
-	GetTime = realGetTime2
-	V.flush()
-	-- 设置项控件
-	ok(ui._ttsEnabledCb ~= nil and ui._ttsVoiceBtn ~= nil and ui._ttsVolumeBtn ~= nil and ui._ttsScopeBtn ~= nil,
-		"朗读设置控件已创建(开关/音色/音量/范围)")
-	if ui._ttsVoiceBtn then
-		gdb.ttsVoice = "female_calm"
-		ui._ttsVoiceBtn:GetScript("OnClick")()
-		ok(gdb.ttsVoice == "female_bright", "音色按钮循环: 女声沉稳→女声明亮")
-		ok((ui._ttsVoiceBtn.text:GetText() or ""):find("女声明亮", 1, true) ~= nil, "音色按钮文案同步")
-	end
-	if ui._ttsVolumeBtn then
-		gdb.ttsVolume = "low"
-		ui._ttsVolumeBtn:GetScript("OnClick")()
-		ok(gdb.ttsVolume == "mid", "音量按钮循环: 低→中")
-	end
-	if ui._ttsScopeBtn then
-		gdb.ttsScope = "current"
-		ui._ttsScopeBtn:GetScript("OnClick")()
-		ok(gdb.ttsScope == "next", "朗读范围按钮循环: 当前→下一个")
-	end
-	-- 复位到默认, 避免影响后续断言
-	gdb.ttsEnabled, gdb.ttsVoice, gdb.ttsVolume, gdb.ttsScope = false, "female_calm", "mid", "both"
-	if ui.ttsRefresh then ui.ttsRefresh() end
-end
 
 -- 7.2 装饰元素不存在: 无蚀刻边框/镶嵌底座贴图, 无 BACKGROUND 层底纹/描边
 local function walkRegions(w, fn)
@@ -2267,10 +2146,9 @@ end
 
 -- ============================================================
 -- §11 全插件总览修复回归（fix/overview-5.0.0）：设置键注册表 / showPage 归位 /
---     控件覆盖守卫 / 死资产零引用 / 语音出口与元数据单一来源
+--     控件覆盖守卫 / 死资产零引用
 -- ============================================================
 local ui11 = _G.HuaGuDuo.UI
-local V11 = _G.HuaGuDuo.Voice
 local SET11 = ui11 and ui11.SETTINGS
 ok(type(SET11) == "table" and type(SET11.keys) == "table", "11.0: 设置键注册表已导出(UI.SETTINGS.keys)")
 
@@ -2326,7 +2204,7 @@ if SET11 and ui11 then
 	ok(#missExport == 0, "11.1: 同上 8 个键也都在导出键集里")
 
 	-- 源码扫描: 所有 db./gdb./HuaGuoDB. 键必须在注册表里(旧键无遗漏), 反之亦然(无死键)
-	local scanFiles = { "UI/UI.lua", "UI/HudManager.lua", "UI/Voice.lua", "Core/Executor.lua",
+	local scanFiles = { "UI/UI.lua", "UI/HudManager.lua", "Core/Executor.lua",
 		"Core/Engine.lua", "Core/Dispel.lua", "Core/HudData.lua", "Core/AuraQuery.lua", "Data/BurstPolicy.lua" }
 	local used, scanned = {}, 0
 	for _, rel in ipairs(scanFiles) do
@@ -2364,7 +2242,6 @@ if SET11 and ui11 then
 	local gdb11 = _G.HuaGuDuoDB
 	gdb11.scale, gdb11.showCD, gdb11.hudCorner, gdb11.x, gdb11.y = 2.5, false, "BOTTOMRIGHT", 123, -456
 	gdb11.enabled, gdb11.autoRacial, gdb11.disableAOE = false, false, true
-	gdb11.ttsVoice, gdb11.ttsScope = "male_calm", "next"
 	local okReset = pcall(ui11.resetSettings)
 	ok(okReset, "11.1: UI.resetSettings 可执行")
 	local notReset = {}
@@ -2422,11 +2299,9 @@ if SET11 and ui11 then
 	ok(audit.controls >= 20, "11.3: 已登记控件数 ≥20(实际 " .. tostring(audit.controls) .. ")")
 	local depMap = {}
 	for _, d in ipairs(audit.deps) do depMap[d.key] = d.dep end
-	ok(depMap.ttsVoice == "ttsEnabled" and depMap.ttsVolume == "ttsEnabled" and depMap.ttsScope == "ttsEnabled",
-		"11.3: 朗读三键声明依赖 ttsEnabled")
 	ok(depMap.hudSideScale == "showIcon" and depMap.hudDensity == "showIcon" and depMap.hudAutoAdapt == "showIcon",
 		"11.3: 信息带三项声明依赖 showIcon")
-	ok(#audit.deps >= 6, "11.3: 依赖条件已登记(" .. #audit.deps .. " 条)")
+	ok(#audit.deps == 3, "11.3: 依赖条件已登记(" .. #audit.deps .. " 条: 信息带三项)")
 	local pageOf = {}
 	for _, e in ipairs(SET11.keys) do if e.page and e.page > 0 then pageOf[e.key] = e.page end end
 	ok(pageOf.enabled == 1 and pageOf.scale == 2 and pageOf.autoRacial == 3 and pageOf.healThreshold_shield == 4,
@@ -2449,107 +2324,6 @@ if SET11 and ui11 then
 		"11.4: Glow.lua 与 LibCustomGlow 文件已从仓库删除")
 	ok(_G.HuaGuDuo.LibStub == nil and LibStub ~= nil, "11.4: LibStub 仍随包(APL 解码可选桥), 未被误删")
 
-	-- 11.5 语音元数据单一来源 + 全预设解析 + 显式失败(禁止静默回落 female_calm)
-	if V11 then
-		local vst11 = V11.state()
-		ok(vst11.previewMax == 2.5, "11.5: 试听上限 2.5s(Voice.PREVIEW_MAX)")
-		local idxVoices = _G.HuaGuDuo.VoiceIndex.voices
-		local catOk = true
-		for _, v in ipairs(idxVoices) do
-			if V11.voiceLabel[v.key] ~= v.label or V11.voicePrefix[v.key] ~= v.prefix
-				or V11.voiceGroup[v.key] ~= v.group then catOk = false end
-		end
-		ok(catOk, "11.5: 音色 ID/名称/分组/文件前缀全部来自索引(运行期唯一来源)")
-		local presetsOk, missP = V11.verifyPresets()
-		ok(presetsOk and #missP == 0, "11.5: 3 音色 × 3 音量 = 9 组预设全部可解析" ..
-			(presetsOk and "" or ("(" .. table.concat(missP, ",") .. ")")))
-		-- 源码里不应再有音色字面量表(第二份)
-		local uiSrc, voiceSrc = readRepo("UI/UI.lua") or "", readRepo("UI/Voice.lua") or ""
-		--[2026-12-30 质检尾巴: 不只查 female_bright, 三个音色 key 都不许以字符串字面量出现在业务源码里;
-		-- 只匹配带引号的写法, 说明性注释(如"禁止静默回落 female_calm")不算]
-		local dupLit = {}
-		for _, vn in ipairs({ "female_calm", "female_bright", "male_calm" }) do
-			local q = '"' .. vn .. '"'
-			if uiSrc:find(q, 1, true) or voiceSrc:find(q, 1, true) then dupLit[#dupLit + 1] = vn end
-		end
-		ok(#dupLit == 0, "11.5: UI.lua/Voice.lua 不再抄音色字面量" ..
-			(#dupLit == 0 and "" or ("(仍出现: " .. table.concat(dupLit, ",") .. ")")))
-		--[2026-12-30 质检尾巴: 缺省音色必须是"索引第一项"本身, 后面不得再挂 or "female_calm" 兜底]
-		ok(uiSrc:find('S.voiceDefault = vorder[1]\r\n', 1, true) ~= nil
-			or uiSrc:find('S.voiceDefault = vorder[1]\n', 1, true) ~= nil,
-			"11.5: 缺省音色只取索引第一项, 不写死 female_calm 兜底")
-		ok(not voiceSrc:find("female_bright", 1, true), "11.5: Voice.lua 不再抄音色字面量")
-		-- 无效预设: 显式失败 + 计数, 不回落 female_calm
-		local realPlay11 = _G.PlaySoundFile
-		local paths11 = {}
-		_G.PlaySoundFile = function(p) paths11[#paths11 + 1] = tostring(p) return true end
-		local bad0 = V11.stats.badPreset or 0
-		local keepVoice11 = gdb11.ttsVoice
-		gdb11.ttsVoice = "female_nope"
-		local okBad = V11.play("圣光之锤")
-		ok(okBad == false and (V11.stats.badPreset or 0) == bad0 + 1 and #paths11 == 0,
-			"11.5: 无效音色预设: 显式失败并计数, 不静默回落(零播放)")
-		local okPrevBad = V11.preview("圣光之锤")
-		ok(okPrevBad == false, "11.5: 无效音色试听被拒(显式失败)")
-		gdb11.ttsVoice = keepVoice11
-		_G.PlaySoundFile = realPlay11
-
-		-- 试听: 播放 + 2.5s 到点自停 + 面板关闭即停
-		local realPlay12 = _G.PlaySoundFile
-		local realTime12 = GetTime
-		local t12 = 9000
-		GetTime = function() return t12 end
-		_G.PlaySoundFile = function() return true end
-		gdb11.ttsVoice, gdb11.ttsVolume = "male_calm", "mid"
-		local okPrev, infoPrev = V11.preview("圣光之锤")
-		ok(okPrev == true and V11.state().previewing == true, "11.5: 试听入口可播放并进入试听态" ..
-			(okPrev and "" or (": " .. tostring(infoPrev))))
-		t12 = t12 + 2.4
-		V11.previewTick()
-		ok(V11.state().previewing == true, "11.5: 试听 2.4s 时仍在播(未提前截断)")
-		t12 = t12 + 0.2
-		V11.previewTick()
-		ok(V11.state().previewing == false, "11.5: 试听超过 2.5s 自动停止")
-		ok(V11.preview("圣光之锤") == true, "11.5: 可再次试听")
-		--[离线桩的 Hide 不自动触发 OnHide(真实客户端会), 这里按客户端时序手动触发一次]
-		local onHideCfg = ui11.config:GetScript("OnHide")
-		ui11.config:Hide()
-		if onHideCfg then onHideCfg() end
-		ok(onHideCfg ~= nil, "11.5: 设置面板挂了 OnHide(关闭即停试听)回调")
-		ok(V11.state().previewing == false, "11.5: 设置面板关闭 → 试听立即停")
-		ui11.config:Show()
-		GetTime = realTime12
-		_G.PlaySoundFile = realPlay12
-
-		-- 语音出口: 四条子命令都能跑, 输出含关键字段, 且不弹 UI
-		if slashFn then
-			local function runVoice(sub)
-				local out = {}
-				local rp = print
-				print = function(...) out[#out + 1] = table.concat({ ... }, " ") end
-				local okc, e = pcall(slashFn, sub)
-				print = rp
-				return okc, table.concat(out, "\n"), e
-			end
-			_G.InCombatLockdown = function() return true end
-			local panelWas = _G.HuaGuDuoPanel:IsShown()
-			local okSt, outSt = runVoice("voice status")
-			ok(okSt and outSt:find("音色=", 1, true) ~= nil and outSt:find("预设无效=", 1, true) ~= nil,
-				"11.5: /hgd voice status 输出音色/统计")
-			local okLs, outLs = runVoice("voice list")
-			ok(okLs and outLs:find("预设解析", 1, true) ~= nil and outLs:find("male_calm", 1, true) ~= nil,
-				"11.5: /hgd voice list 输出音色分组与预设解析结果")
-			local okTt, outTt = runVoice("tts test")
-			ok(okTt and outTt:find("试听", 1, true) ~= nil, "11.5: /hgd tts test 别名可用并给出试听结果")
-			local okStop, outStop = runVoice("voice stop")
-			ok(okStop and outStop:find("已停止", 1, true) ~= nil, "11.5: /hgd voice stop 停止队列与试听")
-			local okBadCmd, outBad = runVoice("voice nope")
-			ok(okBadCmd and outBad:find("用法", 1, true) ~= nil, "11.5: 未知子命令给出用法")
-			ok(_G.HuaGuDuoPanel:IsShown() == panelWas, "11.5: 语音命令不打开/关闭面板(战斗中也无 UI 弹出)")
-			_G.InCombatLockdown = function() return false end
-		end
-	end
-
 	-- 11.6 候选包哈希清单契约: <zip 名>-SHA256SUMS.txt 与 package.py --verify 的查找口径同名
 	local pkgSrc = readRepo("tools/package.py") or ""
 	ok(pkgSrc:find("write(name + '-SHA256SUMS.txt'", 1, true) ~= nil,
@@ -2562,25 +2336,24 @@ end
 
 
 -- ============================================================
--- §12 六页设置面板（feat/settings-6page）：导航/搜索/置顶/分区重置/映射/语音
+-- §12 五页设置面板（feat/settings-6page，语音页已下线）：导航/搜索/置顶/分区重置/映射
 -- ============================================================
 local S12 = _G.HuaGuDuo and _G.HuaGuDuo.Settings6
 ok(type(S12) == "table", "12.0: HuaGuDuo.Settings6 已导出")
 if S12 and SET11 and ui11 then
 	local gdb12 = _G.HuaGuDuoDB
-	local V12 = _G.HuaGuDuo.Voice
 
-	-- 12.1 六页可切换/构建
+	-- 12.1 五页可切换/构建
 	S12.open(1)
 	local st12 = S12.state()
-	ok(st12.shown == true and st12.pages == 6, "12.1: 面板可打开且声明 6 页")
-	--[F1: 首开(还没访问 2~6 页)就必须有全量索引; 旧实现只在页面构建时 append,
-	-- 首开 searchTotal=5, 搜 hud/语音/治疗 全 0 命中]
-	ok(st12.searchTotal >= 60, "12.1a: 首开即建全量搜索索引(实际 " .. st12.searchTotal .. ", 期望 ≥60)")
+	ok(st12.shown == true and st12.pages == 5, "12.1: 面板可打开且声明 5 页(语音页已移除)")
+	--[F1: 首开(还没访问 2~5 页)就必须有全量索引; 旧实现只在页面构建时 append,
+	-- 首开 searchTotal=5, 搜 hud/治疗 全 0 命中]
+	ok(st12.searchTotal >= 50, "12.1a: 首开即建全量搜索索引(实际 " .. st12.searchTotal .. ", 期望 ≥50)")
 	ok(st12.searchDup == 0, "12.1a: 首开索引无重复项(实际重复 " .. tostring(st12.searchDup) .. ")")
 	local firstCounts = st12.searchCounts
 	local firstMin = true
-	for i = 1, 6 do if (firstCounts[i] or 0) < 3 then firstMin = false end end
+	for i = 1, 5 do if (firstCounts[i] or 0) < 3 then firstMin = false end end
 	ok(firstMin, "12.1a: 首开每页可搜索项均 ≥3(不依赖访问过页面)")
 	--[F2: 页名 + 常用同义词(中文/拼音/英文)都要能跳]
 	local function hitsPage12(q, page)
@@ -2588,11 +2361,11 @@ if S12 and SET11 and ui11 then
 		return false
 	end
 	local syn12 = {
-		{ "hud", 3 }, { "语音", 4 }, { "yuyin", 4 }, { "voice", 4 },
+		{ "hud", 3 },
 		{ "键位", 2 }, { "jianwei", 2 }, { "keybind", 2 },
-		{ "治疗", 5 }, { "zhiliao", 5 }, { "heal", 5 },
-		{ "驱散", 5 }, { "qusan", 5 }, { "dispel", 5 },
-		{ "高级", 6 }, { "gaoji", 6 }, { "advanced", 6 },
+		{ "治疗", 4 }, { "zhiliao", 4 }, { "heal", 4 },
+		{ "驱散", 4 }, { "qusan", 4 }, { "dispel", 4 },
+		{ "高级", 5 }, { "gaoji", 5 }, { "advanced", 5 },
 	}
 	local synOk, synBad = true, nil
 	for _, it in ipairs(syn12) do
@@ -2600,7 +2373,7 @@ if S12 and SET11 and ui11 then
 	end
 	ok(synOk, "12.1a: 页名/同义词可命中(中文/拼音/英文)" .. (synBad and ("，缺 " .. synBad) or ""))
 	ok(S12.state().searchDup == 0, "12.1a: 静态索引与行索引同 id 只更新不重复")
-	for n = 1, 6 do
+	for n = 1, 5 do
 		S12.open(n)
 		local s2 = S12.state()
 		ok(s2.page == n and s2.built[n] == true, "12.1: 第 " .. n .. " 页可切换并构建")
@@ -2608,7 +2381,7 @@ if S12 and SET11 and ui11 then
 	ok(S12.state().searchTotal >= 40, "12.1: 可搜索行/操作 ≥40(实际 " .. S12.state().searchTotal .. ")")
 	local counts12 = S12.state().searchCounts
 	local minPage = true
-	for i = 1, 6 do if (counts12[i] or 0) < 3 then minPage = false end end
+	for i = 1, 5 do if (counts12[i] or 0) < 3 then minPage = false end end
 	ok(minPage, "12.1: 每页至少 3 个可搜索项/操作")
 	--[F3: 六页共用一根滚动条; 旧实现只给 pageBars[1] 登记, 2~6 页范围恒 0.
 	-- 这里把视口压到 100 强制每页都可滚动, 再逐页核对 range == 内容高 - 视口高]
@@ -2617,7 +2390,7 @@ if S12 and SET11 and ui11 then
 	local oldVH = sf12 and sf12:GetHeight() or 0
 	if sf12 then sf12:SetHeight(100) end
 	local rangeOk, rangeBad, tallPages = true, nil, 0
-	for n = 1, 6 do
+	for n = 1, 5 do
 		S12.open(n)
 		local _, mx = bar12:GetMinMaxValues()
 		local child = sf12:GetScrollChild()
@@ -2626,23 +2399,23 @@ if S12 and SET11 and ui11 then
 		if math.abs((mx or 0) - want) > 0.01 then rangeOk = false rangeBad = n end
 	end
 	if sf12 then sf12:SetHeight(oldVH) end
-	ok(rangeOk and tallPages == 6,
-		"12.1b: 每页切换重算滚动范围(可滚动页 " .. tallPages .. "/6"
+	ok(rangeOk and tallPages == 5,
+		"12.1b: 每页切换重算滚动范围(可滚动页 " .. tallPages .. "/5"
 			.. (rangeBad and ("，第 " .. rangeBad .. " 页不符") or "") .. ")")
 	S12.open(1)
 
 	-- 12.2 旧 showPage(1..4) → 新页 {1,3,2,5}，不错位
-	local MAP12 = { 1, 3, 2, 5 }
+	local MAP12 = { 1, 3, 2, 4 }
 	local mapOk = true
 	for old = 1, 4 do
 		ui11.showPage(old)
 		if S12.state().page ~= MAP12[old] then mapOk = false end
 	end
-	ok(mapOk, "12.2: showPage(1..4) 映射到新页 {1,3,2,5}(不错位)")
+	ok(mapOk, "12.2: showPage(1..4) 映射到新页 {1,3,2,4}(不错位)")
 	ui11.showPage(2)
 	ok(S12.state().page ~= 2, "12.2 负向: 旧页2 不再落到新页2(显示页已归 HUD 页)")
-	ui11.showPage(6)
-	ok(S12.state().page == 6, "12.2: showPage(6) 直达高级与诊断页")
+	ui11.showPage(5)
+	ok(S12.state().page == 5, "12.2: showPage(5) 直达高级与诊断页")
 	local classicOk = pcall(function() ui11.showPageClassic(2) end)
 	ok(classicOk and ui11.pages[2]:IsShown(), "12.2: 经典面板页签仍按 1..4 独立工作")
 
@@ -2658,24 +2431,23 @@ if S12 and SET11 and ui11 then
 	S12.jump(3, "hideHud")
 	ok(S12.state().page == 3 and S12.state().highlight == "hideHud", "12.3: 搜索结果跳转到所属页并高亮目标行")
 
-	-- 12.4 置顶：默认 10 项 / 增删改 / 空状态引导
+	-- 12.4 置顶：默认 8 项（语音开关/试听已移除）/ 增删改 / 空状态引导
 	S12.resetPage(1)
-	ok(S12.state().pins == 10, "12.4: 默认置顶 10 项")
-	ok(S12.addPin("key", "scale") == true and S12.state().pins == 11, "12.4: 可添加置顶")
-	ok(S12.addPin("key", "scale") == false and S12.state().pins == 11, "12.4: 重复添加被拒")
+	ok(S12.state().pins == 8, "12.4: 默认置顶 8 项")
+	ok(S12.addPin("key", "scale") == true and S12.state().pins == 9, "12.4: 可添加置顶")
+	ok(S12.addPin("key", "scale") == false and S12.state().pins == 9, "12.4: 重复添加被拒")
 	S12.movePin("key", "scale", -1)
 	local pinList12 = S12.pins()
 	ok(pinList12[#pinList12 - 1] and pinList12[#pinList12 - 1].id == "scale", "12.4: 置顶可重排(上移一位)")
-	ok(S12.removePin("key", "scale") and S12.state().pins == 10, "12.4: 可移除置顶")
+	ok(S12.removePin("key", "scale") and S12.state().pins == 8, "12.4: 可移除置顶")
 	for _, p in ipairs(S12.pins()) do S12.removePin(p.kind, p.id) end
 	ok(S12.state().pins == 0, "12.4: 置顶可清空(空状态有引导文案)")
 	S12.resetPage(1)
-	ok(S12.state().pins == 10, "12.4: 重置常用页恢复默认置顶")
+	ok(S12.state().pins == 8, "12.4: 重置常用页恢复默认置顶")
 
 	-- 12.5 分区重置：按注册表 spage 逐键执行，不误伤其它页
 	local seed = { scale = 2.0, showCD = false, hudAlpha = 0.5,
-		ttsEnabled = true, ttsVoice = "male_calm", healThreshold_flash = 33,
-		autoRacial = false, perfTier = "economy", throttleInterval = 0.06 }
+		healThreshold_flash = 33, autoRacial = false, perfTier = "economy", throttleInterval = 0.06 }
 	for k, v in pairs(seed) do gdb12[k] = v end
 	local function pageKeys12(n)
 		local out = {}
@@ -2693,17 +2465,16 @@ if S12 and SET11 and ui11 then
 		for i = 1, #want12 do if done12[i] ~= want12[i] then sameKeys12 = false end end
 	end
 	ok(sameKeys12, string.format("12.5: 分区重置按注册表 spage=3 逐键执行(实际 %d / 期望 %d)", #done12, #want12))
-	ok(gdb12.ttsEnabled == true and gdb12.healThreshold_flash == 33 and gdb12.autoRacial == false
-		and gdb12.ttsVoice == "male_calm",
-		"12.5 负向: 重置 HUD 页不误伤语音/治疗/循环页")
+	ok(gdb12.healThreshold_flash == 33 and gdb12.autoRacial == false,
+		"12.5 负向: 重置 HUD 页不误伤治疗/循环页")
 	ok(gdb12.scale == 1 and gdb12.showCD == true and gdb12.hudAlpha == 1, "12.5: HUD 页键已恢复默认并即时生效")
 
 	-- 12.6 全量重置（UI 按钮有二次确认；这里直测重置体）
-	gdb12.ttsEnabled, gdb12.scale, gdb12.dispelEnabled = true, 2.5, true
+	gdb12.healThreshold_flash, gdb12.scale, gdb12.dispelEnabled = 33, 2.5, true
 	local allDone12 = S12.resetAll()
 	ok(#allDone12 > 20, "12.6: 全量恢复默认覆盖设置键(实际 " .. #allDone12 .. " 项)")
-	ok(gdb12.ttsEnabled == false and gdb12.scale == 1 and gdb12.dispelEnabled == false, "12.6: 全量恢复默认即时生效")
-	ok(S12.state().pins == 10, "12.6: 全量恢复默认同时恢复默认置顶")
+	ok(gdb12.healThreshold_flash == 50 and gdb12.scale == 1 and gdb12.dispelEnabled == false, "12.6: 全量恢复默认即时生效")
+	ok(S12.state().pins == 8, "12.6: 全量恢复默认同时恢复默认置顶")
 	ok(gdb12.perfTier == "full" and gdb12.throttleInterval == 0,
 		"12.6: 性能档与求值节流同步恢复默认(默认每帧, 与旧版一致)")
 	S12.set("perfTier", "economy")
@@ -2716,58 +2487,34 @@ if S12 and SET11 and ui11 then
 	-- 12.6b 战斗中隐藏（默认关；开启后进战隐藏、脱战恢复）
 	local hm12 = _G.HuaGuDuo.HudManager
 	gdb12.hideInCombat = true
-	local origCombat12 = _G.InCombatLockdown
 	_G.InCombatLockdown = function() return true end
 	_G.HuaGuDuo.UI.applyHudVisibility()
 	ok(hm12 and hm12.hudShown() == false, "12.6b: 战斗中隐藏开关进战生效")
-	_G.InCombatLockdown = origCombat12
+	_G.InCombatLockdown = function() return false end
 	_G.HuaGuDuo.UI.applyHudVisibility()
 	ok(hm12 and hm12.hudShown() == true, "12.6b: 脱战恢复显示")
 	gdb12.hideInCombat = false
 	_G.HuaGuDuo.UI.applyHudVisibility()
 
-	-- 12.7 语音：6 音色位 / 分组 / 未安装禁用 / 试听与停止
-	local vst12 = V12.state()
-	ok(#vst12.voices == 6 and #vst12.installedVoices == 3 and #vst12.uninstalledVoices == 3,
-		"12.7: 6 个音色位(3 已安装 / 3 未安装)")
-	ok(#vst12.groups == 6 and vst12.groupLabel.female and vst12.groupLabel.enemy,
-		"12.7: 下拉分组含 基础男女/联盟/部落/中立/敌对")
-	S12.open(4)
-	ok(S12.toggleVoiceMenu() == true and S12.voiceMenuOpen() == true, "12.7: 语音下拉可展开")
-	S12.toggleVoiceMenu()
-	ok(S12.voiceMenuOpen() == false, "12.7: 再点收起")
-	local before12 = gdb12.ttsVoice
-	ok(S12.set("ttsVoice", "alliance_king") == false and gdb12.ttsVoice == before12,
-		"12.7 负向: 未安装音色位不可选")
-
-	local realPlay12, realTime12 = _G.PlaySoundFile, GetTime
-	local paths12 = {}
-	_G.PlaySoundFile = function(p) paths12[#paths12 + 1] = tostring(p) return true end
-	local okU12, whyU12 = V12.preview(nil, "alliance_king", "mid")
-	ok(okU12 == false and #paths12 == 0 and tostring(whyU12):find("未安装", 1, true) ~= nil,
-		"12.7 负向: 未安装音色试听被拒且零播放(无静默回落)")
-	gdb12.ttsVoice = "horde_war_song"
-	local bad0 = V12.stats.badPreset or 0
-	paths12 = {}
-	local okP12 = V12.play("冲锋")
-	ok(okP12 == false and (V12.stats.badPreset or 0) == bad0 + 1 and #paths12 == 0,
-		"12.7 负向: 存档含未安装音色时播放显式失败(不换用其它音色)")
-	gdb12.ttsVoice = "female_calm"
-	ok(V12.preview(nil, "female_calm", "mid") == true, "12.7: 已安装音色试听可播放")
-	ok(V12.previewAll() == 3, "12.7: 试听全部只排已安装的 3 个音色")
-	local t12 = 9000
-	GetTime = function() return t12 end
-	t12 = t12 + 1
-	V12.previewAllTick()
-	ok(V12.state().previewing == true, "12.7: 试听全部逐个播放(第 1 个已开始)")
-	V12.stopAll()
-	ok(V12.state().previewing == false, "12.7: 停止关闭试听")
-	GetTime = realTime12
-	_G.PlaySoundFile = realPlay12
-	V12.preview(nil, "female_calm", "mid")
-	S12.close()
-	ok(V12.state().previewing == false, "12.7: 面板关闭立即停试听")
-
+	-- 12.7 语音已移除：注册表/存档/搜索全部不再加载或命中
+	local goneK = {}
+	for _, e in ipairs(SET11.keys) do goneK[e.key] = true end
+	ok(not goneK.ttsEnabled and not goneK.ttsVoice and not goneK.ttsVolume and not goneK.ttsScope,
+		"12.7: 注册表不再登记朗读四键")
+	ok(S12.pageOf("ttsEnabled") == 0 and S12.pageOf("ttsVoice") == 0,
+		"12.7: 已删键没有页号(不会跳到已删页)")
+	local ghostHit = {}
+	for _, q in ipairs({ "语音", "yuyin", "voice", "tts", "朗读", "音色", "试听" }) do
+		local hits = S12.search(q)
+		for _, e in ipairs(hits) do
+			if e.page == nil or e.page < 1 or e.page > 5 then ghostHit[#ghostHit + 1] = q end
+		end
+		if #hits > 0 then ghostHit[#ghostHit + 1] = q .. "(" .. #hits .. ")" end
+	end
+	ok(#ghostHit == 0, "12.7 负向: 语音/朗读关键词零命中(不跳已删页)"
+		.. (#ghostHit > 0 and ("；残留: " .. table.concat(ghostHit, ",")) or ""))
+	ok(_G.HuaGuDuo.Voice == nil and _G.HuaGuDuo.VoiceIndex == nil, "12.7: 运行期不再加载语音模块/音频索引")
+	for n = 1, 5 do S12.open(n) end
 	-- 12.8 经典入口 / 默认新面板
 	ok(S12.state().classicEntry == true and type(ui11.showPageClassic) == "function", "12.8: 经典设置入口保留")
 	if slashFn then
@@ -2785,7 +2532,7 @@ if S12 and SET11 and ui11 then
 	ok(gdb12.enabled ~= nil and SET11.fields and SET11.fields.ui == "map"
 		and SET11.fields.hudAlpha == "num" and SET11.fields.perfTier == "enum",
 		"12.9: 新增键只加不改(ui/hudAlpha/perfTier 已登记)")
-	for _, oldKey in ipairs({ "enabled", "keybind", "scale", "ttsVoice", "dispelEnabled", "hudCorner", "x", "y" }) do
+	for _, oldKey in ipairs({ "enabled", "keybind", "scale", "dispelEnabled", "hudCorner", "x", "y" }) do
 		ok(SET11.fields[oldKey] ~= nil, "12.9: 旧键仍在注册表 " .. oldKey)
 	end
 
@@ -2826,53 +2573,9 @@ if S12 and SET11 and ui11 then
 		and S12.state().destroyed == destroyed12 + 1,
 		"12.12: 重建销毁旧页帧并计数(旧帧已断父子)")
 
-	-- 12.13 F7: 切页/关闭面板强制收起语音下拉
-	S12.open(4)
-	S12.toggleVoiceMenu()
-	ok(S12.voiceMenuOpen() == true, "12.13: 语音下拉已展开(前置)")
-	S12.open(2)
-	ok(S12.voiceMenuOpen() == false, "12.13: 切页强制收起语音下拉")
-	S12.open(4)
-	S12.toggleVoiceMenu()
-	S12.close()
-	ok(S12.voiceMenuOpen() == false, "12.13: 关闭面板强制收起语音下拉")
-
-	-- 12.14 P3-01: 文档/UI 文案与音色索引实际名称一致(女声明亮, 不是"女声清亮")
-	ok(V12 and V12.voiceLabel and V12.voiceLabel.female_bright == "女声明亮",
-		"12.14: 运行期 female_bright 标签为「女声明亮」")
-	local labelDocs = { "README.md", "THIRD_PARTY_NOTICES.md", "docs/qa/voice-packs.md",
-		"docs/qa/SETTINGS-6PAGE-REPORT.md" }
-	local labelOk, labelBad = true, nil
-	local labelScanned = 0
-	local docsProbe = io.open(here .. "/docs/qa/voice-packs.md", "r")
-	local docsPresent = docsProbe ~= nil
-	if docsProbe then docsProbe:close() end
-	for _, f in ipairs(labelDocs) do
-		local fh = io.open(here .. "/" .. f, "r")
-		if fh then
-			labelScanned = labelScanned + 1
-			local body = fh:read("*a") or ""
-			fh:close()
-			if body:find("女声清亮", 1, true) then
-				labelOk, labelBad = false, f .. " 仍含「女声清亮」"
-			end
-			if (f:find("voice-packs", 1, true) or f:find("REPORT", 1, true))
-				and not body:find("女声明亮", 1, true) then
-				labelOk, labelBad = false, f .. " 缺「女声明亮」"
-			end
-		end
-	end
-	--[包内(dist)按白名单不含 docs/, 此时明确跳过文档扫描而不是判失败; 源码树门禁必然覆盖文档]
-	local docsMissing = not docsPresent
-	ok(docsMissing or labelScanned == #labelDocs,
-		string.format("12.14: 音色文档全部可读(%d/%d)%s", labelScanned, #labelDocs,
-			docsMissing and " · 包内无 docs, 跳过" or ""))
-	ok(docsMissing or labelOk, "12.14: 文档音色标签与索引一致"
-		.. (docsMissing and "(包内无 docs, 跳过)" or (labelBad and ("（" .. labelBad .. "）") or "")))
-
 	-- 12.15 P3-03: 两个面板重置范围口径可见且差异明确(不改经典行为)
 	local scope12 = S12.resetScope()
-	ok(scope12.count == 39 and scope12.classicCount == 30 and scope12.pins == true,
+	ok(scope12.count == 35 and scope12.classicCount == 26 and scope12.pins == true,
 		string.format("12.15: 重置范围 新面板 %d 键+置顶 / 经典 %d 键",
 			scope12.count, scope12.classicCount))
 	local cset12 = {}
@@ -2888,10 +2591,10 @@ if S12 and SET11 and ui11 then
 		for i = 1, #wantDiff12 do if diff12[i] ~= wantDiff12[i] then diffSame12 = false end end
 	end
 	ok(diffSame12, "12.15: 差异恰为 9 个可见键(治疗阈值/调试/直投/推荐模式)")
-	ok(S12.state().pins == 10, "12.15: 重置范围文案不影响置顶默认值")
+	ok(S12.state().pins == 8, "12.15: 重置范围文案不影响置顶默认值")
 	--[12.15b: 四处口径说明缺任意一处都必须失败(源码级扫描, 删除说明即报警)]
 	local scopeSites = {
-		{ id = "高级页信息行", file = "UI/Settings6.lua", needle = 'addInfo(6, card, cy, "恢复范围"' },
+		{ id = "高级页信息行", file = "UI/Settings6.lua", needle = 'addInfo(5, card, cy, "恢复范围"' },
 		{ id = "按钮 tooltip", file = "UI/Settings6.lua", needle = "二次确认后重置全部可见设置" },
 		{ id = "二次确认框", file = "UI/Settings6.lua", needle = "经典面板的“恢复默认设置”只重置" },
 		{ id = "经典 tooltip", file = "UI/UI.lua", needle = "两个面板口径不同" },
@@ -2943,7 +2646,7 @@ if S12 and SET11 and ui11 then
 
 	-- 13.2/13.3 经典面板: 真控件被 Disable, 标签写明原因; 支持端反向断言不被误置灰
 	local classicCtl13 = {
-		dispelEnabled = { ctl = "dispelCb", page = 5 },
+		dispelEnabled = { ctl = "dispelCb", page = 4 },
 		autoRacial = { ctl = "autoRacialCb", page = 2 },
 		autoPotion = { ctl = "autoPotionCb", page = 2 },
 	}
@@ -2966,7 +2669,7 @@ if S12 and SET11 and ui11 then
 	ok(#badTip13 == 0, "13.3: 经典面板标签写明「本端不适用：原因」"
 		.. (#badTip13 > 0 and ("；缺: " .. table.concat(badTip13, ",")) or ""))
 
-	-- 13.4 六页面板: 对应行同样带原因(逐页打开, 行随页面构建/销毁)
+	-- 13.4 五页面板: 对应行同样带原因(逐页打开, 行随页面构建/销毁)
 	local badS6 = {}
 	for k, spec in pairs(classicCtl13) do
 		S12.open(spec.page)
@@ -2977,7 +2680,7 @@ if S12 and SET11 and ui11 then
 		if marked ~= wantMark then badS6[#badS6 + 1] = k end
 	end
 	S12.open(1)
-	ok(#badS6 == 0, "13.4: 六页面板行文案与门控一致(不支持端有原因/支持端保持原样)"
+	ok(#badS6 == 0, "13.4: 五页面板行文案与门控一致(不支持端有原因/支持端保持原样)"
 		.. (#badS6 > 0 and ("；不符: " .. table.concat(badS6, ",")) or ""))
 
 	-- 13.5 支持端默认值未被改动(只读注册表 def, 不读存档)
@@ -3000,7 +2703,9 @@ if S12 and SET11 and ui11 then
 			fh13:close()
 			local need13 = {
 				{ "41 | 48 | 51 | 55 | 132", "审计稿文件数" },
-				{ "42 | 49 | 52 | 56 | 134", "本轮实测文件数" },
+				{ "42 | 49 | 52 | 56 | 134", "版本隔离轮文件数" },
+				{ "40 | 47 | 50 | 54 | 131", "本轮实测文件数(删语音两行)" },
+				{ "513 | 512 | 512 | 512 | 512", "本轮 UI 冒烟计数" },
 				{ "573 | 573 | 573 | 574 | 573", "审计稿 UI 冒烟" },
 				{ "diff=24", "Vanilla 逐拍差异" },
 				{ "10181", "FROST 07-17 旧拍" },
