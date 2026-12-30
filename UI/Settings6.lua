@@ -1629,6 +1629,8 @@ end
 function S6.rebuild(page)
 	if not root then return end
 	page = page or curPage
+	--[重建会换掉旧控件: 语音下拉锚在音色按钮上, 先收起, 避免浮在已销毁的锚点旁]
+	closeVoiceMenu()
 	local old = pageFrames[page]
 	if old then
 		old:Hide()
