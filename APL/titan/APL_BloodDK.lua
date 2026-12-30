@@ -1,5 +1,13 @@
 --[M3 2026-12-29: APL 运行在 HuaGuDuo.APLEnv 中(缺失 API 走 Compat 桥接, 不写 _G, 不产生 taint)]
 setfenv(1, HuaGuDuo.APLEnv.TITAN)
+--[A6 2026-12-30 数据审计: CLEU 取参统一走兼容层(HuaGuDuo.Compat.CombatLog)。
+--直调 CombatLogGetCurrentEventInfo 在该端没有这个全局、或战斗日志 CVar 被关掉时会抛
+--"attempt to call a nil value", 整个 CLEU 回调(挥砍计时/触发统计)随之失效, 其它事件分支也一起停;
+--兼容层缺失时返回 nil, 下面各分支的 subEvent 判定会自然早退, 不报错、不伪造数据.]
+local Compat = HuaGuDuo.Compat
+local function CLEU()
+	if Compat and Compat.CombatLog then return Compat.CombatLog() end
+end
 HuaGuDuo = HuaGuDuo or {}
 local HuaGuDuo = HuaGuDuo
 local Engine = HuaGuDuo.Engine
@@ -128,7 +136,7 @@ return false
 end
 
 local function onCLEUEvent()
-local _, subEvent, _, srcGUID, _, _, _, _, _, _, _, spellID = CombatLogGetCurrentEventInfo()
+local _, subEvent, _, srcGUID, _, _, _, _, _, _, _, spellID = CLEU()
 if srcGUID ~= UnitGUID("player") then return end
 if subEvent == "SPELL_CAST_SUCCESS" then
 --[2026-11-04 清单对齐: 符武当拍清零冰触连打计数, 符武后10s窗口内冰触累加(上限6由推荐处门控)]

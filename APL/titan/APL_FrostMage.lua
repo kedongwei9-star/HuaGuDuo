@@ -309,8 +309,17 @@ local ActionList = {
 local lastPetAtkT = 0
 local hasT7Suit2 = false
 local hasSCBraid = false
-local changqiangCurrPoints = select(5, GetTalentInfo(3, 32)) or 0
-local lengfengCurrPoints = select(5, GetTalentInfo(3, 30)) or 3
+--[A7 2026-12-30 数据审计: 泰坦客户端可能不提供 GetTalentInfo(全局为 nil), 加载期直调会抛
+-- attempt to call a nil value → 整个 APL_FrostMage 文件加载中断 → 冰法专精不注册(30 缺 1).
+-- 统一走守卫取值: 缺 API / 调用抛错 / 返回值非数字 一律退回默认值(与原来 nil 分支口径一致).]
+local function talentPoints(tab, index, default)
+if type(GetTalentInfo) ~= "function" then return default end
+local ok, _, _, _, _, points = pcall(GetTalentInfo, tab, index)
+if not ok then return default end
+return tonumber(points) or default
+end
+local changqiangCurrPoints = talentPoints(3, 32, 0)
+local lengfengCurrPoints = talentPoints(3, 30, 3)
 --[2026-11-01 2+1固定循环锁(按用户口径): 2+1 = 第二发寒冰箭"读条途中"疯狂按瞬发,
 -- 客户端施法队列会把瞬发排在寒冰箭读完的同一拍落地 → 两发同时命中, 瞬发吃到寒冰指加成。
 -- 所以锁定的是: 前面的寒冰箭全程只推寒冰箭(防止提前按瞬发打成1+1);
@@ -724,8 +733,8 @@ Manager:RegisterEvent("PLAYER_REGEN_ENABLED")
 Manager:SetScript("OnEvent", function(_, evt)
 if evt == "PLAYER_REGEN_DISABLED" then
 
-changqiangCurrPoints = select(5, GetTalentInfo(3, 32)) or 0
-lengfengCurrPoints = select(5, GetTalentInfo(3, 30)) or 3
+changqiangCurrPoints = talentPoints(3, 32, 0)
+lengfengCurrPoints = talentPoints(3, 30, 3)
 
 local T7SuitCount = 0
 if HuaGuDuo.Engine.getInventoryItemID(INVSLOT_HEAD) == 40416 then T7SuitCount = T7SuitCount + 1 end

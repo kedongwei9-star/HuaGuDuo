@@ -1,5 +1,13 @@
 --[M3 2026-12-29: APL 运行在 HuaGuDuo.APLEnv 中(缺失 API 走 Compat 桥接, 不写 _G, 不产生 taint)]
 setfenv(1, HuaGuDuo.APLEnv.TITAN)
+--[A6 2026-12-30 数据审计: CLEU 取参统一走兼容层(HuaGuDuo.Compat.CombatLog)。
+--直调 CombatLogGetCurrentEventInfo 在该端没有这个全局、或战斗日志 CVar 被关掉时会抛
+--"attempt to call a nil value", 整个 CLEU 回调(挥砍计时/触发统计)随之失效, 其它事件分支也一起停;
+--兼容层缺失时返回 nil, 下面各分支的 subEvent 判定会自然早退, 不报错、不伪造数据.]
+local Compat = HuaGuDuo.Compat
+local function CLEU()
+	if Compat and Compat.CombatLog then return Compat.CombatLog() end
+end
 local Engine = HuaGuDuo.Engine
 HuaGuDuo = HuaGuDuo or {}
 local HuaGuDuo = HuaGuDuo
@@ -124,15 +132,17 @@ if event == "COMBAT_LOG_EVENT_UNFILTERED" then
 --[2026-10-20 M7修复: isOffHand参数位置按子事件区分(retail CLEU签名, CombatLogGetCurrentEventInfo含时间戳):
 -- SWING_DAMAGE第21位(amount@12,overkill,school,resisted,blocked,absorbed,critical,glancing,crushing,isOffHand),
 -- SWING_MISSED第13位(missType@12,isOffHand). 原统一取第24位恒nil→副手挥砍也刷新主手挥砍计时]
-local subEvent = select(2, CombatLogGetCurrentEventInfo())
+--[A6 2026-12-30: 同一事件的 payload 只取一次(原来一次事件连调 4 次); 缺 API/CVar 关闭时是空表]
+local payload = { CLEU() }
+local subEvent = payload[2]
 if subEvent ~= "SWING_DAMAGE" and subEvent ~= "SWING_MISSED" then return end
-local srcGUID = select(4, CombatLogGetCurrentEventInfo())
+local srcGUID = payload[4]
 if srcGUID ~= UnitGUID("player") then return end
 local isOffHand
 if subEvent == "SWING_DAMAGE" then
-isOffHand = select(21, CombatLogGetCurrentEventInfo())
+isOffHand = payload[21]
 else
-isOffHand = select(13, CombatLogGetCurrentEventInfo())
+isOffHand = payload[13]
 end
 if not isOffHand then
 SwingTimer.lastSwing = GetTime()
