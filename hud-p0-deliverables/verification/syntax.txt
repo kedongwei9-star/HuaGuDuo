@@ -1,0 +1,2 @@
+== 1) Lua 语法 ==
+checked=141 errors=0 bom=0

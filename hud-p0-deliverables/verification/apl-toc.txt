@@ -1,0 +1,5 @@
+== 6) 逐 flavor TOC 逐专精逐拍（TOC 即装载清单）==
+  titan(HuaGuDuo_Wrath) exit=0 对M3基线diff=0 对兜底TOC diff=0 # specs=30 ticks=18 errors=0
+  mop(HuaGuDuo_Mists) exit=0 对M3基线diff=0 对兜底TOC diff=0 # specs=34 ticks=18 errors=0
+  tbc(HuaGuDuo_TBC) exit=0 对M3基线diff=0 对兜底TOC diff=0 # specs=27 ticks=18 errors=0
+  vanilla(HuaGuDuo_Vanilla) exit=0 对M3基线diff=0 对兜底TOC diff=0 # specs=20 ticks=18 errors=0
