@@ -67,7 +67,7 @@ Copy-Item sync.config.example.ps1 sync.config.ps1   # 填 $ClientDirs 里的四�
 | `Core/HudData.lua` | HUD 只读数据层：场景快照（战斗/目标/队伍/单多/移动/危险）+ 推荐快照 + 能力探测 | 只读消费，不写 Engine/Executor、不施法；新增场景量先确认客户端可可靠获取 |
 | `UI/HudManager.lua` | HUD 统一调度层：模块注册、P0–P3 排序/限额、密度、场景显隐、临时提示生命周期、性能账本（`/hgd hudstats`） | 新 HUD 元素按模块注册，不自行创建常驻 frame |
 | `UI/UI.lua` | 主面板、决策/爆发勾选、斜杠命令与诊断输出 | 只做展示与开关，不写职业判断 |
-| `UI/HudModules.lua` / `UI/Glow.lua` | HUD 模块宿主、高亮表现 | 纯表现层 |
+| `UI/Glow.lua` | 高亮表现（`UI/HudModules.lua` 已于 5.0.1 P0-03 停用删除，宿主统一为 `UI/HudManager.lua`） | 纯表现层 |
 | `Media/*.tga` | 九宫格窗框 / 蚀刻边框 / 徽记 / logo | 换皮肤素材；新增素材要同时登记 `Compat.Media.Files` |
 | `Libs/LibStub`、`Libs/LibCustomGlow-1.0` | 内嵌第三方库 | **只读**，升级整份替换并在 PR 说明版本 |
 | `contracts/*.md` | 引擎/UI/APL/遥测接口契约 | 改接口先改契约再改代码 |

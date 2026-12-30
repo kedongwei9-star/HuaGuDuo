@@ -163,7 +163,7 @@
 | 去重：施放确认后同目标 1.5s 内不再选，改选下一个 | 通过 |
 | 清理：换目标 / 脱战清空记账 | 通过 |
 | 关闭后回收注入行、`ActionList` 回到注入前行数 | 通过 |
-| 设置全链路：面板勾选写入、导出串含 `dispelEnabled`、导入白名单接受、`/hgd dispel` 可读 | 通过 |
+| 设置全链路：面板勾选写入、导出串含 `dispelEnabled`、`/hgd dispel` 可读 | 通过（2026-12-30 P0-04 起导入串不再接受 `dispelEnabled`，只能设置页手动开启） |
 
 ### 8.2 需要真机/队友的测试项（离线无法覆盖，交付运维排期）
 
@@ -198,7 +198,7 @@
 | `Core/Compat.lua` | 新增 §4b 驱散法术矩阵、`DispelSpells/DispelMatrix/UnitVisible`；`VERSION` 3 → 4 |
 | `Core/Dispel.lua` | 新增模块（注入/选目标/去重/事件/诊断） |
 | `Core/Executor.lua` | 决策层加 6 行钩子（`pcall` + `rowCastable` 双门，默认关闭时 nil） |
-| `UI/UI.lua` | `dispelEnabled` 默认值、设置页开关、恢复默认、导出/导入白名单、`syncUI`、`/hgd dispel` |
+| `UI/UI.lua` | `dispelEnabled` 默认值、设置页开关、恢复默认、导出串、`syncUI`、`/hgd dispel`（导入串不接受该键，见 P0-04 安全隔离） |
 | 五个 TOC | 共享段登记 `Core\Dispel.lua`（Executor 之后、HudData 之前） |
 | `tools/check_toc.py` | 新增顺序不变量（Dispel 在 Executor 之后、UI 之前） |
 | `tools/ui_smoke.lua` | 新增 §9 一键驱散断言（45 条） |

@@ -17,7 +17,7 @@
 | 逻辑模块 | 真实实现路径 |
 | --- | --- |
 | 面板、设置页、主图标、队列、资源条 | `UI/UI.lua` |
-| HUD 模块宿主 | `UI/HudModules.lua` |
+| HUD 调度层（模块注册/显隐/密度/临时提示） | `UI/HudManager.lua` |
 | 发光库封装 | `UI/Glow.lua` |
 | 贴图资源 | `Media/HGD_*.tga`、`Media/HuaGuDuo.tga` |
 | 数据来源 | `Core/Executor.lua` 快照 + `Engine.*` 只读接口 |
@@ -28,66 +28,22 @@
 - UI 不得绕过模块宿主自行新增 `OnUpdate`。
 - 新增 UI 数据字段先改本契约。
 
-## 1. 组件注册
+## 1. 组件注册（`HudManager`）
 
-### 1.1 `HudModules.Register(id, def)`
+> [2026-12-30 5.0.1 P0-03] 旧模块宿主 `UI/HudModules.lua` 已停用：5 个 TOC 曾加载它，但全仓
+> `Register` 调用点为 0，加载期照样建驱动帧 + 0.08s 空跑。现该文件已删除、5 个 TOC 摘除该行，
+> 唯一宿主是 `UI/HudManager.lua`（接口见 §9.2）。历史实现可回溯 `ff58b02:UI/HudModules.lua`。
 
-```lua
-HudModules.Register("hud.mainslot", {
-  default = true,
-  lockEnabled = true,
-  Create = function(host) end,
-  Enable = function() end,
-  Disable = function() end,
-  Layout = function(scale) end,
-  Update = function() end,
-})
-```
-
-- 路径：[UI/HudModules.lua](../UI/HudModules.lua) `Register`。
-- 返回 `true` 表示注册成功；重复 id、非表 def、缺任一接口均返回 `false` 且不抛错。
-- `Update` 由宿主统一调度，禁止模块内部再建驱动帧。
-
-| 字段 | 类型 | 必填 | 说明 |
-| --- | --- | --- | --- |
-| `id` | string | 是 | 命名规范 `hud.<区域>.<名称>`，小写，稳定不复用 |
-| `def.Create` | function | 是 | 只执行一次；受保护帧创建必须在非战斗 |
-| `def.Enable` | function | 是 | 开启时调用，允许重复调用 |
-| `def.Disable` | function | 是 | 关闭时调用，必须可重入 |
-| `def.Layout` | function(scale) | 是 | 幂等重排，战斗中允许调用 |
-| `def.Update` | function | 是 | 0.08s 节拍内执行，必须轻量 |
-| `def.default` | boolean | 否 | 缺省开关，默认 `true` |
-| `def.lockEnabled` | boolean | 否 | 为 `true` 时不可关闭（主槽必须锁） |
-
-### 1.2 生命周期
-
-```text
-加载期: Register(仅登记，不创建帧)
-登录/非战斗: Bootstrap → Create → Enable → Layout(scale)
-运行期: 每 0.08s UpdateAll；开关切换 SetEnabled
-面板隐藏: SetActive(false) → 驱动帧 Hide，彻底停表
-面板显示: SetActive(true) → 立即补一拍
-战斗中: 只允许 Layout / Update；禁止 Create / Disable 受保护帧重建
-```
-
-### 1.3 宿主接口
-
-| 接口 | 返回 | 说明 |
-| --- | --- | --- |
-| `HudModules.Bootstrap()` | boolean | 非战斗调用；战斗中返回 false |
-| `HudModules.UpdateAll()` | 无 | 仅调度已启用且已创建模块，单模块 `pcall` 隔离 |
-| `HudModules.LayoutAll(scale)` | 无 | 统一重排 |
-| `HudModules.SetActive(on)` | 无 | 显隐门控，隐藏即停表 |
-| `HudModules.SetEnabled(id, on)` | boolean | 持久化到 `HuaGuDuoDB.hud.modules[id]` |
-| `HudModules.IsRegistered/IsEnabled/IsCreated/IsActive(id)` | boolean | 状态查询 |
-| `HudModules.ListModules()` | table | 调试用：id/enabled/created/default |
-| `HudModules.ResetToDefaults()` | boolean | 清空持久化开关并重放 |
+- 注册入口 `HudManager.register(id, def)`；`def` 必填 `Show` / `Hide`，可选 `priority`(P0–P3)、
+  `densities`、`Ensure`、`Layout`、`Refresh`、`cond`、`autoCond`、`temp`。
+- 元素创建一次复用，禁止「每拍重建 frame」；模块不做职业判断，只消费 `HudData` / `Executor` 快照。
+- 每个模块回调独立 `pcall` 隔离，出错只计数（`HudManager.stats.errors`），不拖垮推荐链路。
 
 ## 2. 刷新频率
 
 | 对象 | 频率 | 来源 | 约束 |
 | --- | --- | --- | --- |
-| HUD 模块 `Update` | 0.08s | 宿主驱动帧 | 单模块 ≤ 0.1 ms，全模块 ≤ 0.5 ms |
+| HUD 模块 `Show`/`Hide`/`Refresh` | 场景/推荐变化（事件 + 0.5s 采样） | `HudManager.refresh` | 签名未变直接跳过；无常驻 0.08s 驱动帧 |
 | 主图标 | 与推荐求值同步 + 0.08s 兜底 | `Executor` 快照 | 不得单独触发 APL 求值 |
 | 队列轨 | ≥ 0.5s | `Executor.getRecommendationChain(3)` | 高开销，禁止每拍调用 |
 | 资源条 | 面板显示时 `OnUpdate` + 0.08s 门控 | `Engine.manaPct/targetHpPct` | 隐藏时停表 |
@@ -97,7 +53,7 @@ HudModules.Register("hud.mainslot", {
 
 禁止：
 
-- 新增第二个 0.08s 级驱动帧。
+- 新增常驻 0.08s 级驱动帧（旧 `HudModules` 宿主已停用，节拍统一由 `HudManager` 场景驱动）。
 - 在 `OnUpdate` 中调用 `getRecommendationChain` 或完整 APL。
 - 面板隐藏后继续空转。
 
@@ -105,10 +61,9 @@ HudModules.Register("hud.mainslot", {
 
 | 状态位 | 位置 | 类型 | 语义 |
 | --- | --- | --- | --- |
-| `HuaGuDuoDB.hud.modules[id]` | SavedVariables | boolean | 单模块开关，缺省取 `def.default` |
-| `HudModules.IsActive()` | 运行时 | boolean | 面板是否可见、宿主是否调度 |
-| `HudModules._lastError` | 运行时 | string \| nil | 最近一次模块错误，调试读 |
-| `lastScale` | 宿主内部 | number | 最近一次布局缩放 |
+| `HudManager.active` | 运行时 | table | 本拍活跃模块 id 列表（只读） |
+| `HudManager.isSuspended()` | 运行时 | boolean | 暂停（隐藏/死亡）时不再跑任何模块回调 |
+| `HudManager.stats` / `HudManager.lastError` | 运行时 | table / string \| nil | 性能账本与最近一次模块错误 |
 | `Executor.lastSpellID` | 运行时快照 | number | 当前推荐，0 = 无 |
 | `Executor.lastIcon` | 运行时快照 | string \| nil | 图标 |
 | `Executor.lastMacro` | 运行时快照 | string \| nil | 宏体 |
@@ -164,7 +119,7 @@ HudModules.Register("hud.mainslot", {
   ▼
 UI 主图标刷新(同拍或下一拍)
   │
-  ├─ 0.08s 宿主节拍 → 各模块 Update：
+  ├─ 场景/推荐变化 → HudManager.refresh → 各模块 Show/Hide/Refresh：
   │     · 主槽读快照
   │     · 资源条读 Engine（命中帧内缓存）
   │     · CD 读 GetSpellCooldown/SERVER_CD
@@ -178,11 +133,11 @@ UI 主图标刷新(同拍或下一拍)
 
 | 场景 | 行为 |
 | --- | --- |
-| 模块 `Create` 抛错 | 宿主 `pcall` 捕获，写 `_lastError`，其余模块继续 |
-| 模块 `Update` 抛错 | 同上，单次报错不注销模块 |
+| 模块 `Ensure`/`Show` 抛错 | `HudManager` 的 `pcall` 捕获，写 `lastError` 并计数，其余模块继续 |
+| 模块 `Refresh` 抛错 | 同上，单次报错不注销模块 |
 | 缺贴图 | `probeFile` 探测后回退纯色/默认图标，不报错 |
 | 存档缺 `hud` 表 | 惰性创建，不覆盖旧字段 |
-| 战斗中开关受保护模块 | `SetEnabled` 返回 false，不排队重试 |
+| 战斗中开关受保护模块 | `HudManager.refresh` 只做 Hide/Show 与布局，不在战斗中重建受保护帧 |
 | 缩放到极端值 | `Layout` 钳制最小/最大尺寸，保持可点击 |
 | API 缺失（客户端差异） | 特性探测 + 降级，禁止写 `_G` 兜底 |
 
@@ -196,7 +151,7 @@ UI 主图标刷新(同拍或下一拍)
 
 1. 四专精冻结：UI 不得为「让某专精看起来更好」改动四个冻结 APL 文件。
 2. 禁区注释：UI 不得触碰 [Core/Executor.lua](../Core/Executor.lua) 顶部 1–5 条释放层禁区。
-3. 性能预算：0.08s 节拍总耗时 ≤ 0.5 ms；面板隐藏必须停表。
+3. 性能预算：单次 `refresh` 总耗时 ≤ 0.5 ms；面板隐藏/死亡必须暂停且停采样帧。
 4. 只推荐不代打：UI 不得模拟点击、不得调用 `CastSpellByName`、不得自动选目标。
 
 ## 8. 变更记录
@@ -204,6 +159,7 @@ UI 主图标刷新(同拍或下一拍)
 | 版本 | 日期 | 变更 | 作者 |
 | --- | --- | --- | --- |
 | c1.0 | 2026-12-07 | 首版，冻结模块宿主接口、刷新频率与快照字段 | 系统架构师 |
+| c1.1 | 2026-12-30 | P0-03：停用并删除 `UI/HudModules.lua`（0 Register / 加载期建帧 + 0.08s 空跑），宿主统一为 `HudManager` | 系统架构师 |
 
 ## 8. 2026-12-29 HUD 增强轮（信息带/角标/朗读/去主题）
 
