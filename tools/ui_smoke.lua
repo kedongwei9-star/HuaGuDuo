@@ -2834,6 +2834,9 @@ if S12 and SET11 and ui11 then
 		"docs/qa/SETTINGS-6PAGE-REPORT.md" }
 	local labelOk, labelBad = true, nil
 	local labelScanned = 0
+	local docsProbe = io.open(here .. "/docs/qa/voice-packs.md", "r")
+	local docsPresent = docsProbe ~= nil
+	if docsProbe then docsProbe:close() end
 	for _, f in ipairs(labelDocs) do
 		local fh = io.open(here .. "/" .. f, "r")
 		if fh then
@@ -2849,8 +2852,13 @@ if S12 and SET11 and ui11 then
 			end
 		end
 	end
-	ok(labelScanned == #labelDocs, string.format("12.14: 音色文档全部可读(%d/%d)", labelScanned, #labelDocs))
-	ok(labelOk, "12.14: 文档音色标签与索引一致" .. (labelBad and ("（" .. labelBad .. "）") or ""))
+	--[包内(dist)按白名单不含 docs/, 此时明确跳过文档扫描而不是判失败; 源码树门禁必然覆盖文档]
+	local docsMissing = not docsPresent
+	ok(docsMissing or labelScanned == #labelDocs,
+		string.format("12.14: 音色文档全部可读(%d/%d)%s", labelScanned, #labelDocs,
+			docsMissing and " · 包内无 docs, 跳过" or ""))
+	ok(docsMissing or labelOk, "12.14: 文档音色标签与索引一致"
+		.. (docsMissing and "(包内无 docs, 跳过)" or (labelBad and ("（" .. labelBad .. "）") or "")))
 
 	-- 12.15 P3-03: 两个面板重置范围口径可见且差异明确(不改经典行为)
 	local scope12 = S12.resetScope()
