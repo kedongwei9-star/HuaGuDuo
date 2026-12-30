@@ -242,14 +242,19 @@ SETTINGS.flavorName = {
 }
 -- 设置层能力位: 参数是"当前端有没有这个能力", 不是"哪个版本号"
 SETTINGS.caps = {
-	-- 治疗驱散需要本端存在治疗驱散法术表(Compat.DispelMatrix 非空);
-	-- 经典旧世矩阵为空 → 该能力位 false
+	-- 治疗驱散需要**当前 flavor** 存在治疗驱散法术表;
+	-- [2026-12-31 A04 P2] 原实现判整张矩阵非空 → 任何一端有表就恒 true, 经典旧世永远不置灰;
+	-- 现按 Compat.Flavor 取本端子表判定(footer 矩阵键: TITAN/MOP/TBC/VANILLA),
+	-- 不回落 TITAN: 未识别/正式服没有本端表就是"不适用", 与 DispelSpells 的调用边界一致。
 	Dispel = {
 		test = function()
 			local C = HuaGuDuo.Compat
 			if not (C and C.DispelMatrix) then return false end
 			local m = C.DispelMatrix()
-			return type(m) == "table" and next(m) ~= nil
+			if type(m) ~= "table" then return false end
+			local f = C.Flavor
+			local byFlavor = f and m[f]
+			return type(byFlavor) == "table" and next(byFlavor) ~= nil
 		end,
 		why = "本端没有治疗驱散法术表",
 	},
