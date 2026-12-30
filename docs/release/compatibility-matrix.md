@@ -121,6 +121,7 @@ Vanilla 为 diff=24 且与基线完全一致 —— 不是 diff=0，原因见 §
 | 本轮实测（删语音用例 68 条 + A06/A04 新增 11 条） | 524 | 523 | 523 | 523 | 523 |
 
 - 读数命令：`COMPAT_PROFILE=<vanilla|tbc|titan|mop> HGD_TOC=<对应 TOC> lua tools/ui_smoke.lua`
+  （包内复跑因无 `docs/` 会跳过 §13.6 的文档对拍，计数比源码树少 8 条：包内 516/515 vs 源码树 524/523，属预期）
   （预置存档口径再加 `HGD_SEED_SV=1`；兜底口径用 `HGD_TOC=HuaGuDuo.toc`）。
 - 版本隔离轮的差值来自新增的 §13（A04 门控 5 条 + A06 文档读数 2 条）；桩同时补了 `Disable`/`Enable`/`IsEnabled`
   的启用态读回（此前落到"未知键空实现"，置灰行为无法断言）。
