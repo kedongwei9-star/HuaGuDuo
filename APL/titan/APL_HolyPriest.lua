@@ -146,8 +146,13 @@ if spellId then keyOfSpell[spellId] = key end
 local macroText = "/cast [@" .. unit .. ",help,nodead] " .. macroSpellName
 table.insert(actionList, {id, "macro", macroText, GetSpellTexture(spellId)})
 end
+--[A8 2026-12-30 数据审计: 行 ID 必须固定顺序 —— 原实现用 pairs(S) 遍历, 不同 Lua/不同进程
+--的哈希序不同, 同一专精每次加载给"哪个技能×哪个单位"分配的行 ID 会变: 重放不可确定(110/111),
+--按行 ID 保存的开关也会漂移到别的行. 改为显式顺序表(与 S 的声明顺序一致), 只遍历有显示名的键.]
+local SOrder = { "POM", "RENEW", "CIRCLE", "FLASH", "BINDING", "PRAYER", "GREATER", "GS", "DISPEL" }
 for _, unit in ipairs(units) do
-for key, sid in pairs(S) do
+for _, key in ipairs(SOrder) do
+local sid = S[key]
 --[2026-11-02 修复: S含SHADOWFIEND/INNERFIRE/DIVINEHYMN/FEARWARD, 但spellNames只登记了
 --随单位变体的9个技能; 原实现按pairs(S)全量遍历, 取到这些键时spellNames[key]=nil,
 --addUnitMacro内字符串拼接报错(APL_HolyPriest.lua:110 attempt to concatenate nil),
@@ -412,14 +417,11 @@ end
 
 -- [2026-11-02 治疗响应优化] 移除0.5s硬节流——治疗需要对坦克掉血即时反应,
 -- Executor已通过GCD窗口控制求值频率, APL层只需返回当前最优技能即可。
-local lastActionID = 0
+--[A8 2026-12-30 数据审计: 同时去掉"上一拍缓存"(lastActionID): 原实现在 GCD 未进排队窗口时
+--直接返回上一拍的推荐, 同一拍的结果依赖历史 → 重放不确定(110/111). 现在每拍都按当前状态重算,
+--回调纯函数化, 重放可复现; 求值频率仍由 Executor 的 GCD 窗口控制, 不会每帧多算.]
 local function APLCallback()
-local GCD = HGD_getSpellCD(61304)
-local CastWindow = (tonumber(GetCVar("SpellQueueWindow")) or 400)/1000
-if GCD <= CastWindow then
-lastActionID = callbackHealer()
-end
-return lastActionID
+return callbackHealer()
 end
 
 HuaGuDuo.APL_HolyPriest = {
