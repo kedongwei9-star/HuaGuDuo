@@ -95,6 +95,47 @@ end)
 -- 放在 applyDefaults 之前, 供默认值校验与角标布局共用同一份合法角名]
 local HUD_CORNERS = { TOPLEFT = true, TOPRIGHT = true, BOTTOMLEFT = true, BOTTOMRIGHT = true }
 
+--[2026-12-30 P0-02 设置串数值边界(与设置页滑杆区间同口径), 集中在一张表里:
+-- scale 滑杆 0.5~3.0; hudSideScale 0.5~1.0; HUD 位置偏移允许 ±4096;
+-- 面板像素尺寸再兜一道(scale=50 会让信息带变成 5700×2500 px, 全屏被一块透明底板盖住).
+-- 注意: UI.lua 主 chunk 已接近 Lua 5.1 的 200 个 local 上限, 这里只占 1 个 local]
+local SETTINGS = {
+	version = 1,
+	scaleMin = 0.5, scaleMax = 3.0,
+	sideMin = 0.5, sideMax = 1.0,
+	posLimit = 4096,
+	panelMaxW = 420, panelMaxH = 220,
+	--[字段白名单(唯一来源): 类型 + 取值范围. 导出与导入共用, 避免"能导出却导入不了"的漂移]
+	fields = {
+		enabled = "bool", keybind = "str", keybind2 = "str", keybindCycle = "str",
+		scale = "num", showCD = "bool", dimCooldown = "bool", showIcon = "bool",
+		hudFade = "bool", lockPos = "bool", autoRacial = "bool", autoTrinket = "bool",
+		autoPotion = "bool", disableAOE = "bool", hideHud = "bool",
+		hudSideScale = "num", hudDensity = "enum", hudAutoAdapt = "bool",
+		ttsEnabled = "bool", ttsVoice = "enum", ttsVolume = "enum", ttsScope = "enum",
+		hudCorner = "corner", x = "num", y = "num",
+	},
+	bounds = {
+		scale = { 0.5, 3.0 },
+		hudSideScale = { 0.5, 1.0 },
+		x = { -4096, 4096 },
+		y = { -4096, 4096 },
+	},
+	--[枚举字段的合法值(与 applyDefaults 的回落表同口径)]
+	enum = {
+		hudDensity = { minimal = true, standard = true, assist = true },
+		ttsVoice = { female_calm = true, female_bright = true, male_calm = true },
+		ttsVolume = { low = true, mid = true, high = true },
+		ttsScope = { current = true, next = true, both = true },
+	},
+}
+local function clampNum(v, minV, maxV, def)
+	v = tonumber(v)
+	if not v or v ~= v then return def end
+	if v < minV then return minV end
+	if v > maxV then return maxV end
+	return v
+end
 local function applyDefaults(t)
 --[2026-12-29 M6 P2缺陷修复(开关复位): 原写法 `t.x = t.x ~= nil and t.x or true` 在 t.x==false 时
 -- 因 Lua 的 and/or 取值规则落到 `or true`, 用户关掉开关后 /reload 又被重置为开(enabled/showCD/
@@ -103,7 +144,9 @@ local function applyDefaults(t)
 if t.enabled == nil then t.enabled = true end
 t.keybind = t.keybind or "F8"
 if t.keybind == "ALT-1" then t.keybind = "F8" end
-t.scale = t.scale or 1.0
+--[2026-12-30 P0-02: 缩放既要挡住导入串的超界值(scale=50 → 5700×2500 px),
+-- 也要兜住旧存档里已落盘的历史脏值; 缺省仍是 1.0]
+t.scale = clampNum(t.scale, SETTINGS.scaleMin, SETTINGS.scaleMax, 1.0)
 --[2026-12-29 M6 UI取舍: 「资源条轨道」透明度设置项随跑马灯/血条/蓝条一并删除,
 -- 旧存档残留 alpha 键在此一次性清理(幂等), 不影响其它显示设置]
 t.alpha = nil
@@ -151,8 +194,9 @@ if t.ttsScope ~= "current" and t.ttsScope ~= "next" and t.ttsScope ~= "both" the
 --[2026-12-30 M6 治疗一键驱散: 默认 false. 关闭时本模块对 APL/推荐/按键/HUD 零改动;
 -- 只有治疗专精 + 开启时才把驱散作为最高优先级动作插入(不改 APL 数据文件)]
 if t.dispelEnabled == nil then t.dispelEnabled = false end
-t.x = t.x or -200
-t.y = t.y or 100
+--[2026-12-30 P0-02: HUD 位置偏移同样限幅(±4096), 防止导入串把信息带丢到屏幕外找不回来]
+t.x = clampNum(t.x, -SETTINGS.posLimit, SETTINGS.posLimit, -200)
+t.y = clampNum(t.y, -SETTINGS.posLimit, SETTINGS.posLimit, 100)
 --[2026-12-29 HUD最小化: 角标贴屏幕四角之一; 拖动松手吸附最近角落并写回本键, 旧存档无此键时补默认]
 --[2026-12-30 修复(c029de1 泰坦实测): 默认角从右下改为左上 —— 右下与 ElvUI 小地图热区重叠,
 -- 悬停/点击会被小地图吃掉. 已有存档里的合法角名(含 TOPRIGHT)不强制改写, 只在非法/缺失时回落左上]
@@ -499,17 +543,18 @@ return v
 end
 UI.hudSideScale = hudSideScale
 --[bandW=信息带总宽, slot=中心槽边长, side=两侧槽边长, gap=槽间距, pad=面板内边距(均已乘缩放)]
-local function hudMetrics(v)
+local function hudMetrics(v, sideScale)
 v = v or db.scale or 1
 local slot = HUD_SLOT * v
-local side = slot * hudSideScale()
+--[2026-12-30 P0-02: 可选 sideScale 让导入校验在"写存档前"按候选值算面板尺寸]
+local side = slot * (tonumber(sideScale) or hudSideScale())
 local gap = HUD_GAP * v
 local pad = HUD_PAD * v
 local bandW = slot + 2 * (side + gap)
 return bandW, slot, side, gap, pad
 end
-local function hudPanelSize(v)
-local bandW, slot, _, _, pad = hudMetrics(v)
+local function hudPanelSize(v, sideScale)
+local bandW, slot, _, _, pad = hudMetrics(v, sideScale)
 return bandW + 2 * pad, slot + 2 * pad
 end
 
@@ -1034,14 +1079,20 @@ if db.enabled == false then badge:Hide() end
 --[2026-12-29 HUD渐隐(用户新增, 2026-12-29 二轮修订: 角标解耦): 状态机
 --   目标 alpha: db.hudFade==false → 1(常显); InCombatLockdown() → 1(战斗中锁定可见);
 --              hudHover(鼠标在信息带热区内) → 1; 其余(非战斗且鼠标不在 HUD 上) → 0
---   实际 alpha: OnUpdate 线性插值(0.25s), 只 SetAlpha, 绝不 Hide —— 渐隐后鼠标仍能命中,
---              鼠标回到原位置即可淡入; EnableMouse(true) 全程保持(非点击穿透)
+--   实际 alpha: OnUpdate 线性插值(0.25s), 只 SetAlpha, 绝不 Hide
+--[2026-12-30 P0-05 隐形挡鼠标修复: 原实现渐隐到 alpha 0 后仍 EnableMouse(true) 全程保持,
+--  一块"看不见的信息带"照旧吃点击(屏幕中央点选/转视角都会先被它吞掉). 现在:
+--    · alpha 0 → panel:EnableMouse(false)(完全点击穿透, 不挡下面任何东西);
+--    · alpha > 0(有可见度/战斗中/常显) → EnableMouse(true)(悬停与拖动照旧);
+--    · 透明期间 OnEnter 不会再触发, 所以每帧用"光标几何落在信息带矩形内"判定重新淡入,
+--      鼠标移回来仍能淡入, 不需要额外热区帧]
 --   作用对象: 只作用信息带(主面板 = 信息带 + 上下功能带); 角标改由独立的 hover 可见性状态机
 --              控制(见下方 badge 可见性), 不再随整条 HUD 一起淡出, 也不再共用本 alpha
 --   热区: 信息带整块(尺寸恒定); 角标另有自己的热区, 不参与本状态机]
 local HUD_FADE_TIME = 0.25
 local hudAlpha = 1
 local hudHover = false
+local hudMouseOn = true
 local function hudFadeTarget()
 if db.hudFade == false then return 1 end
 if InCombatLockdown() then return 1 end
@@ -1050,13 +1101,40 @@ end
 setHudHover = function(v)
 hudHover = v and true or false
 end
---[整条信息带的 alpha 只落在主面板上(角标已解耦, 不再共用)]
+--[透明时才关闭鼠标命中: 只改鼠标不改显隐, 与"绝不 Hide"的既有口径一致]
+local function setHudMouse(on)
+on = on and true or false
+if hudMouseOn == on then return end
+hudMouseOn = on
+panel:EnableMouse(on)
+end
+--[光标是否落在信息带矩形内(纯几何, 不依赖 frame 是否吃鼠标):
+-- 透明期 EnableMouse(false) 后 IsMouseOver/OnEnter 都可能失效, 用屏幕坐标兜住"移回来即淡入"]
+local function pointerOverHud()
+if panel.IsMouseOver and panel:IsMouseOver() then return true end
+local gcp = _G.GetCursorPosition
+if type(gcp) ~= "function" then return false end
+local ok, x, y = pcall(gcp)
+if not ok or not (x and y) then return false end
+local scale = (panel.GetEffectiveScale and panel:GetEffectiveScale()) or 1
+if scale <= 0 then scale = 1 end
+local left, right, top, bottom = panel:GetLeft(), panel:GetRight(), panel:GetTop(), panel:GetBottom()
+if not (left and right and top and bottom) then return false end
+x, y = x / scale, y / scale
+return x >= left and x <= right and y >= bottom and y <= top
+end
+--[整条信息带的 alpha 只落在主面板上(角标已解耦, 不再共用); 鼠标命中跟着可见度走]
 local function applyHudAlpha()
 panel:SetAlpha(hudAlpha)
+setHudMouse(hudAlpha > 0.001)
 end
 local function stepHudFade(dt)
 local target = hudFadeTarget()
-if hudAlpha == target then return end
+if hudAlpha == target then
+--[透明静止态: 每拍检查光标有没有重新进入信息带, 否则渐隐后永远回不来]
+if hudAlpha <= 0.001 then setHudHover(pointerOverHud()) end
+return
+end
 local step = (dt or 0) / HUD_FADE_TIME
 if hudAlpha < target then
 hudAlpha = math.min(target, hudAlpha + step)
@@ -1064,6 +1142,7 @@ else
 hudAlpha = math.max(target, hudAlpha - step)
 end
 applyHudAlpha()
+if hudAlpha <= 0.001 then setHudHover(pointerOverHud()) end
 end
 local function hudFadeState()
 return {
@@ -1072,14 +1151,13 @@ target = hudFadeTarget(),
 hover = hudHover,
 enabled = db.hudFade ~= false,
 combat = InCombatLockdown() and true or false,
+mouse = hudMouseOn,
 }
 end
 --[拖动期间强制视为 hover(面板被鼠标抓住时不能淡出); 松手后按鼠标实际位置复位.
 -- 角标已与信息带渐隐解耦, 不再参与本热区判定]
 refreshHudHover = function()
-local over = false
-if panel.IsMouseOver and panel:IsMouseOver() then over = true end
-setHudHover(over)
+setHudHover(pointerOverHud())
 end
 --[对外审计口: 冒烟直接驱动 hover/插值/战斗态, 不依赖真实鼠标或战斗]
 UI.hudFade = { state = hudFadeState, tick = stepHudFade, setHover = setHudHover, refreshHover = refreshHudHover }
@@ -5239,8 +5317,10 @@ end
 end
 elseif msg == "export" then
 
-local parts = {}
-local scalars = { "enabled","keybind","keybind2","keybindCycle","scale","showCD","dimCooldown","showIcon","hudFade","lockPos","autoRacial","autoTrinket","autoPotion","disableAOE","hideHud","hudSideScale","hudDensity","hudAutoAdapt","ttsEnabled","ttsVoice","ttsVolume","ttsScope","dispelEnabled" }
+--[2026-12-30 P0-02: 串首带版本字段(导入侧据此拒绝"未来版本"的串), 并补齐 hudCorner/x/y,
+-- 换角色后贴角与信息带位置也能还原; dispelEnabled 仍导出(便于核对), 但导入侧按 P0-04 安全隔离拒绝]
+local parts = { "ver=" .. SETTINGS.version }
+local scalars = { "enabled","keybind","keybind2","keybindCycle","scale","showCD","dimCooldown","showIcon","hudFade","lockPos","autoRacial","autoTrinket","autoPotion","disableAOE","hideHud","hudSideScale","hudDensity","hudAutoAdapt","ttsEnabled","ttsVoice","ttsVolume","ttsScope","hudCorner","x","y","dispelEnabled" }
 for _, k in ipairs(scalars) do
 local v = db[k]
 if v ~= nil then parts[#parts+1] = k .. "=" .. tostring(v) end
@@ -5252,19 +5332,82 @@ elseif msg == "import" or msg:match("^import%s") then
 local arg = rawMsg:match("^%S+%s+(.+)$")
 if not arg or arg == "" then print("花咕朵[导入] 用法: /hgd import <导出的设置串>"); return end
 --[2026-10-20 L1修复: 导入串key原样写入db, 任意key注入(如meta=x)会让migrateConfig把meta当表索引而崩溃.
--- 仅接受与导出一致的标量白名单key, 其余静默跳过]
-local importAllow = { enabled=true,keybind=true,keybind2=true,keybindCycle=true,scale=true,showCD=true,dimCooldown=true,showIcon=true,hudFade=true,lockPos=true,autoRacial=true,autoTrinket=true,autoPotion=true,disableAOE=true,
-hideHud=true,hudSideScale=true,hudDensity=true,hudAutoAdapt=true,ttsEnabled=true,ttsVoice=true,ttsVolume=true,ttsScope=true,dispelEnabled=true }
+-- 仅接受与导出一致的标量白名单key]
+--[2026-12-30 P0-02 重写: 白名单只算第一道门, 还要按字段类型/边界逐条校验:
+--   · 版本字段 ver 高于本插件支持的版本 → 整串拒绝(不猜着读);
+--   · scale/hudSideScale/x/y 有明确区间, 且缩放折算出的面板像素不得超界(scale=50 → 5700×2500 px);
+--   · 角标必须落在四个合法角名; 枚举字段只认合法值; 布尔字段只认 true/false;
+--   · 一键驱散(dispelEnabled)移出导入白名单(安全隔离), 只能由用户在设置页手动开启;
+--   · 被拒字段汇总成一行提示, 不静默吞掉]
+local incoming = {}
 for k, v in string.gmatch(arg, "([%w_]+)=([^%s]+)") do
-if not importAllow[k] then
--- 非白名单key跳过
-elseif v == "true" then db[k] = true
-elseif v == "false" then db[k] = false
-elseif tonumber(v) then db[k] = tonumber(v)
-else db[k] = v end
+incoming[#incoming+1] = { key = k, raw = v }
+end
+local declaredVer
+for i = 1, #incoming do
+if incoming[i].key == "ver" then declaredVer = tonumber(incoming[i].raw) end
+end
+if declaredVer and (declaredVer ~= declaredVer or declaredVer < 1 or declaredVer > SETTINGS.version) then
+print(string.format("花咕朵[导入] 版本不符: 串 ver=%s, 本插件支持 1~%d; 已拒绝整串",
+tostring(declaredVer), SETTINGS.version))
+return
+end
+local accepted, rejected = {}, {}
+local function reject(label, why) rejected[#rejected+1] = label .. "(" .. why .. ")" end
+for i = 1, #incoming do
+local k, raw = incoming[i].key, incoming[i].raw
+local kind = SETTINGS.fields[k]
+if k == "ver" then
+-- 版本字段只用于校验, 不落存档
+elseif k == "dispelEnabled" then
+reject(k .. "=" .. raw, "安全隔离, 请在设置页手动开启")
+elseif not kind then
+reject(k, "不在白名单")
+elseif kind == "bool" then
+if raw == "true" then accepted[k] = true
+elseif raw == "false" then accepted[k] = false
+else reject(k .. "=" .. raw, "只接受 true/false") end
+elseif kind == "num" then
+local n = tonumber(raw)
+local b = SETTINGS.bounds[k]
+if not n or n ~= n then reject(k .. "=" .. raw, "不是数字")
+elseif b and (n < b[1] or n > b[2]) then
+reject(k .. "=" .. raw, string.format("超出 %.2f~%.2f", b[1], b[2]))
+else accepted[k] = n end
+elseif kind == "enum" then
+local set = SETTINGS.enum[k]
+if set and set[raw] then accepted[k] = raw else reject(k .. "=" .. raw, "非法取值") end
+elseif kind == "corner" then
+if HUD_CORNERS[raw] then accepted[k] = raw else reject(k .. "=" .. raw, "非法角名") end
+else
+if raw == "" then reject(k, "空值") else accepted[k] = raw end
+end
+end
+--[尺寸兜底: 用"即将生效的 scale × hudSideScale"折算面板像素, 超界就拒绝这个 scale]
+local effScale = tonumber(accepted.scale) or tonumber(db.scale) or 1
+local effSide = tonumber(accepted.hudSideScale) or hudSideScale()
+local pw, ph = hudPanelSize(effScale, effSide)
+if pw > SETTINGS.panelMaxW or ph > SETTINGS.panelMaxH then
+accepted.scale = nil
+reject(string.format("scale=%s", tostring(effScale)),
+string.format("面板 %.0f×%.0f px 超出 %d×%d", pw, ph, SETTINGS.panelMaxW, SETTINGS.panelMaxH))
+end
+local applied = 0
+for k, v in pairs(accepted) do db[k] = v applied = applied + 1 end
+if #rejected > 0 then
+print("花咕朵[导入] 已拒绝 " .. #rejected .. " 项: " .. table.concat(rejected, "; "))
+end
+if applied == 0 then
+print("花咕朵[导入] 没有可应用的合法字段, 设置未改动")
+return
 end
 applyBrandScale(db.scale or 1)
 applyHudVisibility()
+if accepted.x or accepted.y then
+panel:ClearAllPoints()
+panel:SetPoint("CENTER", UIParent, "CENTER", db.x or 0, db.y or 0)
+end
+if accepted.hudCorner then applyBadgeCorner() end
 if Executor and Executor.setKeybind then Executor.setKeybind(db.keybind or "F8") end
 if Executor and Executor.setKeybind2 then Executor.setKeybind2(db.keybind2) end
 if Executor and Executor.setKeybindCycle then Executor.setKeybindCycle(db.keybindCycle) end
@@ -5279,11 +5422,12 @@ showCb:SetChecked(db.showCD ~= false)
 dimCb:SetChecked(db.dimCooldown ~= false); showIconCb:SetChecked(db.showIcon ~= false); lockCb:SetChecked(db.lockPos == true)
 enableCb:SetChecked(db.enabled ~= false)
 aoeCb:SetChecked(db.disableAOE == true)
---[2026-12-30 M6 一键驱散: 导入后开关勾选态与注入状态一起刷新(脱战即时生效)]
+--[2026-12-30 M6 一键驱散: 导入后开关勾选态与注入状态一起刷新(脱战即时生效).
+-- P0-04 起导入串不再能打开驱散, 这里读到的仍是用户手动设置的值]
 if UI._dispelCb then UI._dispelCb:SetChecked(db.dispelEnabled == true) end
 if HuaGuDuo.Dispel and HuaGuDuo.Dispel.Sync then HuaGuDuo.Dispel.Sync() end
 HuaGuDuo.migrateConfig(db)
-print("花咕朵[导入] 设置已应用")
+print("花咕朵[导入] 设置已应用(" .. applied .. " 项)")
 elseif msg == "wf" then
 
 local start = GetTime()
