@@ -248,6 +248,12 @@ local navBtns, pageFrames, pageBars = {}, {}, {}
 local ROWS = {}      -- key → { refresh=fn, hl=texture, frame=row }
 local INFO = {}      -- 只读信息行（不占设置键，但值要随状态刷新）
 local SEARCH = {}    -- { label, key, page, sec, kw }
+--[版本隔离 A04: 只读测试钩子, 返回某键的行信息(含 na=本端不适用原因, label=文案 FontString).
+-- 不参与业务逻辑; 离线冒烟据此断言"六页面板确实置灰并写明原因"]
+function S6.rowInfo(key)
+	local list = ROWS[key]
+	return list and list[1] or nil
+end
 local SEARCH_BY_PAGE = {}
 local SEARCH_IX = {} -- "page|key(或@label)" → 条目, 供静态索引/重建去重
 local PIN_ROWS = {}
@@ -380,8 +386,20 @@ local function baseRow(card, y, key, label, tip, kw, page)
 	lbl:SetJustifyH("LEFT")
 	lbl:SetText(label)
 	lbl:SetTextColor(cv(C.textHi))
+	--[版本隔离 A04: 本端不适用的键改写标签并在 tooltip 追加原因; 控件由 addBool/addEnum/addSlider 置灰.
+	-- 判定走 UI.SETTINGS.applicable(与经典面板同一份), 不写存档、不改支持端默认值]
+	local naWhy = nil
+	if key and SETTINGS.applicable then
+		local okApp, why = SETTINGS.applicable(KM[key] or { key = key })
+		if not okApp then naWhy = tostring(why or "本端不适用") end
+	end
+	if naWhy then
+		lbl:SetText(label .. "（本端不适用：" .. naWhy .. "）")
+		lbl:SetTextColor(cv(C.warm))
+		tip = (tip and (tip .. "\n") or "") .. "本端不适用：" .. naWhy
+	end
 	if tip then makeTip(row, tip) end
-	local info = { frame = row, hl = hl, badge = badge, label = lbl, page = page }
+	local info = { frame = row, hl = hl, badge = badge, label = lbl, page = page, na = naWhy }
 	if key then
 		local list = ROWS[key]
 		if not list then list = {} ROWS[key] = list end
@@ -417,8 +435,18 @@ local function addBool(page, card, y, key, sec)
 	local row, info = baseRow(card, y, key, m[1], m[2], m[3], page)
 	local cb = makeCheck(row, function(v) S6.set(key, v) end)
 	cb:SetPoint("RIGHT", row, "RIGHT", -6, 0)
+	if info.na then
+		-- 本端不适用: 置灰且不可点; 存档值不动(切回支持端仍按原默认/用户值)
+		if cb.Disable then cb:Disable() end
+		cb:SetAlpha(0.45)
+	end
 	info.refresh = function()
 		cb:SetChecked(boolGet(key))
+		if info.na then
+			info.badge:SetText(BADGE_TXT.na)
+			info.badge:SetTextColor(badgeColor("na"))
+			return
+		end
 		local st = rowState(key)
 		info.badge:SetText(BADGE_TXT[st] or "")
 		info.badge:SetTextColor(badgeColor(st))
@@ -447,6 +475,10 @@ local function addEnum(page, card, y, key, sec)
 	local btn = makeButton(row, "--", 210, 20)
 	btn:SetPoint("RIGHT", row, "RIGHT", -6, 0)
 	info.btn = btn
+	if info.na then
+		if btn.Disable then btn:Disable() end
+		btn:SetAlpha(0.45)
+	end
 	btn:SetScript("OnClick", function()
 		local order = enumOrder(key)
 		if #order == 0 then return end
@@ -458,6 +490,11 @@ local function addEnum(page, card, y, key, sec)
 	info.refresh = function()
 		local v = gdb()[key]
 		btn.text:SetText(enumText(key, v))
+		if info.na then
+			info.badge:SetText(BADGE_TXT.na)
+			info.badge:SetTextColor(badgeColor("na"))
+			return
+		end
 		local st = rowState(key)
 		info.badge:SetText(st == "na" and BADGE_TXT.na or (st == "on" and "已改" or "默认"))
 		info.badge:SetTextColor(badgeColor(st))
@@ -497,6 +534,11 @@ local function addSlider(page, card, y, key, sec, min, max, step, fmt)
 		local curV = (s.GetValue and tonumber(s:GetValue())) or nil
 		if curV ~= v then s:SetValue(v) end
 		val:SetText(fmt and fmt(v) or tostring(v))
+		if info.na then
+			info.badge:SetText(BADGE_TXT.na)
+			info.badge:SetTextColor(badgeColor("na"))
+			return
+		end
 		local st = rowState(key)
 		info.badge:SetText(st == "on" and "已改" or "默认")
 		info.badge:SetTextColor(badgeColor(st))
@@ -505,6 +547,10 @@ local function addSlider(page, card, y, key, sec, min, max, step, fmt)
 		S6.set(key, v)
 	end)
 	info.slider = s
+	if info.na then
+		if s.Disable then s:Disable() end
+		s:SetAlpha(0.45)
+	end
 	info.refresh()
 	pushSearch(page, sec, m[1], key, m[3])
 	return y - SLIDER_H

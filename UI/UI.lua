@@ -111,6 +111,9 @@ local SETTINGS = {
 --   ctl    UI.ctl 里的控件键(buildConfig 末尾回填; 无控件则不给该字段)
 --   dep    依赖键: 只有依赖键为"真"时该键才有意义(覆盖守卫按此断言, 本轮不改视觉)
 --   enum   合法值列表(enum 类型); min/max 数值边界(num 类型)
+--   flavors 该键有意义的客户端列表(TITAN/MOP/TBC/VANILLA); 缺省 = 全端适用
+--   caps   依赖的设置层能力位(见 SETTINGS.caps); 缺省 = 无额外要求
+--          两者只决定"界面是否置灰 + 说明原因", 不改存档值、不改支持端的默认值与行为
 --   export / reset / imp  三类清单的开关(缺省: group=="setting" 时均为 true)
 -- 清单与源码/存档的一致性由 tools/ui_smoke.lua §11 与 tools/apl_data_audit_test.lua 断言]
 SETTINGS.keys = {
@@ -148,9 +151,12 @@ SETTINGS.keys = {
 	{ key = "ttsVolume", kind = "enum", group = "setting", page = 2, ctl = "ttsVolumeBtn", dep = "ttsEnabled", spage = 4 },
 	{ key = "ttsScope", kind = "enum", def = "both", group = "setting", page = 2, ctl = "ttsScopeBtn",
 		dep = "ttsEnabled", spage = 4 },
-	--[治疗一键驱散: 默认关闭; P0-04 安全隔离 → 导入串不写回(imp=false), 只能设置页手动开]
+	--[治疗一键驱散: 默认关闭; P0-04 安全隔离 → 导入串不写回(imp=false), 只能设置页手动开.
+	--[版本隔离 A04: 经典旧世没有治疗专精 APL/驱散法术矩阵(Compat.DispelMatrix.VANILLA 为空),
+	-- 本端不适用 → 置灰并写明原因; 其它端默认值(false)与行为一字不改]
 	{ key = "dispelEnabled", kind = "bool", def = false, group = "setting", page = 2, ctl = "dispelCb",
-		imp = false, spage = 5 },
+		imp = false, spage = 5, flavors = { "TITAN", "MOP", "TBC" }, caps = { "Dispel" },
+		why = "经典旧世没有治疗专精循环数据, 驱散动作无处插入" },
 	-- 角标贴角/信息带位置: 由拖动写入(无页面控件), 但属于用户设置, 必须能导出/导入/恢复默认
 	--[角标贴角: 默认左上(右下与 ElvUI 小地图热区重叠); 已有合法角名不强制改写]
 	{ key = "hudCorner", kind = "corner", def = "TOPLEFT", group = "setting", page = 0, ctl = "badge", spage = 3 },
@@ -159,9 +165,14 @@ SETTINGS.keys = {
 	{ key = "y", kind = "num", def = 100, min = -4096, max = 4096, group = "setting", page = 0, ctl = "panel", spage = 3 },
 	-- 输出页
 	{ key = "lockPos", kind = "bool", def = false, group = "setting", page = 1, ctl = "lockCb", spage = 3 },
-	{ key = "autoRacial", kind = "bool", def = true, group = "setting", page = 3, ctl = "autoRacialCb", spage = 2 },
+	--[版本隔离 A04: 自动种族爆发/自动药水用的是泰坦(3.80.2)体系的种族技能与爆发药水 ID 表
+	-- (Core/Engine.lua 的 RACIAL_BURST_IDS / BURST_POTION_*), TBC/Vanilla/MoP 的对应的 ID 不在这张表里,
+	-- 打开也不会有任何效果 → 本端置灰并说明; 泰坦端默认值(true)与运行期行为不变]
+	{ key = "autoRacial", kind = "bool", def = true, group = "setting", page = 3, ctl = "autoRacialCb", spage = 2,
+		flavors = { "TITAN" }, why = "本端没有对应的种族爆发技能 ID（引擎 ID 表只覆盖泰坦）" },
 	{ key = "autoTrinket", kind = "bool", def = true, group = "setting", page = 3, ctl = "autoTrinketCb", spage = 2 },
-	{ key = "autoPotion", kind = "bool", def = true, group = "setting", page = 3, ctl = "autoPotionCb", spage = 2 },
+	{ key = "autoPotion", kind = "bool", def = true, group = "setting", page = 3, ctl = "autoPotionCb", spage = 2,
+		flavors = { "TITAN" }, why = "本端没有对应的爆发药水 ID（引擎 ID 表只覆盖泰坦）" },
 	{ key = "disableAOE", kind = "bool", def = false, group = "setting", page = 3, ctl = "aoeCb", spage = 2 },
 	-- 按专精表(不导出; 恢复默认清空)
 	{ key = "hideAutoAttack", kind = "map", group = "spec", page = 2, ctl = "hideAutoCb", reset = true, spage = 3 },
@@ -229,6 +240,85 @@ SETTINGS.keys = {
 	{ key = "traceDump", kind = "legacy" },
 	{ key = "traceMeta", kind = "legacy" },
 }
+--[版本隔离 A04(设置 flavor 门控): flavors/caps 缺省 = 全端适用.
+-- 文案与判定只依赖 Core/Compat(客户端识别与驱散矩阵), 不写死 Interface 号;
+-- 两套面板(六页/经典)共用同一份判定, 避免各写一套置灰规则]
+SETTINGS.flavorName = {
+	TITAN = "泰坦", MOP = "熊猫人怀旧", TBC = "燃烧远征", VANILLA = "经典旧世",
+	RETAIL = "正式服", UNKNOWN = "未知客户端",
+}
+-- 设置层能力位: 参数是"当前端有没有这个能力", 不是"哪个版本号"
+SETTINGS.caps = {
+	-- 治疗驱散需要本端存在治疗驱散法术表(Compat.DispelMatrix 非空);
+	-- 经典旧世矩阵为空 → 该能力位 false
+	Dispel = {
+		test = function()
+			local C = HuaGuDuo.Compat
+			if not (C and C.DispelMatrix) then return false end
+			local m = C.DispelMatrix()
+			return type(m) == "table" and next(m) ~= nil
+		end,
+		why = "本端没有治疗驱散法术表",
+	},
+}
+-- 返回 ok, reason; reason 只在 ok=false 时有值(界面据此显示"本端不适用：<reason>")
+function SETTINGS.applicable(e)
+	if type(e) ~= "table" then return true, nil end
+	local cur = HuaGuDuo.Compat and HuaGuDuo.Compat.Flavor or "UNKNOWN"
+	if type(e.flavors) == "table" and #e.flavors > 0 then
+		local hit = false
+		for i = 1, #e.flavors do
+			if e.flavors[i] == cur then hit = true break end
+		end
+		if not hit then
+			return false, e.why or ("只有" .. table.concat(e.flavors, "/") .. " 支持")
+		end
+	end
+	if type(e.caps) == "table" then
+		for i = 1, #e.caps do
+			local c = SETTINGS.caps[e.caps[i]]
+			if c and c.test and not c.test() then
+				return false, e.why or c.why or ("缺少能力位 " .. tostring(e.caps[i]))
+			end
+		end
+	end
+	return true, nil
+end
+-- 供诊断/冒烟: 当前端不适用的键清单
+function SETTINGS.unsupportedKeys()
+	local out = {}
+	for i = 1, #SETTINGS.keys do
+		local e = SETTINGS.keys[i]
+		local ok = SETTINGS.applicable(e)
+		if not ok then out[#out + 1] = e.key end
+	end
+	return out
+end
+--[经典面板 flavor 门控: 把"本端不适用"的控件置灰, 并在标签后写明原因.
+-- 只改呈现: 不写存档、不调 set()、不接受点击; 支持端的默认值与运行期行为不变.
+-- 六页面板在 UI/Settings6.lua 的 baseRow/addBool 里做同一件事(同一份 SETTINGS.applicable)]
+function UI.applyFlavorGates()
+	if not (UI.ctl and SETTINGS.applicable) then return 0 end
+	local n = 0
+	for i = 1, #SETTINGS.keys do
+		local e = SETTINGS.keys[i]
+		local c = e.ctl and UI.ctl[e.ctl]
+		if c then
+			local ok, why = SETTINGS.applicable(e)
+			if not ok then
+				n = n + 1
+				if c.Disable then c:Disable() end
+				if c.SetAlpha then c:SetAlpha(0.45) end
+				if c._hgdLabel then
+					c._hgdLabel:SetText((c._hgdCaption or e.key) .. "（本端不适用：" .. tostring(why) .. "）")
+					c._hgdLabel:SetTextColor(0.55, 0.55, 0.55)
+				end
+			end
+		end
+	end
+	UI.flavorGatedCount = n
+	return n
+end
 --[音色/音量 ID、显示名、默认值取 Data/VoiceIndex.lua(生成物): 运行期只认这一份;
 -- 索引缺失时朗读不可用(设置页会显式提示), 不做静默回落]
 --[用挂到 SETTINGS 上的函数做派生: 内部局部变量不占主 chunk 的 200 local 配额]
@@ -2720,6 +2810,9 @@ lbl:SetPoint("LEFT", cb, "RIGHT", 6, 0)
 lbl:SetJustifyH("LEFT") --[2026-11-01 修复标签在宽框内居中导致与勾选框分离，强制左对齐]
 lbl:SetText(caption)
 lbl:SetTextColor(cv(C.textHi))
+--[版本隔离 A04: 经典面板按 SETTINGS.flavors/caps 置灰时要改标签文案, 这里把标签与原文留在控件上,
+-- 由 UI.applyFlavorGates 统一处理(避免两套面板各写一份判定)]
+cb._hgdLabel, cb._hgdCaption = lbl, caption
 
 local _lw = (x == COL1) and (COL2 - x - 6 - 16 - 4) or (CFG_W - x - 6 - 16 - 4)
 lbl:SetWidth(math.max(60, _lw))
@@ -5147,6 +5240,8 @@ UI.config = cfg
 -- UI/Settings6.lua 加载时就占用了这个出口; 只有它缺席(单独拆包)时才回落到经典页签]
 if UI.showPage == nil then UI.showPage = showPageClassic end
 UI.showPageClassic = showPageClassic
+--[版本隔离 A04: 经典面板的 flavor 门控在控件回填之后统一执行(与六页面板共用 SETTINGS.applicable)]
+UI.applyFlavorGates()
 end
 --[2026-10-21 D05整改: 幂等确保面板已构建——/hgd打开/UI.openConfig/导入设置/诊断命令等首次读写面板前调用.
 -- 构建仅CreateFrame普通框架, 非受保护, 战斗中首次打开也安全; 拖拽/缩放原有InCombatLockdown守卫不变]

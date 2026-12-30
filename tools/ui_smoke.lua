@@ -181,6 +181,16 @@ local function newWidget(kind, name)
 			if k == "SetChecked" then
 				return function(self, v) self._checked = v and true or false return self end
 			end
+			--[版本隔离 A04: 置灰断言需要可读回的启用态(真实控件 Disable 后 IsEnabled=false)]
+			if k == "Disable" then
+				return function(self) self._enabled = false return self end
+			end
+			if k == "Enable" then
+				return function(self) self._enabled = true return self end
+			end
+			if k == "IsEnabled" then
+				return function(self) return self._enabled ~= false end
+			end
 			--[六页面板审计: 滚动子帧/范围/位置需要可读回, 不能落到"未知键空实现"]
 			if k == "SetParent" then
 				return function(self, p) self._parent = p return self end
@@ -2908,6 +2918,109 @@ if S12 and SET11 and ui11 then
 		for _ in body:gmatch("\n") do lf = lf + 1 end
 		ok(crlf > 6000 and crlf == lf,
 			string.format("12.16: UI/UI.lua 维持 CRLF(%d 行, 裸 LF %d)", crlf, lf - crlf))
+	end
+
+	-- ============================================================
+	-- 13 版本隔离 A04: 设置项 flavor/caps 门控
+	--   要求: 两套面板都按 Compat.Flavor 置灰并写明"本端不适用"原因;
+	--         支持端的默认值与行为不变(只改呈现, 不写存档)。
+	-- ============================================================
+	local flavor13 = (_G.HuaGuDuo.Compat or {}).Flavor
+	local want13 = {
+		VANILLA = { dispelEnabled = true, autoRacial = true, autoPotion = true },
+		TBC     = { autoRacial = true, autoPotion = true },
+		MOP     = { autoRacial = true, autoPotion = true },
+		TITAN   = {},
+	}
+	local wantK13 = want13[flavor13] or {}
+	local gotK13 = {}
+	for _, k in ipairs((SET11.unsupportedKeys and SET11.unsupportedKeys()) or {}) do gotK13[k] = true end
+	local gateOk13, gateBad13 = true, nil
+	for k in pairs(wantK13) do if not gotK13[k] then gateOk13 = false gateBad13 = k end end
+	for k in pairs(gotK13) do if not wantK13[k] then gateOk13 = false gateBad13 = k end end
+	ok(gateOk13, "13.1: " .. tostring(flavor13) .. " 的「本端不适用」键集正确"
+		.. (gateBad13 and ("（不符: " .. gateBad13 .. "）") or ""))
+
+	-- 13.2/13.3 经典面板: 真控件被 Disable, 标签写明原因; 支持端反向断言不被误置灰
+	local classicCtl13 = {
+		dispelEnabled = { ctl = "dispelCb", page = 5 },
+		autoRacial = { ctl = "autoRacialCb", page = 2 },
+		autoPotion = { ctl = "autoPotionCb", page = 2 },
+	}
+	local badDis13, badTip13 = {}, {}
+	for k, spec in pairs(classicCtl13) do
+		local c = ui11.ctl and ui11.ctl[spec.ctl]
+		local disabled = (c and c.IsEnabled and c:IsEnabled() == false) and true or false
+		local txt = (c and c._hgdLabel and c._hgdLabel:GetText()) or ""
+		local marked = txt:find("本端不适用", 1, true) ~= nil
+		if wantK13[k] then
+			if not disabled then badDis13[#badDis13 + 1] = k end
+			if not marked then badTip13[#badTip13 + 1] = k end
+		else
+			if disabled then badDis13[#badDis13 + 1] = k .. "(支持端被误置灰)" end
+			if marked then badTip13[#badTip13 + 1] = k .. "(支持端被误标)" end
+		end
+	end
+	ok(#badDis13 == 0, "13.2: 经典面板置灰状态符合本端"
+		.. (#badDis13 > 0 and ("；不符: " .. table.concat(badDis13, ",")) or ""))
+	ok(#badTip13 == 0, "13.3: 经典面板标签写明「本端不适用：原因」"
+		.. (#badTip13 > 0 and ("；缺: " .. table.concat(badTip13, ",")) or ""))
+
+	-- 13.4 六页面板: 对应行同样带原因(逐页打开, 行随页面构建/销毁)
+	local badS6 = {}
+	for k, spec in pairs(classicCtl13) do
+		S12.open(spec.page)
+		local info = S12.rowInfo and S12.rowInfo(k) or nil
+		local txt = (info and info.label and info.label:GetText()) or ""
+		local marked = txt:find("本端不适用", 1, true) ~= nil
+		local wantMark = wantK13[k] and true or false
+		if marked ~= wantMark then badS6[#badS6 + 1] = k end
+	end
+	S12.open(1)
+	ok(#badS6 == 0, "13.4: 六页面板行文案与门控一致(不支持端有原因/支持端保持原样)"
+		.. (#badS6 > 0 and ("；不符: " .. table.concat(badS6, ",")) or ""))
+
+	-- 13.5 支持端默认值未被改动(只读注册表 def, 不读存档)
+	local defOk13 = true
+	for _, e in ipairs(SET11.keys) do
+		if e.key == "autoRacial" and e.def ~= true then defOk13 = false end
+		if e.key == "autoPotion" and e.def ~= true then defOk13 = false end
+		if e.key == "dispelEnabled" and e.def ~= false then defOk13 = false end
+	end
+	ok(defOk13, "13.5: 三项默认值未改(autoRacial/autoPotion 默认开, dispelEnabled 默认关)")
+
+	-- 13.6 A06: 兼容矩阵必须是实测读数(含审计稿口径与 Vanilla diff=24 的逐拍说明);
+	--      旧稿数字必须清除。包内无 docs/ 时显式跳过(与 12.14 同口径)。
+	do
+		local fh13 = io.open(here .. "/docs/release/compatibility-matrix.md", "r")
+		if not fh13 then
+			ok(true, "13.6: 兼容矩阵读数断言(包内无 docs, 跳过)")
+		else
+			local body13 = fh13:read("*a") or ""
+			fh13:close()
+			local need13 = {
+				{ "41 | 48 | 51 | 55 | 132", "审计稿文件数" },
+				{ "42 | 49 | 52 | 56 | 134", "本轮实测文件数" },
+				{ "573 | 573 | 573 | 574 | 573", "审计稿 UI 冒烟" },
+				{ "diff=24", "Vanilla 逐拍差异" },
+				{ "10181", "FROST 07-17 旧拍" },
+				{ "12472", "FROST 07-17 新拍" },
+				{ "不是 diff=0", "差异说明" },
+				{ "N/A-未构建", "事实库缺席结论" },
+			}
+			local miss13 = {}
+			for _, it in ipairs(need13) do
+				if not body13:find(it[1], 1, true) then miss13[#miss13 + 1] = it[2] end
+			end
+			ok(#miss13 == 0, "13.6: 兼容矩阵含实测读数与 diff=24 逐拍说明"
+				.. (#miss13 > 0 and ("；缺: " .. table.concat(miss13, ",")) or ""))
+			local old13 = {}
+			for _, it in ipairs({ "363 / 0", "43 | 50 | 53 | 57", "366 / 0" }) do
+				if body13:find(it, 1, true) then old13[#old13 + 1] = it end
+			end
+			ok(#old13 == 0, "13.6b: 旧稿读数已清除"
+				.. (#old13 > 0 and ("；残留: " .. table.concat(old13, ",")) or ""))
+		end
 	end
 end
 
