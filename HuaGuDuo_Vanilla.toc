@@ -27,6 +27,8 @@ Core\AuraQuery.lua
 Data\BossLibrary.lua
 Data\Mechanism.lua
 Data\BurstPolicy.lua
+# 2026-12-30 版本隔离 A01: 治疗技能表按 flavor 分键, 加载期登记(本端为空表, 不登记不报错)
+Data\HealSpells.lua
 # 2026-12-29 技能朗读: 技能名→音频哈希查表(由 tools/gen_voice.py 生成, 生成物勿手改)
 Data\VoiceIndex.lua
 APL\HGD_APLUtil.lua

@@ -2,7 +2,7 @@
 
 | 项目 | 内容 |
 | --- | --- |
-| 契约版本 | c1.1 |
+| 契约版本 | c1.2 |
 | 状态 | 生效 |
 | 适用版本 | HuaGuDuo 5.0.0+，Interface 11509/20506/38002/50504 |
 | Owner | 系统架构师（@architect） |
@@ -330,7 +330,25 @@ Executor OnUpdate  ── throttleInterval / idleEvalFloor ──► updateRecom
 - 目标切换由宏条件 `[@unit,help,nodead]` 在施放时解析；法术切换沿用 `bindMsgr` + `bindAction` 受信任片段。
 - 行注入/回收必然伴随 `Executor.reinject()`；战斗中推迟到脱战，推迟期间 `Override` 一律返回 `nil`（不做按不出的推荐）。
 
-## 9. 变更流程
+## 9. 治疗状态读取（heal watch，版本隔离 A01）
+
+用途：治疗 APL 判断"目标是否已经被别人治疗"，避免重复治疗 / 顶掉大治疗。只读，不代打。
+
+| 接口 | 语义 |
+| --- | --- |
+| `Engine.registerHealSpell(id)` | 把某法术 ID 登记为"治疗技能"。由 `Data/HealSpells.lua` 在各端加载期按 flavor 逐条调用，业务文件不再直接登记 |
+| `Engine.isTargetBeingHealed(guid)` | 该 GUID 在本次治疗读条窗口内（读条时间 + 0.4s）返回 true，否则 false；`guid` 为 nil 时 false |
+| `Engine.isHealSpellRegistered(id)` | 只读查询：该 ID 是否已按本端登记（离线测试与 `/hgd diag` 用） |
+
+约束：
+
+- 治疗技能表按 flavor 分键保存在 `Data/HealSpells.lua`（`TITAN/MOP/TBC/VANILLA`），引擎内不持有端专属 ID。
+- 监听只统计 `SPELL_CAST_START` 且施法者不是玩家本人、目标属于小队/团队的治疗技能；
+  未登记的治疗技能不会命中，因此**新增治疗法术必须同时登记**，否则退化为恒 false。
+- Vanilla 池没有治疗专精 APL，该端表为空（不登记、不报错），调用恒 false 属预期。
+- 该接口不影响推荐序列，也不参与施法；仅 APL 的 `beingHealed()` 判定使用。
+
+## 10. 变更流程
 
 1. 提 RFC（流程见 [PROCESS.md](../PROCESS.md) 与仓库 Issues）。
 2. 影响面必须列出：契约章节、实现文件、消费方、性能影响、红线触碰情况。
@@ -344,3 +362,4 @@ Executor OnUpdate  ── throttleInterval / idleEvalFloor ──► updateRecom
 | --- | --- | --- | --- |
 | c1.0 | 2026-12-07 | 首版，冻结现有只读接口与事件口径 | 系统架构师 |
 | c1.1 | 2026-12-30 | 增 §8 治疗一键驱散契约（默认关闭 / 仅治疗 / 动作行注入与回收 / 优先级与去重 / 安全检查 / 安全边界） | 开发工程师 |
+| c1.2 | 2026-12-30 | 增 §9 治疗状态读取（`registerHealSpell` / `isTargetBeingHealed` / `isHealSpellRegistered`）与按 flavor 分键的 `Data/HealSpells.lua` 归属；§9 变更流程顺延为 §10 | 开发工程师 |

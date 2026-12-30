@@ -1022,16 +1022,20 @@ local healSpells = {}
 local healWatchFrame = nil
 local HEAL_WATCH_PAD = 0.4
 
-local HEAL_SPELL_BASE = {
-48441, 53251, 18562, 50464, 48443, 48378, 48451,
-48782, 48785, 53563,
-55459, 49284, 61301, 16188,
-48066, 53007, 48071, 48113, 48174, 48078, 48069, 48073, 48072, 47788,
-}
-for _, id in ipairs(HEAL_SPELL_BASE) do healSpells[id] = true end
+--[2026-12-30 版本隔离 A01: 治疗技能表按 flavor 迁到 Data/HealSpells.lua(TITAN/MOP/TBC/VANILLA),
+-- 由该文件在加载期调 registerHealSpell 逐条登记. 引擎不再持有任何端专属 ID:
+-- 原 24 条 WotLK rank 硬编码 + registerHealSpell 全仓零调用, 会让 TBC 五个治疗专精的
+-- isTargetBeingHealed 恒 false(重复治疗/顶掉大治疗)]
+local healSpells = {}
 
 function Engine.registerHealSpell(id)
 if id and id > 0 then healSpells[id] = true end
+end
+
+--[只读查询: 离线测试与 /hgd diag 用, 判断某 ID 是否已按本端登记]
+function Engine.isHealSpellRegistered(id)
+if not id then return false end
+return healSpells[id] == true
 end
 
 function Engine.isTargetBeingHealed(guid)
