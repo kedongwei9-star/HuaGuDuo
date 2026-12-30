@@ -606,7 +606,9 @@ for name, fn in pairs(SlashCmdList or {}) do
 	if type(fn) == "function" and not seen[fn] then
 		seen[fn] = true
 		slashFn = slashFn or fn
-		for _, sub in ipairs({ "", "diag", "status", "test", "cd", "hudstats", "perf", "cast", "dispel", "data" }) do
+		for _, sub in ipairs({ "", "diag", "status", "test", "cd", "hudstats", "perf", "cast", "dispel", "data",
+			--[2026-12-31 语音下线: 已删子命令必须落到 else 的用法提示, 不得报错]
+			"voice", "voice status", "voice list", "voice test", "voice stop", "tts", "tts status" }) do
 			local okc, e = pcall(fn, sub)
 			if not okc then err("斜杠命令 " .. tostring(name) .. " [" .. sub .. "] 报错: " .. tostring(e)) end
 			cmds = cmds + 1
