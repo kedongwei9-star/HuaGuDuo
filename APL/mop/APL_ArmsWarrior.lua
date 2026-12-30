@@ -43,7 +43,7 @@ local SpellId = {
     SweepingStrike= 12328,  -- 横扫攻击（AOE/2目标）
     Bladestorm    = 46924,  -- 剑刃风暴（天赋爆发）
     DragonRoar    = 118000, -- 巨龙怒吼（天赋爆发）
-    SkullBanner   = 114203, -- 骷髅旗（团队爆发对齐）
+    SkullBanner   = 114206, -- 骷髅旗（团队爆发对齐；A2: 114203 不是骷髅旗）
     DeadlyCalm    = 85730,  -- 致命平静（天赋, 爆发窗口免怒气）
 }
 local AuraId = {
@@ -81,6 +81,16 @@ local ActionList = {
     { SpellId.DeadlyCalm,    "spell", "致命平静" },
     { 6603, "macro", "/startattack" },
 }
+
+--[A4 2026-12-30 数据审计: 85730(致命平静)是天赋法术, 只有"已学(known)"不够 ——
+--客户端解析不到(不同rank/未学/无此ID)时, HUD 会指向一个按不出来、也取不到图标/名字的行.
+--改为 known + Engine.resolveID 双门: 两道都通过才允许进入推荐.
+--注意: 只加门不删行 —— 行留在 ActionList, 语音索引与随包音频才不会出现孤立项]
+local function talentCastable(id)
+    if not U.known(id) then return false end
+    if not (Engine.resolveID and Engine.resolveID(id)) then return false end
+    return true
+end
 
 local function APLCallback_Arms()
     -- 无目标兜底(协议)
@@ -166,7 +176,7 @@ local function APLCallback_Arms()
        and (csUp or U.buff(AuraId.Recklessness) > 0) then
         return SpellId.SkullBanner
     end
-    if U.known(SpellId.DeadlyCalm) and U.ready(SpellId.DeadlyCalm) and csUp then
+    if talentCastable(SpellId.DeadlyCalm) and U.ready(SpellId.DeadlyCalm) and csUp then
         return SpellId.DeadlyCalm
     end
 
