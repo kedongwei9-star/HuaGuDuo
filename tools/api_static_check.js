@@ -15,6 +15,11 @@
  * Usage:
  *   node tools/api_static_check.js
  *   node tools/api_static_check.js --addon . --json out.json
+ *
+ * Exit codes:
+ *   0  静态检查完成，无 findings
+ *   1  静态检查完成，存在 findings（或运行出错）
+ *   3  N/A-未构建：事实库缺失；**未执行任何检查**，不得表述为"通过"或"跳过即通过"
  */
 'use strict';
 
@@ -33,6 +38,18 @@ const ADDON = path.resolve(ROOT, arg('addon', '.'));
 const FACTS_PATH = path.resolve(ROOT, arg('facts', 'docs/qa/api_factbase/api_facts.json'));
 const JSON_OUT = path.resolve(ROOT, arg('json', 'docs/qa/api_audit_2026-12-07.json'));
 const SKIP_LIBS = arg('skip-libs', 'true') !== 'false';
+
+// 事实库缺失时必须显式 N/A（退出码 3），绝不打印"通过/0 findings"之类的绿色结论。
+// 事实库是构建产物（.gitignore），不入库、不伪造；这里保留 --facts 入口，接入真实事实库后原路径即可用。
+if (!fs.existsSync(FACTS_PATH)) {
+  const rel = path.relative(ROOT, FACTS_PATH).replace(/\\/g, '/');
+  console.log('N/A-未构建：缺少事实库 ' + rel);
+  console.log('  未执行任何静态 API 检查；本门禁结论为 N/A（既不是通过，也不是失败）。');
+  console.log('  构建入口（需要本机 WoW 安装目录 + ~/.wowdoc 的 wow-ui-source 镜像；事实库不入库）：');
+  console.log('    node tools/build_api_factbase.js --client-dir "<WoW 安装目录>\\_classic_titan_"');
+  console.log('    node tools/api_static_check.js            # 或 --facts <path> 指向已建好的事实库');
+  process.exit(3);
+}
 
 const factsDoc = JSON.parse(fs.readFileSync(FACTS_PATH, 'utf8'));
 const factByName = new Map(factsDoc.records.map(r => [r.name, r]));
