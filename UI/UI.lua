@@ -130,9 +130,9 @@ SETTINGS.keys = {
 	{ key = "showIcon", kind = "bool", def = true, group = "setting", page = 2, ctl = "showIconCb", spage = 3 },
 	--[hudFade: 非战斗且鼠标不在信息带上时整条淡出到 0, 进战/移入淡入到 1; 只 SetAlpha 不 Hide]
 	{ key = "hudFade", kind = "bool", def = true, group = "setting", page = 2, ctl = "fadeCb", spage = 3 },
-	--[hideHud: 只隐藏信息带显示; 推荐计算/按键/模式切换/朗读照常跑]
+	--[hideHud: 只隐藏信息带显示; 推荐计算/按键/模式切换照常跑]
 	{ key = "hideHud", kind = "bool", def = false, group = "setting", page = 2, ctl = "hideHudCb", spage = 3 },
-	--[2026-12-30 六页设置面板: 战斗中隐藏信息带(默认关; 只影响显示, 推荐/按键/朗读照常).
+	--[2026-12-30 六页设置面板: 战斗中隐藏信息带(默认关; 只影响显示, 推荐/按键照常).
 	-- 进出战斗由 PLAYER_REGEN_* 重新应用可见性, 与 hudFade/showIcon 同一出口]
 	{ key = "hideInCombat", kind = "bool", def = false, group = "setting", page = 2, spage = 3 },
 	--[3槽HUD: 两侧槽相对中心槽缩放, 0.5~1.0]
@@ -144,18 +144,11 @@ SETTINGS.keys = {
 	--[场景自动适配: 关闭后仅保留"不显示过期信息"硬规则]
 	{ key = "hudAutoAdapt", kind = "bool", def = true, group = "setting", page = 2,
 		ctl = "hudAutoAdaptCb", dep = "showIcon", spage = 3 },
-	--[技能朗读: 默认关闭; 音色/音量/范围的合法值与默认值取自音频索引, 见 initRegistry]
-	{ key = "ttsEnabled", kind = "bool", def = false, group = "setting", page = 2, ctl = "ttsEnabledCb", spage = 4 },
-	-- ttsVoice/ttsVolume 的 def 与 enum 在下面按音频索引(Data/VoiceIndex.lua)回填, 不另抄一份
-	{ key = "ttsVoice", kind = "enum", group = "setting", page = 2, ctl = "ttsVoiceBtn", dep = "ttsEnabled", spage = 4 },
-	{ key = "ttsVolume", kind = "enum", group = "setting", page = 2, ctl = "ttsVolumeBtn", dep = "ttsEnabled", spage = 4 },
-	{ key = "ttsScope", kind = "enum", def = "both", group = "setting", page = 2, ctl = "ttsScopeBtn",
-		dep = "ttsEnabled", spage = 4 },
 	--[治疗一键驱散: 默认关闭; P0-04 安全隔离 → 导入串不写回(imp=false), 只能设置页手动开.
 	--[版本隔离 A04: 经典旧世没有治疗专精 APL/驱散法术矩阵(Compat.DispelMatrix.VANILLA 为空),
 	-- 本端不适用 → 置灰并写明原因; 其它端默认值(false)与行为一字不改]
 	{ key = "dispelEnabled", kind = "bool", def = false, group = "setting", page = 2, ctl = "dispelCb",
-		imp = false, spage = 5, flavors = { "TITAN", "MOP", "TBC" }, caps = { "Dispel" },
+		imp = false, spage = 4, flavors = { "TITAN", "MOP", "TBC" }, caps = { "Dispel" },
 		why = "经典旧世没有治疗专精循环数据, 驱散动作无处插入" },
 	-- 角标贴角/信息带位置: 由拖动写入(无页面控件), 但属于用户设置, 必须能导出/导入/恢复默认
 	--[角标贴角: 默认左上(右下与 ElvUI 小地图热区重叠); 已有合法角名不强制改写]
@@ -178,7 +171,7 @@ SETTINGS.keys = {
 	{ key = "hideAutoAttack", kind = "map", group = "spec", page = 2, ctl = "hideAutoCb", reset = true, spage = 3 },
 	-- 内部/调试/按专精调参: 登记在册(禁止再散写), 不参与设置串
 	{ key = "autoBurst", kind = "bool", def = true, group = "internal", page = 3 },
-	{ key = "useDirectDispatch", kind = "bool", def = true, group = "internal", page = 2, ctl = "ddCb", spage = 6 },
+	{ key = "useDirectDispatch", kind = "bool", def = true, group = "internal", page = 2, ctl = "ddCb", spage = 5 },
 	{ key = "targetMode", kind = "enum", def = "smart", enum = { "smart", "single", "aoe" },
 		group = "internal", page = 1, spage = 2 },
 	{ key = "poolSize", kind = "num", def = 500, group = "internal", page = 0 },
@@ -192,13 +185,13 @@ SETTINGS.keys = {
 	{ key = "pestilenceTargets", kind = "num", group = "internal", page = 3 },
 	{ key = "swlBossNames", kind = "bool", group = "internal", page = 3 },
 	{ key = "swiftmendHealthDiff", kind = "num", group = "internal", page = 4 },
-	{ key = "healThreshold_tank", kind = "num", def = 40000, min = 0, max = 100000, group = "internal", page = 4, spage = 5 },
-	{ key = "healThreshold_shield", kind = "num", def = 85, min = 0, max = 100, group = "internal", page = 4, spage = 5 },
-	{ key = "healThreshold_flash", kind = "num", def = 50, min = 0, max = 100, group = "internal", page = 4, spage = 5 },
-	{ key = "healThreshold_pom", kind = "num", def = 50, min = 0, max = 100, group = "internal", page = 4, spage = 5 },
-	{ key = "healThreshold_penance", kind = "num", def = 50, min = 0, max = 100, group = "internal", page = 4, spage = 5 },
-	{ key = "debugMT", kind = "bool", group = "internal", page = 0, spage = 6 },
-	{ key = "debugPower", kind = "bool", group = "internal", page = 0, spage = 6 },
+	{ key = "healThreshold_tank", kind = "num", def = 40000, min = 0, max = 100000, group = "internal", page = 4, spage = 4 },
+	{ key = "healThreshold_shield", kind = "num", def = 85, min = 0, max = 100, group = "internal", page = 4, spage = 4 },
+	{ key = "healThreshold_flash", kind = "num", def = 50, min = 0, max = 100, group = "internal", page = 4, spage = 4 },
+	{ key = "healThreshold_pom", kind = "num", def = 50, min = 0, max = 100, group = "internal", page = 4, spage = 4 },
+	{ key = "healThreshold_penance", kind = "num", def = 50, min = 0, max = 100, group = "internal", page = 4, spage = 4 },
+	{ key = "debugMT", kind = "bool", group = "internal", page = 0, spage = 5 },
+	{ key = "debugPower", kind = "bool", group = "internal", page = 0, spage = 5 },
 	{ key = "noQueueMM", kind = "bool", group = "internal", page = 0 },
 	{ key = "noRuneGate", kind = "bool", group = "internal", page = 0 },
 	{ key = "sounds", kind = "map", group = "internal", page = 1, ctl = "sndCb" },
@@ -225,7 +218,7 @@ SETTINGS.keys = {
 	--[性能档: 只映射到既有 throttleInterval(0/30/60ms), 不引入第二套求值节流; 内部字段不进设置串.
 	-- 默认 full=每帧, 与旧版本行为一致(不给老存档悄悄加 30ms 节流)]
 	{ key = "perfTier", kind = "enum", def = "full", enum = { "full", "balanced", "economy" },
-		group = "internal", page = 0, spage = 6, reset = true },
+		group = "internal", page = 0, spage = 5, reset = true },
 	-- 已删功能的存档残键: 只在 applyDefaults 里一次性清掉(幂等), 不写默认值
 	{ key = "alpha", kind = "legacy" },
 	{ key = "showName", kind = "legacy" },
@@ -319,53 +312,11 @@ function UI.applyFlavorGates()
 	UI.flavorGatedCount = n
 	return n
 end
---[音色/音量 ID、显示名、默认值取 Data/VoiceIndex.lua(生成物): 运行期只认这一份;
--- 索引缺失时朗读不可用(设置页会显式提示), 不做静默回落]
 --[用挂到 SETTINGS 上的函数做派生: 内部局部变量不占主 chunk 的 200 local 配额]
 SETTINGS.initRegistry = function(S)
-	local vidx = _G.HuaGuDuo and HuaGuDuo.VoiceIndex or nil
-	local vorder, vlabel, volorder, vollabel = {}, {}, {}, {}
-	if type(vidx) == "table" then
-		if type(vidx.voices) == "table" then
-			for i = 1, #vidx.voices do
-				local v = vidx.voices[i]
-				--[2026-12-30 六页设置面板: 未安装音色位(installed=false)只在下拉里展示元数据,
-				-- 不进 ttsVoice 的合法值集合/经典面板循环 —— 避免"选中了却没音频"的静默坏状态]
-				if type(v) == "table" and type(v.key) == "string" and v.key ~= "" and v.installed ~= false then
-					vorder[#vorder + 1] = v.key
-					vlabel[v.key] = v.label or v.key
-				end
-			end
-		end
-		if type(vidx.volumes) == "table" then
-			for i = 1, #vidx.volumes do
-				local v = vidx.volumes[i]
-				if type(v) == "table" and type(v.key) == "string" and v.key ~= "" then
-					volorder[#volorder + 1] = v.key
-					vollabel[v.key] = v.label or v.key
-				end
-			end
-		end
-	end
-	S.voiceOrder, S.voiceLabel = vorder, vlabel
-	S.volumeOrder, S.volumeLabel = volorder, vollabel
-	-- scope 是 UI/播放行为自带的三档(音频索引里没有对应目录), 全仓只在这里定义一次
-	S.scopeOrder = { "current", "next", "both" }
-	S.scopeLabel = { current = "当前", next = "下一个", both = "两者" }
-	--[音色缺省值 = 索引里的第一个音色; 索引缺失时保持 nil(设置页显示"不可用"并提示重装),
-	-- 不写死任何音色名——"无效预设静默回落 female_calm"是本轮要消灭的行为]
-	S.voiceDefault = vorder[1]
 	-- 由注册表派生导入/导出/默认值校验用的索引表(不再手写第二份)
 	S.fields, S.enum, S.bounds, S.imp = {}, {}, {}, {}
 	for _, e in ipairs(S.keys) do
-		if e.key == "ttsVoice" then
-			e.enum, e.def = vorder, S.voiceDefault
-		elseif e.key == "ttsVolume" then
-			e.enum = volorder
-			e.def = (vollabel.mid and "mid") or volorder[1]
-		elseif e.key == "ttsScope" then
-			e.enum = S.scopeOrder
-		end
 		S.fields[e.key] = e.kind
 		if e.enum then
 			local set = {}
@@ -1951,7 +1902,7 @@ if not db.enabled or not Executor or db.showIcon == false then
 applyHudVisibility()
 return
 end
---[hideHud: 只影响信息带显示; 这里不提前 return, 推荐序列照常推进(按键/模式/朗读不受影响)]
+--[hideHud: 只影响信息带显示; 这里不提前 return, 推荐序列照常推进(按键/模式不受影响)]
 applyHudVisibility()
 --[切换专精/APL: 历史(已释放)与后继链作废, 避免把上一专精的技能当成"已释放"继续显示;
 -- lastDisp.id 置 -1 强制下一拍整条信息带重建]
@@ -2064,11 +2015,6 @@ if not isNoop then
 band[HUD_MID + 1] = chain[1]
 end
 bandApply()
---[2026-12-29 技能朗读: 只在推荐变化(stateChanged 分支)时触发; 节流/范围/缺音频跳过都在 Voice 内处理]
-if HuaGuDuo.Voice then
-local nx = chain[1]
-pcall(HuaGuDuo.Voice.notify, spellID, macro, isNoop, nx and nx.id or nil, nx and nx.name or nil)
-end
 --[2026-12-30 M6 阶段1: 推荐变化时通知调度层(仅"辅助"密度会推一条 P3 诊断摘要, 3s 自动消退)]
 if HuaGuDuo.HudManager then HuaGuDuo.HudManager.onRecommendationChanged() end
 end
@@ -2513,12 +2459,6 @@ end
 end)
 
 cfg:Hide()
---[2026-12-30 总览修复(语音出口): 设置面板关闭即停试听(只停试听, 不影响推荐朗读队列)]
-cfg:HookScript("OnHide", function()
-if HuaGuDuo.Voice and HuaGuDuo.Voice.stopPreview then HuaGuDuo.Voice.stopPreview() end
---[2026-12-30 六页设置面板: "试听全部"的后续排期也要停, 否则面板关了还在一个个念]
-if HuaGuDuo.Voice and HuaGuDuo.Voice.stopPreviewAll then HuaGuDuo.Voice.stopPreviewAll() end
-end)
 
 --[2026-10-12 v2.3 引擎页移除: 循环参数滑条并入显示页]
 --[2026-11-29 精简: 页签4个(基本/显示/输出/治疗), 档案/工具/说明已移除入口]
@@ -2628,7 +2568,7 @@ pages[i] = pg
 end
 --[2026-10-14 外部APL导入: 基本页新增"APL方案"行(y-98, 按钮高20), 页高76->122]
 pages[1]:SetSize(CFG_W, 122)
-pages[2]:SetSize(CFG_W, 402) --[2026-12-29 新增两侧槽滑块/hideHud/朗读三行后加高; 2026-12-30 再增一键驱散一行]
+pages[2]:SetSize(CFG_W, 290) --[2026-12-29 新增两侧槽滑块/hideHud 两行后加高; 2026-12-30 再增一键驱散一行; 2026-12-31 移除语音分区后再减 112]
 TXC.PAGE_FULL_H[1] = (-PAGE_Y) + 122 + 24
 TXC.PAGE_FULL_H[2] = (-PAGE_Y) + 402 + 24
 
@@ -3600,11 +3540,11 @@ y = y - 64
 --[2026-11-04 分区重排: 锁定位置→基本页, 目标模式→基本页]
 
 --[2026-12-29 hideHud(用户新增): 信息带显示开关, 默认关. 隐藏只影响信息带显示(Hide, 不占视觉),
--- 推荐计算/按键施放/模式切换/技能朗读全部继续; 角标仍按 hover 规则可点开菜单]
+-- 推荐计算/按键施放/模式切换全部继续; 角标仍按 hover 规则可点开菜单]
 hideHudCb = makeCheck(pageShow, COL2, y, "隐藏信息带", function() return db.hideHud == true end, function(v)
 db.hideHud = v and true or false
 applyHudVisibility()
-end, "只影响信息带显示: 隐藏后不占视觉, 推荐计算/按键/模式切换/技能朗读照常; 角标悬停仍可打开菜单")
+end, "只影响信息带显示: 隐藏后不占视觉, 推荐计算/按键/模式切换照常; 角标悬停仍可打开菜单")
 
 --[2026-12-29 3槽HUD: 两侧槽缩放(0.5~1.0, 默认0.75); 中心槽恒 100%, 空槽 alpha 0]
 y = y - 30
@@ -3621,70 +3561,6 @@ db.hudSideScale = v
 applyBrandScale(db.scale or 1)
 end, "信息带两侧槽相对中心槽的大小(0.5~1.0); 中心槽恒为 100%, 布局自动居中不重叠",
 function(v) return math.floor(v * 100 + 0.5) .. "%" end)
-
---[2026-12-29 技能朗读(用户新增): 客户端不能调系统 TTS, 改为随包音频(Media\Voice)离线合成,
--- 运行期只 PlaySoundFile; 只在推荐变化时读, 节流 ≥0.5s; 缺音频的技能名静默跳过并计数]
-y = y - 30
-local ttsHead = pageShow:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-setSmall(ttsHead)
-ttsHead:SetPoint("TOPLEFT", pageShow, "TOPLEFT", COL1, y)
-ttsHead:SetText("技能朗读(随包音频)")
-ttsHead:SetTextColor(cv(C.textAccent))
-UI.paintDefault(function() ttsHead:SetTextColor(cv(C.textAccent)) end)
---[2026-12-30 总览修复(音色元数据单一来源): 音色/音量的 ID、名称、默认值只在
--- Data/VoiceIndex.lua(生成物)里维护一份, 由 SETTINGS 在加载期派生; 朗读范围三档在
--- UI/Voice.lua(scoping 的行为实现方)里唯一定义. 这里只引用, 不另抄字面量表]
-local TTS_VOICE_LABEL = SETTINGS.voiceLabel
-local TTS_VOICE_ORDER = SETTINGS.voiceOrder
-local TTS_VOL_LABEL = SETTINGS.volumeLabel
-local TTS_VOL_ORDER = SETTINGS.volumeOrder
-local TTS_SCOPE_LABEL = (HuaGuDuo.Voice and HuaGuDuo.Voice.scopeLabel) or SETTINGS.scopeLabel
-local TTS_SCOPE_ORDER = (HuaGuDuo.Voice and HuaGuDuo.Voice.scopeOrder) or SETTINGS.scopeOrder
---[朗读索引缺失(音频未随包)时显式提示一次, 不做静默回落]
-if #TTS_VOICE_ORDER == 0 or #TTS_VOL_ORDER == 0 then
-print("花咕朵[朗读] 音频索引不可用(Data/VoiceIndex.lua 未加载或为空): 朗读设置不会生效")
-end
-local function ttsRefresh()
-if UI._ttsVoiceBtn then UI._ttsVoiceBtn.text:SetText("音色: " .. (TTS_VOICE_LABEL[db.ttsVoice] or tostring(db.ttsVoice))) end
-if UI._ttsVolumeBtn then UI._ttsVolumeBtn.text:SetText("音量: " .. (TTS_VOL_LABEL[db.ttsVolume] or tostring(db.ttsVolume))) end
-if UI._ttsScopeBtn then UI._ttsScopeBtn.text:SetText("朗读: " .. (TTS_SCOPE_LABEL[db.ttsScope] or tostring(db.ttsScope))) end
-end
-UI.ttsRefresh = ttsRefresh
-local function cycleList(order, cur)
-if type(order) ~= "table" or #order == 0 then return cur end
-local idx = 1
-for i, k in ipairs(order) do if k == cur then idx = i break end end
-return order[idx % #order + 1]
-end
-y = y - 24
-UI._ttsEnabledCb = makeCheck(pageShow, COL1, y, "开启朗读", function()
-return db.ttsEnabled == true
-end, function(v) db.ttsEnabled = v and true or false end,
-"推荐变化时朗读技能名(默认关闭); 只在换推荐时读, 最短间隔 0.5 秒, 不打断施法/不产生 taint")
-UI._ttsVoiceBtn = makeFlatButton(pageShow, "音色: " .. (TTS_VOICE_LABEL[db.ttsVoice] or tostring(db.ttsVoice)), 128, 20)
-UI._ttsVoiceBtn:SetPoint("LEFT", pageShow, "TOPLEFT", COL2, y)
-makeTip(UI._ttsVoiceBtn, "朗读音色(点击循环): 女声沉稳 / 女声明亮 / 男声沉稳; 三档音色各一份离线合成音频")
-UI._ttsVoiceBtn:SetScript("OnClick", function()
-db.ttsVoice = cycleList(TTS_VOICE_ORDER, db.ttsVoice)
-ttsRefresh()
-end)
-y = y - 28
-UI._ttsVolumeBtn = makeFlatButton(pageShow, "音量: " .. (TTS_VOL_LABEL[db.ttsVolume] or tostring(db.ttsVolume)), 96, 20)
-UI._ttsVolumeBtn:SetPoint("LEFT", pageShow, "TOPLEFT", COL1, y)
-makeTip(UI._ttsVolumeBtn, "朗读音量(点击循环): 低/中/高. 本客户端没有逐次播放音量 API, 三档为预生成的三个增益文件, 切换即换目录")
-UI._ttsVolumeBtn:SetScript("OnClick", function()
-db.ttsVolume = cycleList(TTS_VOL_ORDER, db.ttsVolume)
-ttsRefresh()
-end)
-UI._ttsScopeBtn = makeFlatButton(pageShow, "朗读: " .. (TTS_SCOPE_LABEL[db.ttsScope] or tostring(db.ttsScope)), 128, 20)
-UI._ttsScopeBtn:SetPoint("LEFT", pageShow, "TOPLEFT", COL2, y)
-makeTip(UI._ttsScopeBtn, "朗读范围(点击循环): 当前推荐 / 下一个推荐 / 两者(先读当前, 间隔 ~0.9s 再读下一个)")
-UI._ttsScopeBtn:SetScript("OnClick", function()
-db.ttsScope = cycleList(TTS_SCOPE_ORDER, db.ttsScope)
-ttsRefresh()
-end)
-ttsRefresh()
-y = y - 30
 
 --[2026-12-30 M6 阶段1(方案 §7): 信息密度三档 + 场景自动适配开关.
 -- 密度只改"显示组合"(极简=推荐+必要资源+P0 / 标准=+关键状态 / 辅助=+诊断摘要), 不改推荐与施法]
@@ -3731,7 +3607,7 @@ resetBtn:SetPoint("LEFT", pageShow, "TOPLEFT", COL1, y)
 do
 local _rn = 0
 for _, e in ipairs(SETTINGS.keys) do if e.reset then _rn = _rn + 1 end end
-makeTip(resetBtn, string.format("把设置注册表里 %d 个用户设置键(含主面板大小/两侧槽/冷却/渐隐/信息密度/朗读/驱散/键位/自动种族饰品药水/禁用AOE/贴角/信息带位置)恢复默认并即时生效；新面板“恢复全部默认”的“全部可见设置”还包含治疗阈值/调试日志/性能档等内部可见项，两个面板口径不同", _rn))
+makeTip(resetBtn, string.format("把设置注册表里 %d 个用户设置键(含主面板大小/两侧槽/冷却/渐隐/信息密度/驱散/键位/自动种族饰品药水/禁用AOE/贴角/信息带位置)恢复默认并即时生效；新面板“恢复全部默认”的“全部可见设置”还包含治疗阈值/调试日志/性能档等内部可见项，两个面板口径不同", _rn))
 end
 --[2026-12-30 总览修复: 恢复默认改为遍历 SETTINGS.keys(与 /hgd export 同一键集),
 -- 不再手抄一份"恢复默认清单" —— 原清单漏了 enabled/autoRacial/autoTrinket/autoPotion/
@@ -3776,9 +3652,7 @@ if autoRacialCb then autoRacialCb:SetChecked(db.autoRacial ~= false) end
 if autoTrinketCb then autoTrinketCb:SetChecked(db.autoTrinket ~= false) end
 if autoPotionCb then autoPotionCb:SetChecked(db.autoPotion ~= false) end
 if hideAutoCb then hideAutoCb:SetChecked(hideAutoAttackOn()) end
-if UI._ttsEnabledCb then UI._ttsEnabledCb:SetChecked(db.ttsEnabled == true) end
 if UI._dispelCb then UI._dispelCb:SetChecked(db.dispelEnabled == true) end
-if UI.ttsRefresh then UI.ttsRefresh() end
 if UI.hudDensityRefresh then UI.hudDensityRefresh() end
 if bindBtn and bindBtn.text then bindBtn.text:SetText("按键绑定1: " .. tostring(db.keybind or "F8")) end
 if bindBtn2 and bindBtn2.text then bindBtn2.text:SetText("按键绑定2: " .. tostring(db.keybind2 or "未设置")) end
@@ -5225,8 +5099,7 @@ UI.ctl = {
 	scaleSlider = scaleSlider, showCb = showCb, dimCb = dimCb, showIconCb = showIconCb,
 	fadeCb = fadeCb, hideHudCb = hideHudCb, sideSlider = sideSlider, lockCb = lockCb,
 	hudDensityBtn = UI._hudDensityBtn, hudAutoAdaptCb = UI._hudAutoAdaptCb,
-	ttsEnabledCb = UI._ttsEnabledCb, ttsVoiceBtn = UI._ttsVoiceBtn,
-	ttsVolumeBtn = UI._ttsVolumeBtn, ttsScopeBtn = UI._ttsScopeBtn, dispelCb = UI._dispelCb,
+	dispelCb = UI._dispelCb,
 	autoRacialCb = autoRacialCb, autoTrinketCb = autoTrinketCb, autoPotionCb = autoPotionCb,
 	aoeCb = aoeCb, hideAutoCb = hideAutoCb, ddCb = ddCb,
 	sndCb = UI._sndCb, mechCb = UI._mechCb,
@@ -5306,8 +5179,6 @@ print("花咕朵: /hgd shadow start [WA区域名] 影子双跑 /hgd shadow stop|
 --[2026-11-29 精简: timeline/raidcd/profile/apply/report/rules 后端模块未随插件发布, 相关命令已下架]
 --[2026-10-21 4.2回归修复: 提示音默认关闭, 命令开关与基本页勾选框均可切换]
 print("花咕朵: /hgd sound [on|off] 推荐提示音(斩杀/爆发/资源溢出, 默认关闭)")
---[2026-12-30 总览修复(语音出口): 朗读状态/预设/试听(≤2.5s)/停止, /hgd tts 为同义别名]
-print("花咕朵: /hgd voice status|list|test [音色] [技能名]|stop 技能朗读(/hgd tts 同义)")
 --[2026-11-12 彻底移除序列模式: /hgd loop 命令已下架]
 --[2026-11-06 事件触发索引(惩戒骑试点)已于2026-11-12移除: 惩戒骑放弃固定循环, 始终走APL优先级]
 --[2026-10-08 v2.0 调试工具: 一键环境采集, 输出到文件]
@@ -6222,69 +6093,6 @@ else
 print("花咕朵[sound] 用法: /hgd sound on|off")
 end
 end
---[2026-12-30 总览修复(语音出口): /hgd voice status|list|test [音色] [技能名]|stop, /hgd tts 为同一入口别名.
--- 只读 Voice.state()/catalog, 只调 PlaySoundFile/StopSound(非受保护), 不弹任何 UI;
--- 试听最长 2.5s(Voice.PREVIEW_MAX), 设置面板关闭时立即停]
-elseif msg == "voice" or msg:match("^voice%s") or msg == "tts" or msg:match("^tts%s") then
-local V = HuaGuDuo.Voice
-if not V then
-print("花咕朵[语音] 朗读模块未加载(检查 TOC 是否登记 UI\\Voice.lua)")
-else
-local sub, rest = rawMsg:match("^%S+%s*(%S*)%s*(.-)$")
-sub = (sub or ""):lower()
-if sub == "" or sub == "status" then
-local st = V.state()
-print(string.format("花咕朵[语音] 开关=%s 音色=%s(%s) 音量=%s(%s) 范围=%s(%s)",
-st.enabled and "开" or "关",
-tostring(st.voice), tostring(st.catalog.voiceLabel[st.voice] or "?"),
-tostring(st.volume), tostring(st.catalog.volumeLabel[st.volume] or "?"),
-tostring(st.scope), tostring(V.scopeLabel[st.scope] or "?")))
-print(string.format("   索引=%s 技能名=%d 音频文件=%s 队列=%d 节流=%.1fs 试听上限=%.1fs 试听中=%s",
-st.available and "可用" or "不可用", st.names or 0, tostring(st.indexed or 0),
-st.queued or 0, st.throttle or 0, st.previewMax or 0, st.previewing and "是" or "否"))
-local sc = st.stats or {}
-print(string.format("   统计: 播放=%s 缺音频=%s 节流=%s 跳过=%s 预设无效=%s 试听=%s",
-tostring(sc.played or 0), tostring(sc.missing or 0), tostring(sc.throttled or 0),
-tostring(sc.skipped or 0), tostring(sc.badPreset or 0), tostring(sc.preview or 0)))
-print("   最近: 播放=" .. tostring(sc.lastPlayed) .. " 缺音频=" .. tostring(sc.lastMissing)
-.. " 预设=" .. tostring(sc.lastBadPreset or "-"))
-elseif sub == "list" then
-local st = V.state()
-print("花咕朵[语音] 音色(索引唯一来源 Data/VoiceIndex.lua):")
-for _, vk in ipairs(st.voices) do
-local tag = (vk == st.voice) and " ← 当前" or ""
-print(string.format("   %s %s 分组=%s 目录=%s%s", vk, tostring(st.catalog.voiceLabel[vk] or "?"),
-tostring(st.catalog.voiceGroup[vk] or "?"), tostring(st.catalog.voicePrefix[vk] or "?"), tag))
-end
-print("   音量档: " .. table.concat(st.volumes, " / ") .. "  当前=" .. tostring(st.volume))
-print("   朗读范围: " .. table.concat(st.scopes, " / ") .. "  当前=" .. tostring(st.scope))
-local okP, miss = V.verifyPresets()
-print(string.format("   预设解析: %s(音色×音量=%d 组)", okP and "全部可解析" or "有缺失",
-#st.voices * #st.volumes))
-if not okP then print("   缺失预设: " .. table.concat(miss, ", ")) end
-print("   用法: /hgd voice status|list|test [音色] [技能名]|stop  (/hgd tts 同义)")
-elseif sub == "test" then
-local varg, name = rest:match("^%s*(%S*)%s*(.-)$")
-if varg == "" then varg = nil end
-name = name and name:gsub("^%s+", ""):gsub("%s+$", "")
-if name == "" then name = nil end
-local okT, info = V.preview(name, varg)
-if okT then
-local st2 = V.state()
-print(string.format("花咕朵[语音] 试听: %s 音色=%s 音量=%s 上限%.1fs(面板关闭即停)",
-tostring(name or V.sample()), tostring(varg or st2.voice),
-tostring(st2.volume), V.PREVIEW_MAX or 0))
-else
-print("花咕朵[语音] 试听未播放: " .. tostring(info))
-print("   用法: /hgd voice test [音色] [技能名]   (音色见 /hgd voice list)")
-end
-elseif sub == "stop" then
-V.stopAll()
-print("花咕朵[语音] 已停止: 队列已清空, 试听已停")
-else
-print("花咕朵[语音] 用法: /hgd voice status|list|test [音色] [技能名]|stop  (/hgd tts 同义)")
-end
-end
 else
 print("花咕朵: 所有功能在配置面板, 输入 /hgd 打开")
 end
@@ -6331,9 +6139,7 @@ if hideHudCb then hideHudCb:SetChecked(db.hideHud == true) end
 if UI.hudDensityRefresh then UI.hudDensityRefresh() end
 if HuaGuDuo.HudManager then HuaGuDuo.HudManager.refresh(true) end
 if sideSlider then sideSlider:SetValue(hudSideScale()) end
-if UI._ttsEnabledCb then UI._ttsEnabledCb:SetChecked(db.ttsEnabled == true) end
 if UI._dispelCb then UI._dispelCb:SetChecked(db.dispelEnabled == true) end
-if UI.ttsRefresh then UI.ttsRefresh() end
 if lockCb then lockCb:SetChecked(db.lockPos == true) end
 
 --[2026-10-19 质检修复U2: syncUI补enableCb/aoeCb的SetChecked, 与导入后应用分支(2406-2407)一致]
@@ -6403,7 +6209,7 @@ pcall(HuaGuDuo.Executor.applyStoredConfig, apl0)
 end
 end)
 
---[2026-12-29 角标菜单"设置": 打开面板并直接落到显示页(HUD 信息带/渐隐/朗读设置都在这一页)]
+	--[2026-12-29 角标菜单"设置": 打开面板并直接落到显示页(HUD 信息带/渐隐都在这一页)]
 function UI.openSettings()
 UI.openConfig()
 showPageClassic(2)
