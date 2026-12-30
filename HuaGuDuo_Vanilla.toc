@@ -67,7 +67,6 @@ Core\Dispel.lua
 Core\HudData.lua
 # 2026-12-30 M6 阶段1: HUD 统一调度层(模块注册/P0-P3/密度/场景/临时提示/性能账本)
 UI\HudManager.lua
-UI\HudModules.lua
 UI\Glow.lua
 UI\UI.lua
 # 2026-12-29 技能朗读播放器(随包音频, 只 PlaySoundFile, 不碰受保护函数)

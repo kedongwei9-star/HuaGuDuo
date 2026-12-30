@@ -75,7 +75,7 @@
 | `Data\` | `BossLibrary.lua`（首领时间轴）、`BurstPolicy.lua` / `Mechanism.lua`（爆发与机制判定），均为纯数据/只读判定 |
 | `APL\` | `APL_Loader.lua` / `APL_Importer.lua` / `APL_ImportDecode.lua` 三个入口 + 按客户端分池的专精循环数据 |
 | `APL\titan\` `APL\mop\` `APL\tbc\` `APL\vanilla\` | 四端各自的 `APL_<职业><专精>.lua`（一专精一文件，装载器只挂本端那一池） |
-| `UI\` | `UI.lua` 主面板与设置页、`HudModules.lua` HUD 模块宿主、`Glow.lua` 高亮封装 |
+| `UI\` | `UI.lua` 主面板与设置页、`HudManager.lua` HUD 调度层（唯一宿主）、`Glow.lua` 高亮封装 |
 | `Media\` | 面板与 HUD 贴图（九宫格窗框、蚀刻边框、徽记、图标 logo） |
 | `Libs\` | 内嵌第三方库（LibStub / LibCustomGlow-1.0） |
 | `contracts\` | 引擎 / UI / APL / 遥测接口契约 |

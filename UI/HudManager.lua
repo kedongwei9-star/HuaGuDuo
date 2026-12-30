@@ -197,6 +197,8 @@ HudManager.bestTemp = bestTemp
 function HudManager.tempCount() return #tempQueue end
 --[审计口: 临时提示/辅助信息的当前文案与可见性(冒烟断言用, 不参与业务)]
 function HudManager.tempText() return tempLine and tempLine:GetText() or nil end
+--[2026-12-30 P0-01 审计口: 临时提示层当前 alpha(离线断言"危险期间不闪"用, 不参与业务)]
+function HudManager.tempAlpha() return tempLine and tempLine:GetAlpha() or nil end
 function HudManager.auxText() return auxLine and auxLine:GetText() or nil end
 function HudManager.auxShown() return (auxLine and auxLine:IsShown()) and true or false end
 function HudManager.tempKeys()
@@ -244,22 +246,42 @@ return table.concat(parts, " · ")
 end
 HudManager.buildAuxText = buildAuxText
 
-local function addTemp(key, text, priority, duration)
+--[2026-12-30 P0-01 低血量闪烁修复: 新增 sticky(条件维持型)临时提示.
+-- 原实现里"血量偏低"每拍 addTemp 都把 expireAt 顺延一次, 而 tickTemps 又按到期时间在最后
+-- 0.3s 淡出, 顺延与淡出互相追赶 → alpha 1.000→0.667→1.000 每约 1.2s 闪一次.
+-- sticky 条目没有到期时间、不参与淡出, 只在条件消失时由 updateP0 removeTemp 掉,
+-- 危险持续期间 alpha 恒为 1(稳定 P0); 一次性提示(目标死亡/P3 诊断)仍按 duration 到期]
+local function addTemp(key, text, priority, duration, sticky)
 if type(key) ~= "string" or type(text) ~= "string" or text == "" then return false end
 priority = tonumber(priority) or P0
 duration = tonumber(duration) or 2.5
+sticky = sticky == true
 local now = GetTime()
+local expireAt = (not sticky) and (now + duration) or nil
 for i = 1, #tempQueue do
 if tempQueue[i].key == key then
 tempQueue[i].text = text
 tempQueue[i].priority = priority
-tempQueue[i].expireAt = now + duration
+tempQueue[i].sticky = sticky
+tempQueue[i].expireAt = expireAt
 stats.tempPushes = stats.tempPushes + 1
 return true
 end
 end
-tempQueue[#tempQueue + 1] = { key = key, text = text, priority = priority, expireAt = now + duration }
-if #tempQueue > TEMP_MAX then table.remove(tempQueue, 1) end
+tempQueue[#tempQueue + 1] = { key = key, text = text, priority = priority, expireAt = expireAt, sticky = sticky }
+if #tempQueue > TEMP_MAX then
+--[淘汰口径: sticky 条件维持条目不被挤掉; 其余按"优先级最低(P3→P0)优先淘汰, 同级淘汰最旧",
+-- 保证一条 P3 诊断不会把 P0 临时提示顶掉]
+local drop, dropP = nil, nil
+for i = 1, #tempQueue do
+local q = tempQueue[i]
+if not q.sticky then
+local p = tonumber(q.priority) or P0
+if not drop or p > dropP then drop, dropP = i, p end
+end
+end
+table.remove(tempQueue, drop or 1)
+end
 stats.tempPushes = stats.tempPushes + 1
 return true
 end
@@ -279,7 +301,9 @@ local function tickTemps()
 local now = GetTime()
 local changed = false
 for i = #tempQueue, 1, -1 do
-if now >= (tempQueue[i].expireAt or 0) then
+local q = tempQueue[i]
+--[2026-12-30 P0-01: sticky(条件维持)条目不按时间到期, 否则"危险持续"会被误判成"提示到期"]
+if not q.sticky and now >= (q.expireAt or 0) then
 table.remove(tempQueue, i)
 changed = true
 end
@@ -287,8 +311,14 @@ end
 if tempLine then
 local q = bestTemp()
 if q then
+if q.sticky then
+--[条件维持型: 危险没解除就一直稳定 P0, 不做淡出/跳亮]
+tempLine:SetAlpha(1)
+else
 local left = (q.expireAt or 0) - now
-if left < TEMP_FADE then tempLine:SetAlpha(math.max(0, left / TEMP_FADE)) end
+if left < TEMP_FADE then tempLine:SetAlpha(math.max(0, left / TEMP_FADE))
+else tempLine:SetAlpha(1) end
+end
 else
 tempLine:SetAlpha(1)
 end
@@ -400,7 +430,9 @@ addTemp("target_dead", "目标已死亡", P0, 2.5)
 end
 lastTargetDead = sc.targetDead and true or false
 if sc.combat and sc.danger then
-addTemp("danger", "血量偏低", P0, 1.2)
+--[2026-12-30 P0-01: 危险是"条件维持"而不是"一次性事件" —— sticky 条目不设到期时间,
+-- 不再每拍顺延 expireAt, 危险持续期间稳定 P0(alpha 恒 1), 解除时立即移除]
+addTemp("danger", "血量偏低", P0, nil, true)
 else
 removeTemp("danger")
 end

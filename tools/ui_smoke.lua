@@ -1,7 +1,7 @@
 --[[
 tools/ui_smoke.lua  表现层离线加载冒烟（M4 门禁）
 
-用途: 在没有游戏的机器上, 按 HuaGuDuo.toc 的真实顺序把整套插件加载一遍(含 UI/HudModules,
+用途: 在没有游戏的机器上, 按 HuaGuDuo.toc 的真实顺序把整套插件加载一遍(含 UI/HudManager,
       Glow, Executor, 全部 APL), 再依次触发 ADDON_LOADED / VARIABLES_LOADED / PLAYER_LOGIN /
       PLAYER_ENTERING_WORLD 与 /hgd 的若干诊断子命令, 断言"加载期与事件期 0 报错"。
 
@@ -579,7 +579,22 @@ ok(cmds > 0, string.format("斜杠命令执行 %d 次(含空参数=打开面板)
 ok(_G.HuaGuDuoPanel ~= nil, "主面板 HuaGuDuoPanel 已创建")
 ok(_G.HuaGuDuoCooldown ~= nil, "GCD 冷却圈 HuaGuDuoCooldown 已创建")
 ok(_G.HuaGuDuo and _G.HuaGuDuo.UI ~= nil, "HuaGuDuo.UI 已导出")
-ok(_G.HuaGuDuo and _G.HuaGuDuo.HudModules ~= nil, "HUD 宿主已加载")
+--[2026-12-30 P0-03: HudModules 是 0 Register 的死宿主(加载期建帧 + 0.08s 空跑), 已停用删除;
+-- 唯一宿主是 UI/HudManager.lua. 这里断言"没被加载", 防止有人把它加回 TOC]
+ok(_G.HuaGuDuo and _G.HuaGuDuo.HudModules == nil, "P0-03: 旧 HUD 宿主 HudModules 不再加载")
+do
+	local tocLeft = 0
+	for _, tn in ipairs({ "HuaGuDuo.toc", "HuaGuDuo_Wrath.toc", "HuaGuDuo_Mists.toc",
+		"HuaGuDuo_TBC.toc", "HuaGuDuo_Vanilla.toc" }) do
+		local fh = io.open(here .. "/" .. tn, "r")
+		if fh then
+			local body = fh:read("*a") or ""
+			fh:close()
+			if body:find("HudModules", 1, true) then tocLeft = tocLeft + 1 end
+		end
+	end
+	ok(tocLeft == 0, "P0-03: 5 个 TOC 均不再登记 HudModules(实际残留 " .. tocLeft .. " 个)")
+end
 ok(_G.HuaGuDuo and _G.HuaGuDuo.Glow ~= nil, "发光封装已加载")
 ok(_G.HuaGuDuo and _G.HuaGuDuo.Engine ~= nil, "引擎已导出")
 ok(_G.HuaGuDuo and _G.HuaGuDuo.Executor ~= nil, "执行器已导出")
@@ -1247,6 +1262,12 @@ ok(fade ~= nil and type(fade.tick) == "function" and type(fade.state) == "functi
 -- 桩里 IsMouseOver 恒真, 显式接管角标鼠标位置(角标可见性需要按位置判定)
 local mouseOver = false
 badgeF.IsMouseOver = function() return mouseOver end
+--[2026-12-30 P0-05: 信息带透明后靠"光标几何是否落在带内"恢复 hover, 这里把两个信号都做成可控:
+-- panelHover=命中信号, curX/curY=屏幕光标坐标(mock 面板矩形 -29..29)]
+local panelHover = false
+panelF.IsMouseOver = function() return panelHover end
+local curX, curY = 9000, 9000
+_G.GetCursorPosition = function() return curX, curY end
 if fade then
 	gdb.hudFade = true
 	_G.InCombatLockdown = function() return false end
@@ -1255,11 +1276,14 @@ if fade then
 	local st = fade.state()
 	ok(st.enabled == true and st.target == 0, "渐隐: 非战斗且鼠标离开 → 信息带目标 alpha 0")
 	ok(st.alpha <= 0.01 and panelF:GetAlpha() <= 0.01, "渐隐: 信息带已平滑淡出到 0")
-	ok(panelF:IsShown() and panelF:IsMouseEnabled(),
-		"渐隐后信息带仍显示且 EnableMouse 保持(不点击穿透, 鼠标可命中)")
+	ok(panelF:IsShown() and panelF:IsMouseEnabled() == false,
+		"P0-05: 渐隐到 alpha 0 → EnableMouse(false), 隐形面板不再挡点击")
+	ok(fade.state().mouse == false, "P0-05: 状态机同步 mouse=false(透明度即命中态)")
 	fade.setHover(true)
 	fade.tick(1.0)
 	ok(fade.state().alpha >= 0.99 and panelF:GetAlpha() >= 0.99, "鼠标移入信息带热区 → 淡入到 1")
+	ok(panelF:IsMouseEnabled() == true and fade.state().mouse == true,
+		"P0-05: 恢复可见 → EnableMouse(true) 重新命中(悬停/拖动照旧)")
 	local pEnter, pLeave = panelF:GetScript("OnEnter"), panelF:GetScript("OnLeave")
 	ok(type(pEnter) == "function" and type(pLeave) == "function", "信息带面板注册 OnEnter/OnLeave 热区")
 	if type(pEnter) == "function" then
@@ -1294,6 +1318,24 @@ if fade then
 		slashFn("import hudFade=true")
 		ok(gdb.hudFade == true, "导入白名单可再开启 hudFade")
 	end
+	--[2026-12-30 P0-05: 透明时鼠标关了, OnEnter 不会再触发; 必须靠光标几何把 hover 找回来,
+	-- 否则渐隐一次以后信息带永远回不来]
+	_G.InCombatLockdown = function() return false end
+	gdb.hudFade = true
+	fade.setHover(false)
+	fade.tick(1.0)
+	ok(panelF:IsMouseEnabled() == false, "P0-05: 完全透明时鼠标命中关闭")
+	curX, curY = 0, 0
+	fade.tick(0.05)
+	ok(fade.state().hover == true, "P0-05: 透明期按光标几何判定 hover(mock 面板矩形内)")
+	fade.tick(0.25)
+	ok(fade.state().alpha >= 0.99 and panelF:IsMouseEnabled() == true,
+		"P0-05: 光标移回 → 淡入并恢复 EnableMouse(true)")
+	curX, curY = 9000, 9000
+	fade.setHover(false)
+	fade.tick(1.0)
+	ok(fade.state().alpha <= 0.01 and panelF:IsMouseEnabled() == false,
+		"P0-05: 光标离开 → 再次淡出到透明并让出点击")
 end
 
 -- 7.4.1 角标可见性: 默认隐藏 / 仅非战斗悬停可见 / 战斗中不可见且不响应鼠标 / 与信息带解耦
@@ -1973,11 +2015,18 @@ do
 			print = function(...) exp9[#exp9 + 1] = table.concat({ ... }, " ") end
 			slashFn("export")
 			print = realPrint10
-			ok(table.concat(exp9, " "):find("dispelEnabled=", 1, true) ~= nil, "导出串包含 dispelEnabled")
+			ok(table.concat(exp9, " "):find("dispelEnabled=", 1, true) ~= nil, "导出串包含 dispelEnabled(只读展示)")
+			--[2026-12-30 P0-04: 驱散是安全敏感功能, 导入串不再能打开它(功能本身保留, 设置页手动开启)]
+			_G.HuaGuDuoDB.dispelEnabled = false
+			local imp9 = {}
+			local realPrint10b = print
+			print = function(...) imp9[#imp9 + 1] = table.concat({ ... }, " ") end
 			local okI9 = pcall(slashFn, "import dispelEnabled=true")
-			ok(okI9 and _G.HuaGuDuoDB.dispelEnabled == true, "导入白名单接受 dispelEnabled")
-			slashFn("import dispelEnabled=false")
-			ok(_G.HuaGuDuoDB.dispelEnabled == false, "导入可复位 dispelEnabled")
+			print = realPrint10b
+			ok(okI9 and _G.HuaGuDuoDB.dispelEnabled == false, "P0-04: 导入串无法打开一键驱散(安全隔离)")
+			ok(table.concat(imp9, " "):find("设置页", 1, true) ~= nil, "P0-04: 被拒项提示去设置页手动开启")
+			ok(_G.HuaGuDuo.Dispel ~= nil and type(_G.HuaGuDuo.Dispel.Sync) == "function",
+				"P0-04: 一键驱散模块本身保留(仅默认关闭)")
 		end
 		local out9 = {}
 		local realPrint11 = print
@@ -1989,6 +2038,168 @@ do
 		ok(txt9:find("开关=", 1, true) ~= nil and txt9:find("本端驱散法术=", 1, true) ~= nil,
 			"/hgd dispel 输出开关与本端驱散法术")
 	end
+end
+
+-- ============================================================
+-- §10 HUD P0 回归（5.0.1）：低血不闪 / 导入串边界 / 死宿主 / 驱散隔离 / 透明不挡点击 + 3000 拍
+-- ============================================================
+local ui10 = _G.HuaGuDuo.UI
+local HM10 = _G.HuaGuDuo.HudManager
+local HD10 = _G.HuaGuDuo.HudData
+local ex10 = _G.HuaGuDuo.Executor
+ok(ui10 ~= nil and HM10 ~= nil and HD10 ~= nil and ex10 ~= nil,
+	"P0 回归前置: UI/HudManager/HudData/Executor 均已加载")
+if ui10 and HM10 and HD10 and ex10 and slashFn then
+	local realTime10 = GetTime
+	local now10 = 4000
+	GetTime = function() return now10 end
+	_G.InCombatLockdown = function() return true end
+	_G.UnitExists = function(u) return u == "player" or u == "target" end
+	_G.UnitCanAttack = function() return true end
+	_G.UnitIsDead = function() return false end
+	_G.UnitHealth = function() return 8000 end
+	_G.GetNumGroupMembers = function() return 5 end
+	gdb.enabled, gdb.showIcon, gdb.hideHud = true, true, false
+	gdb.hudDensity, gdb.hudAutoAdapt = "minimal", true
+	gdb.scale, gdb.x, gdb.y, gdb.hudCorner = 1.0, -200, 100, "TOPLEFT"
+
+	-- 10.1 P0-01 低血量不再闪烁: 危险是"条件维持", 3000 拍内 alpha 必须恒 1
+	local realHp10 = _G.HuaGuDuo.Engine.targetHpPct
+	_G.HuaGuDuo.Engine.targetHpPct = function() return 20 end
+	HD10.reset(); HD10.sampleNow()
+	ui10.applyHudVisibility(); HM10.refresh(true)
+	ok(HD10.sceneRef.danger == true, "P0-01: 场景判定危险(<35%)")
+	ok(HM10.bestTemp() ~= nil and HM10.bestTemp().key == "danger",
+		"P0-01: 血量偏低 P0 提示已出现")
+	ok(HM10.bestTemp() ~= nil and HM10.bestTemp().sticky == true,
+		"P0-01: 危险提示为条件维持型, 不再靠 1.2s 到期顺延")
+	local minA, maxA, maxN = 2, -1, 0
+	local err0 = HM10.stats.errors
+	local okTicks, ticksErr = pcall(function()
+		for i = 1, 3000 do
+			now10 = now10 + 0.05
+			HM10.tick()
+			if i % 10 == 0 then HD10.sample(true) end
+			if i % 20 == 0 then HM10.refresh(true) end
+			local a = HM10.tempAlpha()
+			if a then
+				if a < minA then minA = a end
+				if a > maxA then maxA = a end
+			end
+			local n = HM10.tempCount()
+			if n > maxN then maxN = n end
+		end
+	end)
+	ok(okTicks, "P0-01: 3000 拍持续危险无 Lua 报错"
+		.. (okTicks and "" or (": " .. tostring(ticksErr))))
+	ok(minA >= 0.999 and maxA <= 1.001,
+		string.format("P0-01: 3000 拍危险期间 alpha 稳定 1.000(实测 %.3f~%.3f, 无淡出/跳亮)", minA, maxA))
+	ok(maxN == 1, "P0-01: 危险期间临时队列稳定 1 条(实际峰值 " .. tostring(maxN) .. ")")
+	ok(HM10.stats.errors == err0, "P0-01: 3000 拍无模块错误")
+	_G.HuaGuDuo.Engine.targetHpPct = function() return 60 end
+	now10 = now10 + 0.5
+	HD10.sampleNow(); HM10.refresh(true)
+	ok(HD10.sceneRef.danger == false and (HM10.bestTemp() == nil or HM10.bestTemp().key ~= "danger"),
+		"P0-01: 危险解除 → 稳定 P0 立即撤下(不残留)")
+	_G.HuaGuDuo.Engine.targetHpPct = realHp10
+
+	-- 10.2 P0-02 导入串: 版本字段 / 数值边界 / 尺寸边界 / 位置边界 / 白名单
+	local function runImport10(str)
+		local out = {}
+		local rp = print
+		print = function(...) out[#out + 1] = table.concat({ ... }, " ") end
+		local okc, e = pcall(slashFn, "import " .. str)
+		print = rp
+		return okc, table.concat(out, " "), e
+	end
+	local scale0, x0, y0 = gdb.scale, gdb.x, gdb.y
+	local okA, outA = runImport10("scale=50")
+	ok(okA and gdb.scale == scale0, "P0-02: scale=50 被拒, 存档缩放不变(不再出现 5700×2500 px)")
+	ok(outA:find("scale=50", 1, true) ~= nil and outA:find("已拒绝", 1, true) ~= nil,
+		"P0-02: 越界缩放给出拒绝提示")
+	ok(_G.HuaGuDuoPanel:GetWidth() <= 420 and _G.HuaGuDuoPanel:GetHeight() <= 220,
+		string.format("P0-02: 面板尺寸仍在边界内(%.0f×%.0f ≤ 420×220)",
+			_G.HuaGuDuoPanel:GetWidth(), _G.HuaGuDuoPanel:GetHeight()))
+	local okB, outB = runImport10("scale=1.5")
+	ok(okB and gdb.scale == 1.5, "P0-02: 合法缩放 scale=1.5 正常生效")
+	ok(_G.HuaGuDuoPanel:GetWidth() <= 420 and _G.HuaGuDuoPanel:GetHeight() <= 220,
+		"P0-02: scale=1.5 面板尺寸未超界")
+	local okC = runImport10("scale=3.0")
+	ok(okC and gdb.scale == 3.0 and _G.HuaGuDuoPanel:GetWidth() <= 420
+		and _G.HuaGuDuoPanel:GetHeight() <= 220, "P0-02: 上限 scale=3.0 仍在 420×220 内")
+	local okD, outD = runImport10("scale=abc showCD=maybe hudDensity=huge")
+	ok(okD and gdb.scale == 3.0 and gdb.showCD ~= "maybe" and gdb.hudDensity == "minimal",
+		"P0-02: 非数字/非布尔/非枚举值被拒(不写脏值进存档)")
+	ok(outD:find("不是数字", 1, true) ~= nil and outD:find("只接受 true/false", 1, true) ~= nil
+		and outD:find("非法取值", 1, true) ~= nil, "P0-02: 三类非法值各自给提示")
+	local okE, outE = runImport10("x=99999 y=-99999")
+	ok(okE and gdb.x == x0 and gdb.y == y0, "P0-02: 位置越界被拒(x/y 不被丢到屏幕外)")
+	ok(outE:find("超出", 1, true) ~= nil, "P0-02: 位置越界提示区间")
+	local okF = runImport10("x=120 y=-80 hudCorner=WRONG")
+	ok(okF and gdb.x == 120 and gdb.y == -80 and gdb.hudCorner == "TOPLEFT",
+		"P0-02: 合法位置生效, 非法角名被拒(保持原角)")
+	runImport10("hudCorner=BOTTOMRIGHT")
+	ok(gdb.hudCorner == "BOTTOMRIGHT", "P0-02: 合法角名 hudCorner 可导入")
+	local sKeep = gdb.scale
+	local okG, outG = runImport10("ver=99 scale=2.0")
+	ok(okG and gdb.scale == sKeep, "P0-02: 高版本串整串拒绝(不猜着读)")
+	ok(outG:find("版本不符", 1, true) ~= nil, "P0-02: 版本不符给出提示")
+	local okH, outH = runImport10("foo=1 meta=x")
+	ok(okH and outH:find("不在白名单", 1, true) ~= nil, "P0-02: 白名单外字段被拒并提示")
+	-- 导出串: 补 ver/hudCorner/x/y, 且能原样导回
+	local expLines = {}
+	local rp10 = print
+	print = function(...) expLines[#expLines + 1] = table.concat({ ... }, " ") end
+	slashFn("export")
+	print = rp10
+	local exported = table.concat(expLines, "\n")
+	ok(exported:find("ver=", 1, true) ~= nil, "P0-02: 导出串带版本字段 ver=")
+	ok(exported:find("hudCorner=", 1, true) ~= nil and exported:find(" x=", 1, true) ~= nil
+		and exported:find(" y=", 1, true) ~= nil, "P0-02: 导出串补 hudCorner/x/y")
+	local payload
+	for _, line in ipairs(expLines) do
+		if line:find("ver=", 1, true) then payload = line:match("^花咕朵%[导出%]%s+(.+)$") end
+	end
+	ok(payload ~= nil, "P0-02: 导出串可解析出设置载荷")
+	if payload then
+		gdb.scale, gdb.x, gdb.y, gdb.hudCorner = 1.0, 0, 0, "TOPLEFT"
+		runImport10(payload)
+		ok(gdb.scale == 3.0 and gdb.x == 120 and gdb.y == -80 and gdb.hudCorner == "BOTTOMRIGHT",
+			"P0-02: 导出串原样导入可还原缩放/位置/贴角")
+	end
+	-- applyDefaults 也对旧存档脏值做同样限幅(升级即修)
+	local bad10 = { scale = 50, x = 99999, y = -99999 }
+	ui10.applyDefaults(bad10)
+	ok(bad10.scale == 3.0 and bad10.x == 4096 and bad10.y == -4096,
+		"P0-02: applyDefaults 兜住旧存档超界值(scale≤3, 位置±4096)")
+	gdb.scale, gdb.x, gdb.y, gdb.hudCorner = 1.0, -200, 100, "TOPLEFT"
+	ui10.layoutHud()
+
+	-- 10.3 P0-03 死宿主: 已从装载清单摘除, 唯一宿主是 HudManager
+	ok(_G.HuaGuDuo.HudModules == nil, "P0-03: HudModules 未加载(不再建驱动帧/0.08s 空跑)")
+	ok(type(HM10.register) == "function" and HM10.count() > 0, "P0-03: HudManager 是唯一模块宿主且已注册模块")
+
+	-- 10.4 P0-05 脱战渐隐 300 拍: 透明期鼠标命中关闭且无报错, 光标移回即恢复
+	_G.InCombatLockdown = function() return false end
+	gdb.hudFade = true
+	local fade10 = ui10.hudFade
+	fade10.setHover(false)
+	curX, curY = 9000, 9000
+	local okFade, fadeErr = pcall(function()
+		for _ = 1, 300 do fade10.tick(0.05) end
+	end)
+	ok(okFade, "P0-05: 脱战渐隐 300 拍无报错" .. (okFade and "" or (": " .. tostring(fadeErr))))
+	ok(fade10.state().alpha <= 0.01 and _G.HuaGuDuoPanel:IsMouseEnabled() == false,
+		"P0-05: 稳定透明时保持点击穿透")
+	curX, curY = 0, 0
+	fade10.tick(0.05); fade10.tick(0.25)
+	ok(fade10.state().alpha >= 0.99 and _G.HuaGuDuoPanel:IsMouseEnabled() == true,
+		"P0-05: 光标移回信息带 → 恢复可见与鼠标命中")
+	curX, curY = 9000, 9000
+	fade10.setHover(false); fade10.tick(1.0)
+	_G.InCombatLockdown = function() return true end
+	gdb.hudFade = true
+	GetTime = realTime10
 end
 
 print(string.format("结果: %d 通过, %d 失败", pass, fail))
