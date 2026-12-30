@@ -277,7 +277,7 @@ UI 主图标刷新(同拍或下一拍)
 
 | 入口 | 位置 | 外部是否可依赖 | 说明 |
 | --- | --- | --- | --- |
-| `UI.openConfig()` | `UI/UI.lua` | **是（唯一）** | 面板外部（`Core/Executor.lua` 的调试入口、`/hgd` 命令的兜底分支）唯一被调用的面板入口 |
+| `UI.openConfig()` | `UI/UI.lua` | **是（唯一）** | 面板外部唯一被调用的入口：`APL/APL_Importer.lua`（外部方案导入成功后打开面板）；`/hgd` 命令与角标菜单里的同名调用都在 `UI/UI.lua` 内部，不属于外部依赖 |
 | `UI.config` | `UI/UI.lua` | **否（写入后零读取）** | 构建期写入面板 Frame 句柄；全仓无任何读取点（`grep -n "UI\.config"` 只命中赋值）。保留是因为内部仍用它做句柄落位，**不得作为依赖** |
 | `UI.openSettings()` / `UI.showPage(i)` | `UI/UI.lua` | **否（内部）** | 角标菜单/页签内部使用；`showPage` 公开页号 1–4（见 §10.2），旧调用行为不变 |
 

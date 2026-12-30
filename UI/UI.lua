@@ -248,7 +248,9 @@ SETTINGS.initRegistry = function(S)
 	-- scope 是 UI/播放行为自带的三档(音频索引里没有对应目录), 全仓只在这里定义一次
 	S.scopeOrder = { "current", "next", "both" }
 	S.scopeLabel = { current = "当前", next = "下一个", both = "两者" }
-	S.voiceDefault = vorder[1] or "female_calm"
+	--[音色缺省值 = 索引里的第一个音色; 索引缺失时保持 nil(设置页显示"不可用"并提示重装),
+	-- 不写死任何音色名——"无效预设静默回落 female_calm"是本轮要消灭的行为]
+	S.voiceDefault = vorder[1]
 	-- 由注册表派生导入/导出/默认值校验用的索引表(不再手写第二份)
 	S.fields, S.enum, S.bounds, S.imp = {}, {}, {}, {}
 	for _, e in ipairs(S.keys) do
@@ -256,7 +258,7 @@ SETTINGS.initRegistry = function(S)
 			e.enum, e.def = vorder, S.voiceDefault
 		elseif e.key == "ttsVolume" then
 			e.enum = volorder
-			e.def = (vollabel.mid and "mid") or volorder[1] or "mid"
+			e.def = (vollabel.mid and "mid") or volorder[1]
 		elseif e.key == "ttsScope" then
 			e.enum = S.scopeOrder
 		end

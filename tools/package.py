@@ -22,6 +22,10 @@
   python3 tools/package.py                       # 打当前工作树
   python3 tools/package.py --version 5.0.0 --out dist
   python3 tools/package.py --root /tmp/pre-m5 --version 4.9.0 --label rollback
+  python3 tools/package.py --out dist-qa --label candidate    # 候选包: 同时产出
+                                                              # HuaGuDuo-5.0.0-candidate.zip 与
+                                                              # HuaGuDuo-5.0.0-candidate-SHA256SUMS.txt
+  python3 tools/package.py --verify dist-qa/HuaGuDuo-5.0.0-candidate.zip   # 候选包可直接复算
   python3 tools/package.py --verify dist/HuaGuDuo-5.0.0.zip   # 复算哈希 + 结构校验
 退出码：0 通过；1 打包/校验失败；2 结构问题。
 """

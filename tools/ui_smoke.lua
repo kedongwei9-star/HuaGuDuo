@@ -2399,7 +2399,19 @@ if SET11 and ui11 then
 			(presetsOk and "" or ("(" .. table.concat(missP, ",") .. ")")))
 		-- 源码里不应再有音色字面量表(第二份)
 		local uiSrc, voiceSrc = readRepo("UI/UI.lua") or "", readRepo("UI/Voice.lua") or ""
-		ok(not uiSrc:find("female_bright", 1, true), "11.5: UI.lua 不再抄音色字面量")
+		--[2026-12-30 质检尾巴: 不只查 female_bright, 三个音色 key 都不许以字符串字面量出现在业务源码里;
+		-- 只匹配带引号的写法, 说明性注释(如"禁止静默回落 female_calm")不算]
+		local dupLit = {}
+		for _, vn in ipairs({ "female_calm", "female_bright", "male_calm" }) do
+			local q = '"' .. vn .. '"'
+			if uiSrc:find(q, 1, true) or voiceSrc:find(q, 1, true) then dupLit[#dupLit + 1] = vn end
+		end
+		ok(#dupLit == 0, "11.5: UI.lua/Voice.lua 不再抄音色字面量" ..
+			(#dupLit == 0 and "" or ("(仍出现: " .. table.concat(dupLit, ",") .. ")")))
+		--[2026-12-30 质检尾巴: 缺省音色必须是"索引第一项"本身, 后面不得再挂 or "female_calm" 兜底]
+		ok(uiSrc:find('S.voiceDefault = vorder[1]\r\n', 1, true) ~= nil
+			or uiSrc:find('S.voiceDefault = vorder[1]\n', 1, true) ~= nil,
+			"11.5: 缺省音色只取索引第一项, 不写死 female_calm 兜底")
 		ok(not voiceSrc:find("female_bright", 1, true), "11.5: Voice.lua 不再抄音色字面量")
 		-- 无效预设: 显式失败 + 计数, 不回落 female_calm
 		local realPlay11 = _G.PlaySoundFile
@@ -2471,6 +2483,15 @@ if SET11 and ui11 then
 			_G.InCombatLockdown = function() return false end
 		end
 	end
+
+	-- 11.6 候选包哈希清单契约: <zip 名>-SHA256SUMS.txt 与 package.py --verify 的查找口径同名
+	local pkgSrc = readRepo("tools/package.py") or ""
+	ok(pkgSrc:find("write(name + '-SHA256SUMS.txt'", 1, true) ~= nil,
+		"11.6: package.py 打包时写出 <包名>-SHA256SUMS.txt")
+	ok(pkgSrc:find("stem + '-SHA256SUMS.txt'", 1, true) ~= nil,
+		"11.6: package.py --verify 按同一命名规则查清单(候选包可直接校验)")
+	ok(pkgSrc:find("--label candidate", 1, true) ~= nil,
+		"11.6: 用法注释记录候选包 = --label candidate(同时产出 zip 与 -SHA256SUMS.txt)")
 end
 
 print(string.format("结果: %d 通过, %d 失败", pass, fail))
