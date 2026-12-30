@@ -296,6 +296,30 @@ SETTINGS.initRegistry = nil
 local CONFIG_VERSION = 30
 --[2026-12-30 六页设置面板: 迁移状态只读展示要读同一个常量, 不再由面板手抄版本号]
 UI.CONFIG_VERSION = CONFIG_VERSION
+--[F5: 性能档 ↔ 节流毫秒的唯一映射表. 经典面板重置/新面板重置/旧档归一都走这里,
+-- 避免"perfTier 回 full 但 throttleInterval 仍 0.06"的半复位状态]
+UI.perfTierMs = { full = 0, balanced = 0.03, economy = 0.06 }
+--[旧档兼容: 0.1/0.05 这类历史残留不属于任何档 → 归 full(0); 有档无毫秒时按档回填.
+-- 幂等: 对已归一的数据再跑一遍值不变. 注意 UI.lua 主 chunk 已到 200 local 上限,
+-- 这里不新增文件级 local(映射表放 UI 表上, 归一逻辑不抽helper)]
+function UI.normalizePerf(d)
+	d = d or db
+	if type(d) ~= "table" then return "full" end
+	local tier = d.perfTier
+	if UI.perfTierMs[tier] == nil then tier = nil end
+	if not tier then
+		local ms = tonumber(d.throttleInterval)
+		if type(ms) == "number" and ms == ms then
+			if math.abs(ms) < 1e-9 then tier = "full"
+			elseif math.abs(ms - 0.03) < 1e-6 then tier = "balanced"
+			elseif math.abs(ms - 0.06) < 1e-6 then tier = "economy" end
+		end
+	end
+	tier = tier or "full"
+	d.perfTier = tier
+	d.throttleInterval = UI.perfTierMs[tier]
+	return tier
+end
 --[2026-12-30 总览修复(设置键单一来源): 迁移要重置的键不再另抄一份, 由注册表的 migrate 标记驱动.
 -- 注册表里 migrate=true 的条目: map 类型清成空表, 标量清成 nil(缺省值由 applyDefaults 重新补)]
 function HuaGuDuo.migrateConfig(d)
@@ -362,6 +386,8 @@ for _, e in ipairs(SETTINGS.keys) do
 	end
 end
 if t.keybind == "ALT-1" then t.keybind = "F8" end
+--[F5: 旧档 throttleInterval=0.1/0.05 等非档位值在此归一, 不再留到运行时卡推荐]
+if UI.normalizePerf then UI.normalizePerf(t) end
 --[2026-11-13 安全按钮直投: 默认开启; 关闭后回退旧GAP派发, 供真机A/B回归(值由注册表补齐, 这里只做镜像)]
 if t.useDirectDispatch ~= nil then
 	local ex = _G.HuaGuDuo and _G.HuaGuDuo.Executor
@@ -3660,6 +3686,8 @@ if UI.hudDensityRefresh then UI.hudDensityRefresh() end
 if bindBtn and bindBtn.text then bindBtn.text:SetText("按键绑定1: " .. tostring(db.keybind or "F8")) end
 if bindBtn2 and bindBtn2.text then bindBtn2.text:SetText("按键绑定2: " .. tostring(db.keybind2 or "未设置")) end
 if bindBtn3 and bindBtn3.text then bindBtn3.text:SetText("切换APL: " .. tostring(db.keybindCycle or "未设置")) end
+--[F5: 经典重置把 perfTier 复位 full 后, 必须同步 throttleInterval=0; 旧档非档位值也在此归一]
+if UI.normalizePerf then UI.normalizePerf(db) end
 end
 resetBtn:SetScript("OnClick", function()
 UI.resetSettings()

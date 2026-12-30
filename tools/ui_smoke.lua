@@ -142,7 +142,7 @@ local function newWidget(kind, name)
 	methods.IsMouseEnabled = function(self) return self._mouse == true end
 	methods.IsMouseWheelEnabled = ret(false)
 	methods.GetValue = ret(1)
-	methods.GetMinMaxValues = function() return 0, 1 end
+	methods.GetMinMaxValues = function(self) return self._min or 0, self._max or 1 end
 	methods.GetChecked = function(self) return self._checked and true or false end
 	methods.GetHitRectInsets = function() return 0, 0, 0, 0 end
 	methods.GetSpacing = ret(0)
@@ -180,6 +180,28 @@ local function newWidget(kind, name)
 			end
 			if k == "SetChecked" then
 				return function(self, v) self._checked = v and true or false return self end
+			end
+			--[六页面板审计: 滚动子帧/范围/位置需要可读回, 不能落到"未知键空实现"]
+			if k == "SetParent" then
+				return function(self, p) self._parent = p return self end
+			end
+			if k == "GetScrollChild" then
+				return function(self) return self._scrollChild end
+			end
+			if k == "SetScrollChild" then
+				return function(self, c) self._scrollChild = c return self end
+			end
+			if k == "SetVerticalScroll" then
+				return function(self, v) self._vscroll = v return self end
+			end
+			if k == "GetVerticalScroll" then
+				return function(self) return self._vscroll or 0 end
+			end
+			if k == "SetMinMaxValues" then
+				return function(self, a, b) self._min, self._max = a, b return self end
+			end
+			if k == "SetValue" then
+				return function(self, v) self._value = v return self end
 			end
 			if k == "SetScript" then
 				return function(self, ev, fn) self._scripts[ev] = fn return self end
@@ -2515,6 +2537,32 @@ if S12 and SET11 and ui11 then
 	S12.open(1)
 	local st12 = S12.state()
 	ok(st12.shown == true and st12.pages == 6, "12.1: 面板可打开且声明 6 页")
+	--[F1: 首开(还没访问 2~6 页)就必须有全量索引; 旧实现只在页面构建时 append,
+	-- 首开 searchTotal=5, 搜 hud/语音/治疗 全 0 命中]
+	ok(st12.searchTotal >= 60, "12.1a: 首开即建全量搜索索引(实际 " .. st12.searchTotal .. ", 期望 ≥60)")
+	ok(st12.searchDup == 0, "12.1a: 首开索引无重复项(实际重复 " .. tostring(st12.searchDup) .. ")")
+	local firstCounts = st12.searchCounts
+	local firstMin = true
+	for i = 1, 6 do if (firstCounts[i] or 0) < 3 then firstMin = false end end
+	ok(firstMin, "12.1a: 首开每页可搜索项均 ≥3(不依赖访问过页面)")
+	--[F2: 页名 + 常用同义词(中文/拼音/英文)都要能跳]
+	local function hitsPage12(q, page)
+		for _, e in ipairs(S12.search(q)) do if e.page == page then return true end end
+		return false
+	end
+	local syn12 = {
+		{ "hud", 3 }, { "语音", 4 }, { "yuyin", 4 }, { "voice", 4 },
+		{ "键位", 2 }, { "jianwei", 2 }, { "keybind", 2 },
+		{ "治疗", 5 }, { "zhiliao", 5 }, { "heal", 5 },
+		{ "驱散", 5 }, { "qusan", 5 }, { "dispel", 5 },
+		{ "高级", 6 }, { "gaoji", 6 }, { "advanced", 6 },
+	}
+	local synOk, synBad = true, nil
+	for _, it in ipairs(syn12) do
+		if not hitsPage12(it[1], it[2]) then synOk = false synBad = it[1] end
+	end
+	ok(synOk, "12.1a: 页名/同义词可命中(中文/拼音/英文)" .. (synBad and ("，缺 " .. synBad) or ""))
+	ok(S12.state().searchDup == 0, "12.1a: 静态索引与行索引同 id 只更新不重复")
 	for n = 1, 6 do
 		S12.open(n)
 		local s2 = S12.state()
@@ -2525,6 +2573,26 @@ if S12 and SET11 and ui11 then
 	local minPage = true
 	for i = 1, 6 do if (counts12[i] or 0) < 3 then minPage = false end end
 	ok(minPage, "12.1: 每页至少 3 个可搜索项/操作")
+	--[F3: 六页共用一根滚动条; 旧实现只给 pageBars[1] 登记, 2~6 页范围恒 0.
+	-- 这里把视口压到 100 强制每页都可滚动, 再逐页核对 range == 内容高 - 视口高]
+	local bar12 = _G.HuaGuDuoSettings6Bar
+	local sf12 = _G.HuaGuDuoSettings6Scroll
+	local oldVH = sf12 and sf12:GetHeight() or 0
+	if sf12 then sf12:SetHeight(100) end
+	local rangeOk, rangeBad, tallPages = true, nil, 0
+	for n = 1, 6 do
+		S12.open(n)
+		local _, mx = bar12:GetMinMaxValues()
+		local child = sf12:GetScrollChild()
+		local want = math.max(0, (child and child:GetHeight() or 0) - (sf12:GetHeight() or 0))
+		if want > 0 then tallPages = tallPages + 1 end
+		if math.abs((mx or 0) - want) > 0.01 then rangeOk = false rangeBad = n end
+	end
+	if sf12 then sf12:SetHeight(oldVH) end
+	ok(rangeOk and tallPages == 6,
+		"12.1b: 每页切换重算滚动范围(可滚动页 " .. tallPages .. "/6"
+			.. (rangeBad and ("，第 " .. rangeBad .. " 页不符") or "") .. ")")
+	S12.open(1)
 
 	-- 12.2 旧 showPage(1..4) → 新页 {1,3,2,5}，不错位
 	local MAP12 = { 1, 3, 2, 5 }
@@ -2683,6 +2751,54 @@ if S12 and SET11 and ui11 then
 	for _, oldKey in ipairs({ "enabled", "keybind", "scale", "ttsVoice", "dispelEnabled", "hudCorner", "x", "y" }) do
 		ok(SET11.fields[oldKey] ~= nil, "12.9: 旧键仍在注册表 " .. oldKey)
 	end
+
+	-- 12.10 F4: 全量重置必须覆盖面板可见键(targetMode/5 阈值/debug/直投)
+	gdb12.targetMode, gdb12.useDirectDispatch = "single", false
+	gdb12.healThreshold_tank, gdb12.healThreshold_shield, gdb12.healThreshold_flash = 1, 2, 3
+	gdb12.healThreshold_pom, gdb12.healThreshold_penance = 4, 5
+	gdb12.debugPower, gdb12.debugMT = true, true
+	local all410 = S12.resetAll()
+	ok(gdb12.targetMode == "smart" and gdb12.useDirectDispatch == true
+		and gdb12.healThreshold_tank == 40000 and gdb12.healThreshold_shield == 85
+		and gdb12.healThreshold_flash == 50 and gdb12.healThreshold_pom == 50
+		and gdb12.healThreshold_penance == 50
+		and gdb12.debugPower ~= true and gdb12.debugMT ~= true,
+		"12.10: 全量重置覆盖 9 个可见键(逐键清单 " .. #all410 .. " 项)")
+
+	-- 12.11 F5: 经典重置后 perfTier 与 throttleInterval 同步; 旧档 0.1 归一
+	gdb12.perfTier, gdb12.throttleInterval = "full", 0.06
+	ui11.resetSettings()
+	ok(gdb12.perfTier == "full" and gdb12.throttleInterval == 0,
+		"12.11: 经典重置 perfTier=full 时 throttleInterval 同步回 0")
+	gdb12.perfTier, gdb12.throttleInterval = nil, 0.1
+	ok(ui11.normalizePerf(gdb12) == "full" and gdb12.throttleInterval == 0,
+		"12.11: 旧档 throttleInterval=0.1 归一为 full/0")
+	gdb12.perfTier, gdb12.throttleInterval = nil, 0.06
+	ok(ui11.normalizePerf(gdb12) == "economy" and gdb12.throttleInterval == 0.06,
+		"12.11: 旧档 throttleInterval=0.06 识别为 economy")
+	S12.set("perfTier", "full")
+
+	-- 12.12 F6: 重建销毁旧页帧(SetParent(nil)), 不是只 Hide
+	S12.open(2)
+	local sf612 = _G.HuaGuDuoSettings6Scroll
+	local oldPg12 = sf612:GetScrollChild()
+	local destroyed12 = S12.state().destroyed
+	S12.rebuild(2)
+	local newPg12 = sf612:GetScrollChild()
+	ok(oldPg12 and newPg12 and oldPg12 ~= newPg12 and oldPg12:GetParent() == nil
+		and S12.state().destroyed == destroyed12 + 1,
+		"12.12: 重建销毁旧页帧并计数(旧帧已断父子)")
+
+	-- 12.13 F7: 切页/关闭面板强制收起语音下拉
+	S12.open(4)
+	S12.toggleVoiceMenu()
+	ok(S12.voiceMenuOpen() == true, "12.13: 语音下拉已展开(前置)")
+	S12.open(2)
+	ok(S12.voiceMenuOpen() == false, "12.13: 切页强制收起语音下拉")
+	S12.open(4)
+	S12.toggleVoiceMenu()
+	S12.close()
+	ok(S12.voiceMenuOpen() == false, "12.13: 关闭面板强制收起语音下拉")
 end
 
 print(string.format("结果: %d 通过, %d 失败", pass, fail))

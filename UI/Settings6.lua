@@ -75,9 +75,9 @@ S6.legacyPageMap = LEGACY_TO_NEW
 -- 行文案/悬浮说明/搜索关键词（中文 + 英文 + 拼音首字母）
 local META = {
 	enabled = { "启用插件", "开启/关闭整个循环提示功能（只提示，不代打）", "qiyong enable qy cj" },
-	keybind = { "按键绑定 1", "主按键（默认 F8）；绑定界面沿用经典面板（同一份键位逻辑）", "anjianjianbang keybind ajbd" },
-	keybind2 = { "按键绑定 2", "第二按键（可选），与键位 1 等效", "anjianjianbang2 keybind2 ajbd2" },
-	keybindCycle = { "切换 APL 键", "在当前专精的内置/导入方案间循环切换（可选）", "qiehuan keybindcycle qhap" },
+	keybind = { "按键绑定 1", "主按键（默认 F8）；绑定界面沿用经典面板（同一份键位逻辑）", "anjianjianbang keybind ajbd jianwei jw 键位" },
+	keybind2 = { "按键绑定 2", "第二按键（可选），与键位 1 等效", "anjianjianbang2 keybind2 ajbd2 jianwei2 jw2 键位" },
+	keybindCycle = { "切换 APL 键", "在当前专精的内置/导入方案间循环切换（可选）", "qiehuan keybindcycle qhap jianwei qiehuanjian 键位" },
 	targetMode = { "推荐模式", "智能=按目标数自动；单体=只打单体；多目标=只打 AOE", "tuijianmoshi targetmode tjms" },
 	autoRacial = { "自动种族特长", "把种族特长纳入推荐/爆发序列", "zidongzhongzu auto racial zdzz" },
 	autoTrinket = { "自动饰品", "把饰品（13/14）纳入推荐/爆发序列", "zidongshipin trinket zbsp" },
@@ -172,7 +172,7 @@ function EFFECT.healThreshold_penance() if EFFECT.healThreshold_flash then EFFEC
 function EFFECT.healThreshold_shield() if EFFECT.healThreshold_flash then EFFECT.healThreshold_flash() end end
 function EFFECT.healThreshold_pom() if EFFECT.healThreshold_flash then EFFECT.healThreshold_flash() end end
 --[性能档映射表只在这里出现一次: 全量/分区重置与手动切换共用]
-local PERF_MS = { full = 0, balanced = 0.03, economy = 0.06 }
+local PERF_MS = (UI and UI.perfTierMs) or { full = 0, balanced = 0.03, economy = 0.06 }
 function EFFECT.perfTier(v)
 	gdb().throttleInterval = PERF_MS[v] or 0
 end
@@ -249,12 +249,15 @@ local ROWS = {}      -- key → { refresh=fn, hl=texture, frame=row }
 local INFO = {}      -- 只读信息行（不占设置键，但值要随状态刷新）
 local SEARCH = {}    -- { label, key, page, sec, kw }
 local SEARCH_BY_PAGE = {}
+local SEARCH_IX = {} -- "page|key(或@label)" → 条目, 供静态索引/重建去重
 local PIN_ROWS = {}
 local curPage = 1
 local highlightKey
 local editMode = false
 local lastResults, resultSel = {}, 1
 local lastResetPage
+local destroyed = 0 -- 重建时真正 SetParent(nil) 掉的旧页帧数（F6 审计口）
+local destroyPage   -- 前向声明: switchPage 在定义之前就要销毁旧页(F6)
 
 local function setSmall(fs, pt)
 	local f = fs.SetFont
@@ -387,11 +390,26 @@ local function baseRow(card, y, key, label, tip, kw, page)
 	return row, info
 end
 
+local function searchId(page, label, key)
+	return page .. "|" .. (key or ("@" .. tostring(label)))
+end
+
+--[F1: 去重 + 可补更准的标签. 静态索引先建全量, 行构建时同 id 只更新文案,
+-- 不会因为"访问过页面"多出一条重复结果]
 local function pushSearch(page, sec, label, key, kw)
-	SEARCH[#SEARCH + 1] = { page = page, sec = sec, label = label, key = key, kw = kw or "" }
+	local id = searchId(page, label, key)
+	local hit = SEARCH_IX[id]
+	if hit then
+		hit.sec, hit.label, hit.kw = sec, label, kw or hit.kw
+		return hit
+	end
+	local e = { page = page, sec = sec, label = label, key = key, kw = kw or "" }
+	SEARCH_IX[id] = e
+	SEARCH[#SEARCH + 1] = e
 	local list = SEARCH_BY_PAGE[page]
 	if not list then list = {} SEARCH_BY_PAGE[page] = list end
-	list[#list + 1] = SEARCH[#SEARCH]
+	list[#list + 1] = e
+	return e
 end
 
 local function addBool(page, card, y, key, sec)
@@ -859,6 +877,42 @@ ACTIONS.diag = { label = "诊断输出", page = 6, run = function() runSlash("di
 ACTIONS.hudstats = { label = "HUD 统计", page = 6, run = function() runSlash("hudstats") end }
 ACTIONS.burst = { label = "爆发策略（经典）", page = 2, run = function() openLegacy(3) end }
 
+--[F1/F2: 搜索索引在加载期一次性建立, 不依赖"访问过页面".
+-- 覆盖: 6 个页名(含拼音/英文/常用同义词) + 注册表里所有有页号的键(META 文案) + 全部操作项.
+-- 行构建时的 pushSearch 只按同 id 更新文案, 所以首开搜索就能命中所有页]
+local STATIC = {}
+local function addStaticPage(page)
+	local list = STATIC[page]
+	if not list then return end
+	for _, it in ipairs(list) do pushSearch(page, it[1], it[2], it[3], it[4]) end
+end
+local function buildSearchIndex()
+	for _, p in ipairs(PAGES) do
+		STATIC[p.id] = STATIC[p.id] or {}
+		STATIC[p.id][#STATIC[p.id] + 1] = { "页面", p.label, nil, p.kw .. " 页面 page" }
+	end
+	--[常用页多数是"置顶行+信息行", 行销毁后静态项仍要够 3 个可搜]
+	STATIC[1] = STATIC[1] or {}
+	STATIC[1][#STATIC[1] + 1] = { "置顶", "管理置顶", nil, "置顶 pinned guanlizhiding 管理" }
+	STATIC[1][#STATIC[1] + 1] = { "置顶", "添加置顶", nil, "置顶 pinned tianjiazhiding 添加" }
+	STATIC[1][#STATIC[1] + 1] = { "置顶", "恢复默认置顶", nil, "置顶 pinned huifumoren 恢复默认" }
+	for _, e in ipairs(SETTINGS.keys) do
+		local page, m = e.spage, META[e.key]
+		if page and page >= 1 and page <= 6 and m then
+			STATIC[page] = STATIC[page] or {}
+			STATIC[page][#STATIC[page] + 1] = { "设置", m[1], e.key, m[3] .. " " .. e.key }
+		end
+	end
+	for id, a in pairs(ACTIONS) do
+		if a.page then
+			STATIC[a.page] = STATIC[a.page] or {}
+			STATIC[a.page][#STATIC[a.page] + 1] = { "操作", a.label, nil, (a.label or "") .. " " .. tostring(id) .. " 操作 action" }
+		end
+	end
+	for i = 1, 6 do addStaticPage(i) end
+end
+buildSearchIndex()
+
 local function buildPage2(pg)
 	local y = 0
 	local card, cy = beginCard(pg, y, "基础")
@@ -1233,6 +1287,13 @@ end
 
 local function switchPage(n)
 	if n < 1 or n > 6 then n = 1 end
+	--[F7: 下拉锚在音色按钮上, 切页后按钮被隐藏/换页, 必须强制收起, 否则悬空]
+	closeVoiceMenu()
+	--[F6: 切页销毁旧页控件(只保留目标页), 不在 scroll 下堆积隐藏帧;
+	-- 目标页已存在则复用, 未访问过的页按静态索引+行构建]
+	for i = 1, 6 do
+		if i ~= n then destroyPage(i) end
+	end
 	curPage = n
 	local pg = ensurePage(n)
 	for i, f in pairs(pageFrames) do f:SetShown(i == n) end
@@ -1487,7 +1548,11 @@ function S6.resetAll()
 		done[#done + 1] = key
 	end
 	for _, e in ipairs(SETTINGS.keys) do
-		if e.reset or e.group == "setting" then
+		--[F4: 之前只覆盖 setting 组, 漏了面板上可见的 targetMode/5 个 healThreshold/
+		-- debugPower/debugMT/useDirectDispatch. 口径改为"有页号且未显式 reset=false"的逐键清单,
+		-- 与重置本页共用同一份注册表]
+		local visible = (e.spage ~= nil and e.reset ~= false) or e.group == "setting"
+		if visible and e.group ~= "legacy" then
 			resetEntry(e)
 			take(e.key)
 		end
@@ -1626,19 +1691,21 @@ function S6.refresh()
 	if tipFrame then tipFrame:Hide() end
 end
 
-function S6.rebuild(page)
-	if not root then return end
-	page = page or curPage
-	--[重建会换掉旧控件: 语音下拉锚在音色按钮上, 先收起, 避免浮在已销毁的锚点旁]
-	closeVoiceMenu()
+--[F6: 真正销毁一页的控件树并摘掉该页的运行期登记(行/信息/置顶/动态搜索项).
+-- 3.3.5 没有 DestroyFrame: 先解锚 + Hide, 再 SetParent(nil) 断链, 整棵子树交给 GC.
+-- 静态搜索项随即可重挂, 保证"没打开过的页也能搜到"]
+destroyPage = function(page)
 	local old = pageFrames[page]
 	if old then
+		if scroll and scroll.GetScrollChild and scroll:GetScrollChild() == old then
+			pcall(scroll.SetScrollChild, scroll, nil)
+		end
 		old:Hide()
 		old:ClearAllPoints()
+		pcall(old.SetParent, old, nil)
 		pageFrames[page] = nil
+		destroyed = destroyed + 1
 	end
-	--[同一个设置键可能出现在多页(如锁定位置在循环页与 HUD 页), ROWS[key] 是"该键的所有行";
-	-- 重建只摘掉本页的行, 其它页的行继续保留并参与 refresh]
 	for key, list in pairs(ROWS) do
 		local keep = {}
 		for _, info in ipairs(list) do if info.page ~= page then keep[#keep + 1] = info end end
@@ -1651,14 +1718,30 @@ function S6.rebuild(page)
 	end
 	INFO = prune(INFO)
 	PIN_ROWS = prune(PIN_ROWS)
-	-- 搜索索引按页重建（只清该页条目，避免重复）
 	local keep = {}
-	for _, e in ipairs(SEARCH) do if e.page ~= page then keep[#keep + 1] = e end end
+	SEARCH_IX = {}
+	for _, e in ipairs(SEARCH) do
+		if e.page ~= page then
+			keep[#keep + 1] = e
+			SEARCH_IX[searchId(e.page, e.label, e.key)] = e
+		end
+	end
 	SEARCH = keep
 	SEARCH_BY_PAGE[page] = nil
+	addStaticPage(page)
+end
+
+function S6.rebuild(page)
+	if not root then return end
+	page = page or curPage
+	--[重建会换掉旧控件: 语音下拉锚在音色按钮上, 先收起, 避免浮在已销毁的锚点旁]
+	closeVoiceMenu()
+	destroyPage(page)
 	local pg = ensurePage(page)
+	addStaticPage(page)
 	pg:SetShown(page == curPage)
 	if scroll and scroll.SetScrollChild then scroll:SetScrollChild(pg) end
+	if page == curPage then applyScroll() end
 	S6.refresh()
 end
 
@@ -1862,7 +1945,9 @@ local function buildRoot()
 	thumb:SetSize(8, 24)
 	thumb:SetTexture(cv(C.accent, 0.8))
 	sbar:SetThumbTexture(thumb)
-	pageBars[1] = sbar
+	--[F3: 之前只登记 pageBars[1], 2~6 页 applyScroll 找不到滚动条 → 范围恒为 0,
+	-- 拖到底也到不了底部; 六页共用同一根 sbar, 每页切换时只换范围]
+	for i = 1, 6 do pageBars[i] = sbar end
 	sbar:SetScript("OnValueChanged", function(_, v)
 		if scroll.SetVerticalScroll then scroll:SetVerticalScroll(v) end
 	end)
@@ -1922,6 +2007,9 @@ function S6.open(page)
 end
 
 function S6.close()
+	--[F7: 关闭面板强制收起下拉; 不能只依赖 OnHide 钩子(钩子在不同客户端/测试桩上时机不一)]
+	closeVoiceMenu()
+	if resultsBox then resultsBox:Hide() end
 	if root then root:Hide() end
 	local v = voiceMod()
 	if v and v.stopPreview then v.stopPreview() end
@@ -1936,6 +2024,11 @@ function S6.state()
 	local counts = {}
 	for i = 1, 6 do counts[i] = 0 end
 	for _, e in ipairs(SEARCH) do counts[e.page] = (counts[e.page] or 0) + 1 end
+	local seenId, dup = {}, 0
+	for _, e in ipairs(SEARCH) do
+		local id = searchId(e.page, e.label, e.key)
+		if seenId[id] then dup = dup + 1 else seenId[id] = true end
+	end
 	local rowCount = 0
 	for _, list in pairs(ROWS) do rowCount = rowCount + #list end
 	rowCount = rowCount + #INFO
@@ -1952,8 +2045,10 @@ function S6.state()
 		voiceMenu = S6.voiceMenuOpen(),
 		searchCounts = counts,
 		searchTotal = #SEARCH,
+		searchDup = dup,
 		results = #lastResults,
 		lastResetPage = lastResetPage,
+		destroyed = destroyed,
 		legacyMap = LEGACY_TO_NEW,
 		classicEntry = true,
 	}
