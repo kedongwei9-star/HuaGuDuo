@@ -2833,9 +2833,11 @@ if S12 and SET11 and ui11 then
 	local labelDocs = { "README.md", "THIRD_PARTY_NOTICES.md", "docs/qa/voice-packs.md",
 		"docs/qa/SETTINGS-6PAGE-REPORT.md" }
 	local labelOk, labelBad = true, nil
+	local labelScanned = 0
 	for _, f in ipairs(labelDocs) do
 		local fh = io.open(here .. "/" .. f, "r")
 		if fh then
+			labelScanned = labelScanned + 1
 			local body = fh:read("*a") or ""
 			fh:close()
 			if body:find("女声清亮", 1, true) then
@@ -2847,6 +2849,7 @@ if S12 and SET11 and ui11 then
 			end
 		end
 	end
+	ok(labelScanned == #labelDocs, string.format("12.14: 音色文档全部可读(%d/%d)", labelScanned, #labelDocs))
 	ok(labelOk, "12.14: 文档音色标签与索引一致" .. (labelBad and ("（" .. labelBad .. "）") or ""))
 
 	-- 12.15 P3-03: 两个面板重置范围口径可见且差异明确(不改经典行为)
@@ -2868,6 +2871,24 @@ if S12 and SET11 and ui11 then
 	end
 	ok(diffSame12, "12.15: 差异恰为 9 个可见键(治疗阈值/调试/直投/推荐模式)")
 	ok(S12.state().pins == 10, "12.15: 重置范围文案不影响置顶默认值")
+	--[12.15b: 四处口径说明缺任意一处都必须失败(源码级扫描, 删除说明即报警)]
+	local scopeSites = {
+		{ id = "高级页信息行", file = "UI/Settings6.lua", needle = 'addInfo(6, card, cy, "恢复范围"' },
+		{ id = "按钮 tooltip", file = "UI/Settings6.lua", needle = "二次确认后重置全部可见设置" },
+		{ id = "二次确认框", file = "UI/Settings6.lua", needle = "经典面板的“恢复默认设置”只重置" },
+		{ id = "经典 tooltip", file = "UI/UI.lua", needle = "两个面板口径不同" },
+	}
+	local missingSites = {}
+	for _, site in ipairs(scopeSites) do
+		local fh = io.open(here .. "/" .. site.file, "r")
+		local body = fh and (fh:read("*a") or "") or ""
+		if fh then fh:close() end
+		if not body:find(site.needle, 1, true) then
+			missingSites[#missingSites + 1] = site.id .. "(" .. site.file .. ")"
+		end
+	end
+	ok(#missingSites == 0, "12.15: 四处重置口径说明齐全(信息行/按钮/确认框/经典 tooltip)"
+		.. (#missingSites > 0 and ("；缺: " .. table.concat(missingSites, ", ")) or ""))
 
 	-- 12.16 P3-02: UI/UI.lua 保持仓库基准 CRLF(.gitattributes: * -text, 不做转换)
 	do

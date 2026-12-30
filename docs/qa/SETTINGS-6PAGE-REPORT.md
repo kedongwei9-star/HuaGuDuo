@@ -83,7 +83,7 @@
 
 | 编号 | 结论 | 修复内容 / 证据 |
 | --- | --- | --- |
-| P3-01 | 已修 | 文档统一为索引实际名称「女声明亮」（原「女声清亮」），`voice-packs.md`/本报告/README/THIRD_PARTY 全仓无「女声清亮」；冒烟 12.14 同时断言运行期 `voiceLabel.female_bright` 与文档文案一致 |
+| P3-01 | 已修 | 文档统一为索引实际名称「女声明亮」，旧错误文案已从 `voice-packs.md`/本报告/README/THIRD_PARTY 全部清除（历史说明保留为“旧文案已清除”，不再写回旧名）；冒烟 12.14 同时断言运行期 `voiceLabel.female_bright` 与文档文案一致 |
 | P3-02 | 已修 | `UI/UI.lua` 恢复仓库基准 CRLF（`.gitattributes: * -text` 不做转换）。相对基线 `c04a3f1` 的 numstat 从 6370/6281 行压回 **158 增/65 删** 的真实语义改动；新增 `Settings6.lua` 沿用仓库多数派的 LF；冒烟 12.16 断言 CRLF 行数 >6000 且无裸 LF |
 | P3-03 | 已修（文档化，不改经典行为） | 新面板「恢复全部默认」= **全部可见设置 39 键 + 置顶**；经典「恢复默认设置」= **30 个用户设置键**（行为一字未改）。新增 `S6.resetScope()` 动态计数；高级页新增「恢复范围」信息行、按钮 tooltip、二次确认框、经典按钮 tooltip 均写明差异；差异恰为 9 键：`targetMode`、5 个 `healThreshold_*`、`debugPower/debugMT`、`useDirectDispatch`。冒烟 12.15 断言 39/30 与差异键集 |
 | P3-04 | 已修 | 门禁桩补 `UnitIsDeadOrGhost`（委托 `_G.UnitIsDead`，兼容既有“目标死亡”用例）与 `UnitIsConnected`；`/hgd data` 加入斜杠矩阵，并捕获输出断言“无报错 + 有诊断正文（≥20 字节）”。修前该命令靠缺桩静默失败 |
