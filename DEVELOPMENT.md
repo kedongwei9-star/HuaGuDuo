@@ -213,6 +213,8 @@ node tools/api_static_check.js
 - 只在部分客户端有意义的键，必须登记 `flavors`（TITAN/MOP/TBC/VANILLA，缺省=全端）与可选的 `caps`
   （见 `SETTINGS.caps`）；五页面板与经典面板统一经 `SETTINGS.applicable(e)` 置灰并显示「本端不适用：原因」。
   **门控只改呈现**：不写存档、不改支持端的默认值与运行期行为。
+- `caps` 的 `test()` 必须判**当前 flavor** 自己的能力（例如 `Dispel` 取 `Compat.DispelMatrix()[Compat.Flavor]`），
+  不能判"整张表非空"——那样只要任一端有表就恒真，经典旧世永远不会置灰（A04 P2 已修，见 ui_smoke §13.8 负向）。
 - 改完跑 `tools/ui_smoke.lua` §11（注册表/页号/控件/死资产）与 §13（flavor 门控）、
   `tools/check_audio_removed.py`（音频残留 + 负向对照）。
 
