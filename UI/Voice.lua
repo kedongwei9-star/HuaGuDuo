@@ -19,9 +19,13 @@ local IDX = HuaGuDuo.VoiceIndex
 -- Data/VoiceIndex.lua(生成物, 由 tools/gen_voice.py 写出), 本文件不再抄第二份;
 -- 朗读范围(scope)三档是播放行为自带的枚举, 也只在下面定义一次(UI 通过 HuaGuDuo.Voice 读取).
 -- 预设解析不到(索引缺失/音色或音量 key 不在索引里)时: 显式提示 + 计数, 禁止静默回落 female_calm]
+--[2026-12-30 设置面板 6 页: 音色位分"已安装"(音频随主包)与"未安装"(元数据在索引, 音频由可选包提供).
+-- install=false 的音色只能出现在下拉里, 不可选/不可试听; 选中未安装音色一律显式失败, 不回落基础音色]
 local function buildCatalog()
 	local cat = {
 		voiceOrder = {}, voiceLabel = {}, voiceGroup = {}, voicePrefix = {},
+		voiceStyle = {}, voiceInstalled = {}, installedOrder = {},
+		groupOrder = {}, groupLabel = {},
 		volumeOrder = {}, volumeLabel = {}, volumePrefix = {},
 	}
 	if type(IDX) ~= "table" then return cat end
@@ -31,6 +35,16 @@ local function buildCatalog()
 			cat.voiceLabel[v.key] = v.label or v.key
 			cat.voiceGroup[v.key] = v.group or (v.key:match("^female") and "female" or "male")
 			cat.voicePrefix[v.key] = v.prefix or v.key
+			cat.voiceStyle[v.key] = v.style or ""
+			local installed = v.installed ~= false
+			cat.voiceInstalled[v.key] = installed
+			if installed then cat.installedOrder[#cat.installedOrder + 1] = v.key end
+		end
+	end
+	for _, g in ipairs(IDX.voiceGroups or {}) do
+		if type(g) == "table" and type(g.key) == "string" and g.key ~= "" then
+			cat.groupOrder[#cat.groupOrder + 1] = g.key
+			cat.groupLabel[g.key] = g.label or g.key
 		end
 	end
 	for _, v in ipairs(IDX.volumes or {}) do
@@ -46,10 +60,17 @@ local CAT = buildCatalog()
 V.catalog = CAT
 V.voiceOrder, V.voiceLabel = CAT.voiceOrder, CAT.voiceLabel
 V.voiceGroup, V.voicePrefix = CAT.voiceGroup, CAT.voicePrefix
+V.voiceStyle, V.voiceInstalled = CAT.voiceStyle, CAT.voiceInstalled
+V.installedOrder = CAT.installedOrder
+V.groupOrder, V.groupLabel = CAT.groupOrder, CAT.groupLabel
 V.volumeOrder, V.volumeLabel = CAT.volumeOrder, CAT.volumeLabel
 V.volumePrefix = CAT.volumePrefix
 V.scopeOrder = { "current", "next", "both" }
 V.scopeLabel = { current = "当前", next = "下一个", both = "两者" }
+--[音色位是否"已安装": 只有装有音频的音色才能被选中/试听]
+function V.isInstalled(key)
+	return CAT.voiceInstalled[key] == true
+end
 
 local MIN_INTERVAL = 0.5      -- 两次朗读之间的最短间隔(用户要求 ≥0.5s)
 local QUEUE_GAP = 0.9         -- "两者"模式下 当前→下一个 的间隔(近似一句技能名时长)
@@ -148,11 +169,11 @@ function V.presetPath(voice, vol, hash)
 	return "Interface\\AddOns\\HuaGuDuo\\Media\\Voice\\" .. vp .. "\\" .. lp .. "\\" .. hash .. ".mp3"
 end
 
---[全预设解析自检: 3 音色 × 3 音量 是否都能拼出路径(只读, 不发声).
--- 返回 ok, missing(list). 缺任何一个预设 = 设置页会显示出来但点不动, 必须显式暴露]
+--[全预设解析自检: 已安装音色 × 3 音量 是否都能拼出路径(只读, 不发声).
+-- 只校验已安装音色; 未安装音色位属可选包, 单独由 uninstalled() 报告, 不算"缺音频"]
 function V.verifyPresets()
 	local missing, ok = {}, true
-	for _, vk in ipairs(V.voiceOrder) do
+	for _, vk in ipairs(V.installedOrder) do
 		for _, lk in ipairs(V.volumeOrder) do
 			if not V.presetPath(vk, lk, "0") then
 				ok = false
@@ -163,14 +184,24 @@ function V.verifyPresets()
 	return ok, missing
 end
 
---[音色/音量预设在当前存档里无效时: 显式提示一次并计数, 绝不静默回落到 female_calm]
+--[未安装音色位清单(下拉里可见但不可用): 供设置页显式提示与冒烟断言]
+function V.uninstalled()
+	local out = {}
+	for _, vk in ipairs(V.voiceOrder) do
+		if not V.isInstalled(vk) then out[#out + 1] = vk end
+	end
+	return out
+end
+
+--[音色/音量预设在当前存档里无效或未安装时: 显式提示一次并计数, 绝不静默回落到 female_calm]
 local warnedBadPreset = false
-local function badPreset(voice, vol)
+local function badPreset(voice, vol, why)
 	V.stats.badPreset = (V.stats.badPreset or 0) + 1
 	V.stats.lastBadPreset = tostring(voice) .. "/" .. tostring(vol)
+	if why then V.stats.uninstalled = (V.stats.uninstalled or 0) + 1 end
 	if not warnedBadPreset then
 		warnedBadPreset = true
-		print("花咕朵[朗读] 音色/音量预设无效(" .. tostring(voice) .. "/" .. tostring(vol)
+		print("花咕朵[朗读] " .. tostring(why or "音色/音量预设无效") .. "(" .. tostring(voice) .. "/" .. tostring(vol)
 			.. "), 已跳过播放; 用 /hgd voice list 查看可用预设")
 	end
 	return false
@@ -187,6 +218,10 @@ function V.play(name)
 		return false
 	end
 	local d = gdb()
+	--[未安装音色位: 显式失败并计数(只提示一次), 绝不静默回落到已安装音色]
+	if V.voicePrefix[d.ttsVoice] and not V.isInstalled(d.ttsVoice) then
+		return badPreset(d.ttsVoice, d.ttsVolume, "音色未安装(音频在可选包)")
+	end
 	local path = V.presetPath(d.ttsVoice, d.ttsVolume, hash)
 	if not path then return badPreset(d.ttsVoice, d.ttsVolume) end
 	if tryPlay(path) then
@@ -296,13 +331,18 @@ function V.stopPreview()
 end
 
 --[试听入口(供 /hgd voice test 与设置页使用): 返回 ok, 说明/路径
--- voice/vol 省略时用当前存档音色/音量; name 省略时用 V.sample() 的代表性技能名]
+-- voice/vol 省略时用当前存档音色/音量; name 省略时用 V.sample() 的代表性技能名
 function V.preview(name, voice, vol)
 	local d = gdb()
 	voice = voice or d.ttsVoice
 	vol = vol or d.ttsVolume
 	if not V.voicePrefix[voice] then
 		return false, "音色无效: " .. tostring(voice) .. "(可用: " .. table.concat(V.voiceOrder, "/") .. ")"
+	end
+	--[未安装音色位: 显式拒绝试听(按钮侧同时置灰), 不静默换一个已安装音色试听]
+	if not V.isInstalled(voice) then
+		return false, "音色未安装: " .. tostring(V.voiceLabel[voice] or voice)
+			.. "(音频由可选音色包提供; 本包只有元数据, 已禁用试听)"
 	end
 	if not V.volumePrefix[vol] then
 		return false, "音量档无效: " .. tostring(vol) .. "(可用: " .. table.concat(V.volumeOrder, "/") .. ")"
@@ -325,6 +365,47 @@ function V.preview(name, voice, vol)
 	return true, path
 end
 
+--[2026-12-30 设置面板 6 页: 试听全部(只遍历已安装音色, 每个 1.2s, 本轮 ≤ 3 个音色).
+-- 未安装音色位不参与, 也不伪造音频; 面板关闭/点停止时一并中止]
+local allDriver, allQueue, allNextAt
+local ALL_GAP = 1.2
+local function ensureAllDriver()
+	if allDriver then return allDriver end
+	allDriver = CreateFrame("Frame")
+	allDriver:SetScript("OnUpdate", function() V.previewAllTick() end)
+	allDriver:Hide()
+	return allDriver
+end
+function V.previewAllTick()
+	if type(allQueue) ~= "table" or #allQueue == 0 then
+		if allDriver then allDriver:Hide() end
+		return
+	end
+	local now = GetTime()
+	if now < (allNextAt or 0) then return end
+	local vk = table.remove(allQueue, 1)
+	V.preview(nil, vk, gdb().ttsVolume)
+	allNextAt = now + ALL_GAP
+	if #allQueue == 0 and allDriver then allDriver:Hide() end
+end
+function V.previewAll()
+	V.stopPreview()
+	allQueue = {}
+	for _, vk in ipairs(V.installedOrder) do allQueue[#allQueue + 1] = vk end
+	if #allQueue == 0 then
+		return 0, "没有已安装音色可试听(检查 Data/VoiceIndex.lua 与 Media/Voice)"
+	end
+	allNextAt = 0
+	V.stats.previewAll = (V.stats.previewAll or 0) + 1
+	ensureAllDriver():Show()
+	return #allQueue
+end
+--[只停"试听全部"的后续排期, 不碰推荐朗读队列(面板关闭时用)]
+function V.stopPreviewAll()
+	allQueue = {}
+	if allDriver then allDriver:Hide() end
+end
+
 --[试听用的代表性技能名: 优先取几个常见技能, 否则取索引里的第一个名字(确定性: 按 key 排序后取首个)]
 function V.sample()
 	if not V.available() then return nil end
@@ -338,9 +419,11 @@ function V.sample()
 	return first
 end
 
---[停止: 清空队列 + 停试听(命令 /hgd voice stop 用)]
+--[停止: 清空队列 + 停试听/试听全部(命令 /hgd voice stop 用)]
 function V.stopAll()
 	V.flush()
+	allQueue = {}
+	if allDriver then allDriver:Hide() end
 	V.stopPreview()
 end
 
@@ -360,6 +443,9 @@ function V.state()
 		previewing = previewUntil ~= nil,
 		previewMax = V.PREVIEW_MAX,
 		voices = V.voiceOrder,
+		installedVoices = V.installedOrder,
+		uninstalledVoices = V.uninstalled(),
+		groups = V.groupOrder, groupLabel = V.groupLabel, voiceStyle = V.voiceStyle,
 		volumes = V.volumeOrder,
 		scopes = V.scopeOrder,
 		catalog = {

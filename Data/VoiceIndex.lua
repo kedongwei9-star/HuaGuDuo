@@ -1,10 +1,12 @@
 --[生成物, 勿手改] 由 tools/gen_voice.py 从四端 APL 提取技能名并离线合成音频后生成.
 -- 运行时按 名字 → 哈希 查表, 再拼 Media\Voice\<voice>\<vol>\<hash>.mp3; 查不到=静默跳过.
+-- installed=false 的音色位只有元数据(音频在可选包): 设置页显式标未安装并禁用试听, 不静默回落.
 HuaGuDuo = HuaGuDuo or {}
 HuaGuDuo.VoiceIndex = {
 	version = 1,
 	files = 4851,
-	voices = { { key = "female_calm", label = "女声沉稳", group = "female", prefix = "female_calm" }, { key = "female_bright", label = "女声明亮", group = "female", prefix = "female_bright" }, { key = "male_calm", label = "男声沉稳", group = "male", prefix = "male_calm" } },
+	voices = { { key = "female_calm", label = "女声沉稳", group = "female", style = "沉稳", installed = true, prefix = "female_calm" }, { key = "female_bright", label = "女声明亮", group = "female", style = "明亮", installed = true, prefix = "female_bright" }, { key = "male_calm", label = "男声沉稳", group = "male", style = "醇厚", installed = true, prefix = "male_calm" }, { key = "alliance_king", label = "联盟·王者", group = "alliance", style = "庄严", installed = false, prefix = "alliance_king" }, { key = "horde_war_song", label = "部落·战歌", group = "horde", style = "激昂", installed = false, prefix = "horde_war_song" }, { key = "neutral_time", label = "中立·时光", group = "neutral", style = "悠远", installed = false, prefix = "neutral_time" } },
+	voiceGroups = { { key = "female", label = "基础·女声" }, { key = "male", label = "基础·男声" }, { key = "alliance", label = "联盟" }, { key = "horde", label = "部落" }, { key = "neutral", label = "中立" }, { key = "enemy", label = "敌对" } },
 	volumes = { { key = "low", label = "低", prefix = "low" }, { key = "mid", label = "中", prefix = "mid" }, { key = "high", label = "高", prefix = "high" } },
 	names = {
 		["Garrote"] = "58b242b897",

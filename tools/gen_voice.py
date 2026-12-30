@@ -57,6 +57,26 @@ VOICES = [
 ]
 # 音色分组(元数据唯一来源: 写进 Data/VoiceIndex.lua, 运行期只认索引)
 VOICE_GROUPS = {"female_calm": "female", "female_bright": "female", "male_calm": "male"}
+# 风格原型: 只描述"这个合成音色的听感", 不对应任何真实人物/演员/NPC 声音
+VOICE_STYLE = {"female_calm": "沉稳", "female_bright": "明亮", "male_calm": "醇厚"}
+# [2026-12-30 设置面板 6 页] 主包音色位(只有元数据, 不生成音频):
+# 音频由"可选音色包"提供; 未安装时设置页显式标"未安装"并禁用试听, 绝不静默回落到基础音色.
+# 命名用风格原型(联盟·王者/部落·战歌/中立·时光), 不使用/克隆暴雪 NPC 或演员声音.
+PLANNED_VOICES = [
+    # key 目录名, 显示名, 分组, 风格
+    ("alliance_king", "联盟·王者", "alliance", "庄严"),
+    ("horde_war_song", "部落·战歌", "horde", "激昂"),
+    ("neutral_time", "中立·时光", "neutral", "悠远"),
+]
+# 分组显示顺序与名称(运行期只认索引; 敌对组本包不提供音色, 仍列出以便可选包挂载)
+VOICE_GROUP_ORDER = [
+    ("female", "基础·女声"),
+    ("male", "基础·男声"),
+    ("alliance", "联盟"),
+    ("horde", "部落"),
+    ("neutral", "中立"),
+    ("enemy", "敌对"),
+]
 VOLUMES = [
     # key 目录名, 显示名, ffmpeg 增益
     ("low", "低", "-9dB"),
@@ -176,18 +196,30 @@ def encode(ffmpeg, wav, out_mp3, gain):
 
 
 def write_index(repo, names, files_count):
+    #[2026-12-30 设置面板 6 页] 音色条目增加 style/installed 两个字段:
+    #  installed=true 表示音频随本包分发; false 表示只是"音色位", 音频在可选包里.
+    #  分组顺序/显示名也写进索引(voiceGroups), 运行期不再手写第二份.
+    def voice_line(k, lb, group, style, installed):
+        return ('{ key = "%s", label = "%s", group = "%s", style = "%s", installed = %s, prefix = "%s" }'
+                % (k, lb, group, style, "true" if installed else "false", k))
+    voices = []
+    for k, lb, _ in VOICES:
+        voices.append(voice_line(k, lb, VOICE_GROUPS.get(k, "female"), VOICE_STYLE.get(k, "沉稳"), True))
+    for k, lb, group, style in PLANNED_VOICES:
+        voices.append(voice_line(k, lb, group, style, False))
     lines = [
         "--[生成物, 勿手改] 由 tools/gen_voice.py 从四端 APL 提取技能名并离线合成音频后生成.",
         "-- 运行时按 名字 → 哈希 查表, 再拼 Media\\Voice\\<voice>\\<vol>\\<hash>.mp3; 查不到=静默跳过.",
+        "-- installed=false 的音色位只有元数据(音频在可选包): 设置页显式标未安装并禁用试听, 不静默回落.",
         "HuaGuDuo = HuaGuDuo or {}",
         "HuaGuDuo.VoiceIndex = {",
         "\tversion = 1,",
         "\tfiles = %d," % files_count,
-        "\tvoices = { %s }," % ", ".join(
-            '{ key = "%s", label = "%s", group = "%s", prefix = "%s" }'
-            % (k, lb, VOICE_GROUPS.get(k, "female"), k) for k, lb, _ in VOICES),
+        "\tvoices = { %s }," % ", ".join(voices),
+        "\tvoiceGroups = { %s }," % ", ".join(
+            '{ key = "%s", label = "%s" }' % (k, lb) for k, lb in VOICE_GROUP_ORDER),
         "\tvolumes = { %s }," % ", ".join(
-            '{ key = "%s", label = "%s", prefix = "%s" }' % (k, lb, k) for k, lb, _ in VOLUMES),
+            '{ key = "%s", label = "%s", prefix = "%s" }' % (k, lb, k) for k, lb, _g in VOLUMES),
         "\tnames = {",
     ]
     for nm in names:
