@@ -474,7 +474,7 @@ refs bundle：**13 261 522 字节**，SHA256 `5087518003c5b0f068423fb33368451405
 
 | 项 | 内容 |
 | --- | --- |
-| 放行条件 | **熊猫人 / 燃烧远征 / 经典旧世三端实机**（未测，是否按缺口接受待用户决定）；泰坦端六项实机已通过，**泰坦战斗面未实测但已由用户接受为缺口，不再阻塞** |
+| 放行条件 | ① **三端实机**（未测，是否按缺口接受待用户决定）；② **数据审计 P0/P1 待确认**（§10.7）；泰坦六项实机已通过，战斗面已接受为缺口、不再阻塞 |
 | 待办（本任务无凭据） | 推送三个 ref：`main`、`refactor/unified`、`v5.0.0`（tag 已就位，不需重打）；已记入 HANDOFF 发布台账，未尝试推送 |
 | 禁止动作 | 发布、打/移动 tag、分发任一作废包 |
 | 门禁 | 离线 12 组 `rc=0`；门禁 #8（Node 静态 API）仍是**跳过不是通过** |
@@ -488,3 +488,26 @@ refs bundle：**13 261 522 字节**，SHA256 `5087518003c5b0f068423fb33368451405
 | [0002-register 补丁](computer:///workspace/HuaGuDuo-43n3epau/release-5.0.0/0002-release-register-5.0.0.patch) | 基线 `ff58b02`，现行 |
 | [0001-readiness 补丁](computer:///workspace/HuaGuDuo-43n3epau/release-5.0.0/0001-release-5.0.0-readiness.patch) | 基线 `ca6e745`，**已作废不再应用**，留档 |
 | [发布说明/登记](computer:///workspace/HuaGuDuo-43n3epau/release-5.0.0/docs/release/release-notes-5.0.0.md) · [主线合并说明](computer:///workspace/HuaGuDuo-43n3epau/release-5.0.0/docs/release/mainline-merge-note-5.0.0.md) · [回滚演练](computer:///workspace/HuaGuDuo-43n3epau/release-5.0.0/docs/release/m5-rollback-drill.md) | 均基于 `ff58b02` |
+
+### 10.7 数据审计：新增阻塞（2026-12-30）
+
+前提存疑：**三端安装目录是旧构建**，审计捕获的可能不是 5.0.0 包。已请质检用 5.0.0 全树复核；
+结论出来前一律记「待确认」，**不写通过、不下结论**。
+
+| # | 级别 | 端 | 审计发现 | 5.0.0 全树静态线索（仅线索） |
+| --- | --- | --- | --- | --- |
+| A1 | P0 | 熊猫人 | 邪焰 `77779` 应为 `77799` | `APL_DestroWarlock` / `APL_AfflictionWarlock` 含 `77799`；`77779` 仍有命中 |
+| A2 | P0 | 熊猫人 | 骷髅旗 `114203` 应为 `114206` | `APL_FuryWarrior` / `APL_ArmsWarrior` 命中 `114203`；**`114206` 全树 0 命中** |
+| A3 | P1 | 经典旧世 | `12472` / `11958` 互换 | `APL/vanilla/APL_FrostMage.lua:26-27` 为 `IcyVeins=12472` / `ColdSnap=11958`，**未见互换** |
+| A4 | 疑点 | 熊猫人 | `85730` / `113860` 归属 | `APL_ArmsWarrior.lua:47` `DeadlyCalm=85730`；`APL_AfflictionWarlock` 多处 `113860` |
+| A5 | 疑点 | 泰坦 | 直调 API 门控 | `Core/`+`UI/`+`HGD_*.lua` 中 `C_Spell`/`UnitAura`/`GetSpellInfo` 直调共 108 处 |
+
+**审计证据登记（不写成"通过"）**
+
+| 证据 | 读数 | 口径 |
+| --- | --- | --- |
+| 稳定性（离线 12 组） | `rc=0`；逐拍 1998 条 `diff=0`；UI 冒烟 392/393 | 仅审计证据，不等于数据正确或实机通过 |
+| 事实表 | `docs/qa/api_factbase/api_facts.json` 缺失 → 门禁 #8 **跳过** | **未执行** |
+
+判定标准建议：A1/A2 在 5.0.0 全树成立即 P0 阻塞（技能永不触发/错触发）；A3 成立为 P1；
+A4/A5 属疑点，需先定判定标准。**数据修复归开发/APL 负责人，发布运维不改 `APL_*.lua`。**
