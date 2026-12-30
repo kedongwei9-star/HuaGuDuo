@@ -1,0 +1,6 @@
+== 11) 开关零复位 / HUD 信息带 / 角标 / 装饰清理回归（HGD_SEED_SV=1 预置存档 = 一次真实 /reload）==
+  兜底 titan 预置存档 exit=0 结果: 437 通过, 0 失败
+  titan(HuaGuDuo_Wrath) 预置存档 exit=0 结果: 437 通过, 0 失败
+  mop(HuaGuDuo_Mists) 预置存档 exit=0 结果: 437 通过, 0 失败
+  tbc(HuaGuDuo_TBC) 预置存档 exit=0 结果: 437 通过, 0 失败
+  vanilla(HuaGuDuo_Vanilla) 预置存档 exit=0 结果: 438 通过, 0 失败

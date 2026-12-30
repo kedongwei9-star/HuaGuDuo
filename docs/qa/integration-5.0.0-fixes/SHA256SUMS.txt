@@ -1,0 +1,39 @@
+cdf3c37d8df1c7d1dc49718f4b21ef1a9ede20f7758426f376de1180c2666420  huaguduo-integration-5.0.0-fixes.bundle
+f19a1f81f428f4027d3419a38c664e18e6e320d8970ad0ef87435d7b9c19aec7  QA-REPORT-integration-5.0.0-fixes.md
+2f0b3b8a5eb5754c7d09a32a0c5e869fb9ce96891e7e2f47e47827081773a82c  evidence/a8-ids-new-run1.txt
+2f0b3b8a5eb5754c7d09a32a0c5e869fb9ce96891e7e2f47e47827081773a82c  evidence/a8-ids-new-run2.txt
+3c75dbb487e8c8053a2614aec30de05dee018ba110465a2f983d6efcd1454bf2  evidence/a8-ids-old-run1.txt
+ab2ef61780683908fd9137287d29197d8bed43392e6f58f0689a0fe82d74f49c  evidence/a8-ids-old-run2.txt
+86e0bdc13bda6af52e06c3dd296f27c41dcce79289e398ecf6b3555ab07109b2  evidence/gate-apistatic.txt
+9630f7c713a5decd42a059c234179b3c2e77443fe0953698554f86e36c6d595d  evidence/gate-aplall.txt
+07302f7886168b932d83dce4eb304549655c02f6f0a1d2dbeaff0aac930e55c7  evidence/gate-apl-toc.txt
+f6b979069535fa8c76cf787939fbb872b6d84bc5b32e6ef58b8dc49d4c6d24ea  evidence/gate-apl.txt
+28bff643265029ce2f739f3c18dbbeb698ee3f71ac81c066d89db80815c0a1b5  evidence/gate-audio.txt
+e4ec7bbd46a3e46e09bb97a8908db1461e14861f4e4a9215d1633ee0925ccd5d  evidence/gate-core.txt
+960d4d4aab565d7bd798432c89e3403f686bc2f395949f9b267254983940b0b3  evidence/gate-discipline-corezero.txt
+c936764b490568a2e88067c82ae48c3ab3c219c3384e40f82f82ced701048029  evidence/gate-discipline.txt
+021cc6b92aaf425f99f2162ed2ab0c9094885d231de3759115358ecad1846e38  evidence/gate-package.txt
+3cdda646f514ac70b894b1483d7f051dab91637605efef6bbc69982c09b7a0a1  evidence/gates-12groups-full.log
+1513a18774b009552ea67aaffb07a7a13117c0fdee5bdc7e9756e60f73645443  evidence/gate-smoke.txt
+a5f097080a5ef31f96a45b47a51766fd99cb4a9cfd0338555e98bda2956ff4b7  evidence/gate-syntax.txt
+1e58274cb5ade0ae8d4e08ff5237654fcc90601afaa38ba165c41b8458a6f119  evidence/gate-toc.txt
+1c983d84d5920cb811e349e2b7671d1b87b6ada6e05ce07f0e6534c99afc9762  evidence/gate-toggle.txt
+9228a57381fb56de525e015643644ff83576a15c861a8547b32d844469d14350  evidence/gate-uispec.txt
+e474d435a4a970d2765b571106f8b702257f949b11d4f7c4b91cad6f95674e07  evidence/long-run-tick-counts.txt
+aaf4af532dbe5104168f31841826e9c24c07fb7b5cc3ebf74bf92601b57ae4df  evidence/neg-a6-integration.txt
+79112c24826bd947654055eadd1007359cb0b8edc678a72ced82ddaf0b7cd069  evidence/neg-a6-oldcode-cleufail.txt
+03d6bad6f0f77a6e7b623b9153abe8efc08a88f7e1e64a1d1c77fd1b3ce9918f  evidence/neg-a7-integration.txt
+050565258185363e7fb41a4e7fed4ecc4e13f54176657f561797a63496f60584  evidence/neg-a7-oldcode-loadfail.txt
+07daf158ac727c5d2acb22c643ca76884cf354d87e38e600d0d88eda864164aa  evidence/neg-control-old-ui-newspec.txt
+a9a039a685847a3421fd369e6293216295c377d817deb20e1a8427b5bb77c38d  evidence/probe-integration-alpha-measure.txt
+f96a79fa14358c065ff43d81d5bf33135cf02a0d37c38a0182845c78bb275932  evidence/probe-oldcode-alpha-measure.txt
+db64ffc27e08f78fba784ff2ac98bb7e557858268f6b2cb5ad4eff71385ce668  evidence/ticks-1998-mop.txt
+35ea7fc70bb0d7b600d2809802684ddb3ed3835469e20eac4e794637f5eb2bf9  evidence/ticks-1998-tbc.txt
+03d6bad6f0f77a6e7b623b9153abe8efc08a88f7e1e64a1d1c77fd1b3ce9918f  evidence/ticks-1998-titan.txt
+07bb8b891c3b88119360fd7d8da60c8063666f58392d3c73d68791e01f65b606  evidence/ticks-1998-vanilla.txt
+c52394137aeb35c105b1bca9276880f83b2d73ab4f77175ef40c0bf0705eac5f  evidence/vanilla-frost-11beats.diff
+# integration/5.0.0-fixes HEAD = f111a689d003c567a3b906218e47b04374293fa6 (103 提交)
+# 合并结果(代码面)           = 2e5ed1b5f71ead3f34782e2af7e5bdae5d1aa446
+# 基线(未动)                 = ff58b0211c3aabd2fcdc9646c80738221ff08d12
+# 数据分支                   = 200ecb270b85ae05e043e011efe288ecd29a26f2
+# HUD 分支                    = b7bf6e445a99bef2cabada78298a5ec97972c61a

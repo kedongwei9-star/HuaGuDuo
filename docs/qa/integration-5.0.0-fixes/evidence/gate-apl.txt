@@ -1,0 +1,5 @@
+== 5) 逐专精逐拍（兜底 TOC，主门）==
+  titan exit=0 diff行=0 # specs=30 ticks=18 errors=0
+  mop exit=0 diff行=0 # specs=34 ticks=18 errors=0
+  tbc exit=0 diff行=0 # specs=27 ticks=18 errors=0
+  vanilla exit=0 diff行=24 # specs=20 ticks=18 errors=0
