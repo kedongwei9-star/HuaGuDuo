@@ -4,7 +4,7 @@
 | --- | --- |
 | 基线 | `fix-overview-5.0.0.bundle`，HEAD `c04a3f1`（已含 78 键注册表 / `UI.ctl` / showPage 4 帧修复 / `/hgd voice` / 音色元数据单一来源） |
 | 分支 | `feat/settings-6page`（不合并 main、不推送、不发布、不打 tag） |
-| 提交 | `57335ff` 音色元数据与未安装显式禁用；`ff4f05b` 六页设置面板；`cd74dd9` 冒烟/契约/音色包文档；本报告单独提交；`74defeb` 重建页面时收起语音下拉 |
+| 提交 | `57335ff` 音色元数据与未安装显式禁用；`ff4f05b` 六页设置面板；`cd74dd9` 冒烟/契约/音色包文档；`74defeb` 重建页面时收起语音下拉；`7791765` 质检 F1–F7 修复（本报告与契约同步更新） |
 | 结论 | 六页面板与语音下拉/试听已落地，离线冒烟四端全绿；**门禁总体 rc=1**，原因与基线完全一致（vanilla 逐拍 diff=24），不得表述为"门禁通过" |
 
 ---
@@ -63,11 +63,27 @@
 - 未生成"试点音色"：主包音频已 7.31MB / 红线 8MB，单个音色 ×3 音量约 7.3MB，再加会直接破线；`docs/qa/voice-packs.md` 已写明可选包清单（9 个）与体积/授权边界。
 - 授权边界：全部为构建期 espeak-ng→ffmpeg 合成，不使用/克隆暴雪 NPC 或演员声音；命名是风格原型。
 
+### 1.4 质检 F1–F8 修复状态（本轮）
+
+| 编号 | 结论 | 修复内容 / 证据 |
+| --- | --- | --- |
+| F1 | 已修 | 搜索索引改为加载期一次性建立（6 页名 + 注册表全键 + 全部操作项），行构建只按同 id 更新文案。离线断言：首开（未访问 2–6 页）`searchTotal ≥ 60`、每页 ≥3、`searchDup=0`；修前首开为 5 |
+| F2 | 已修 | 页名与同义词覆盖 `语音/yuyin/voice`、`键位/jianwei/keybind`、`治疗/zhiliao/heal`、`驱散/qusan/dispel`、`高级/gaoji/advanced`；逐条断言能命中并跳到对应页 |
+| F3 | 已修 | `pageBars` 六页全部登记同一根滑条；切页/重建后重算 `scroll child` 与 `min/max` 范围。断言把视口压到 100 后逐页核对 `range == 内容高 - 视口高`（6/6 页可滚动且一致） |
+| F4 | 已修 | 全量重置逐键口径改为“有 `spage` 且未显式 `reset=false`”，补齐 `targetMode`、5 个 `healThreshold`、`debugPower`、`debugMT`、`useDirectDispatch`；断言重置后逐键回默认（debug 键默认缺省=关） |
+| F5 | 已修 | 性能档映射收敛到 `UI.perfTierMs` + `UI.normalizePerf`；经典重置后同步 `throttleInterval`；旧档 `0.1/0.05` 归一 `full/0`，`0.06` 识别 `economy`。断言语义见 §12.11 |
+| F6 | 已修 | `destroyPage`：解锚 + `Hide` + `SetParent(nil)` 断链，并摘除该页行/信息/置顶/动态搜索项；切页与重建都走它，静态搜索项立即重挂。断言重建后旧页帧 `GetParent()==nil`、`destroyed+1` |
+| F7 | 已修 | 切页与 `S6.close` 都显式 `closeVoiceMenu()`，不再依赖 `OnHide` 钩子时机；断言切页/关闭后 `voiceMenuOpen()==false` |
+| F8/F10 | 已修 | 报告与交付说明按实际改写：`package.py` 的逐文件清单写在 **zip 同目录**，zip 内**不含**清单；同名 `-SHA256SUMS.txt` 是该清单副本，`.zip.sha256` 才是包体哈希。未再使用“包内清单”表述 |
+
+- F1–F7 均为离线冒烟可复现的代码修复；真机观感/taint/听感仍属 §3.2 未实测。
+- F2 只加关键词，不改搜索匹配算法（子串匹配，中文/英文/拼音首字母一视同仁）。
+
 ---
 
 ## 2. 测试与门禁（真实 rc，不写成通过）
 
-命令：`bash /home/trae/huaguduo-m6fix-handoff/runner/gates.sh <out> <repo>`，完整日志随交付：`gates-settings6-final.log`；构建产物目录 `/home/trae/hgd-settings6/gates3/`（不随包）。
+命令：`bash /home/trae/huaguduo-m6fix-handoff/runner/gates.sh <out> <repo>`，完整日志随交付：`gates-settings6-final.log`；构建产物目录 `/home/trae/hgd-settings6/gates5/`（不随包）。
 
 | 组 | 结果 | rc |
 | --- | --- | --- |
@@ -80,14 +96,19 @@
 | 6 逐 flavor TOC 逐拍 | 四端对兜底 TOC diff=0；vanilla 对 M3 基线 diff=24 | **1** |
 | 7 四套数据同端加载 | 四端与单套 diff=0 | 0 |
 | 8 Node 静态 API | 跳过（事实库不入库，按 DEVELOPMENT §6.2） | 未执行 |
-| 9 表现层冒烟 | 549/549/549/550/549，全 0 失败（新增 §12 六页用例） | 0 |
-| 10 白名单打包 + 包内复跑 | 5002 文件 / zip 8.34MB / 音频 7.31MB；包内语法/TOC/冒烟/逐拍/UI 冒烟全部 0 失败 | 0（vanilla 逐拍 diff=24） |
-| 11 预置存档回归 | 552/552/552/552/553，全 0 失败 | 0 |
+| 9 表现层冒烟 | 563/563/563/564/563，全 0 失败（含 F1–F7 新增用例） | 0 |
+| 10 白名单打包 + 包内复跑 | 5002 文件 / zip 8.35MB / 原始 11691960 字节；包内语法/TOC/冒烟/逐拍/UI 冒烟全部 0 失败 | 0（vanilla 逐拍 diff=24） |
+| 11 预置存档回归 | 566/566/566/566/567，全 0 失败 | 0 |
 | **总体** | **rc=1** | **原因：vanilla 逐拍与 M3 基线 diff=24，基线 `gates-final.log` 同样为 24 且总体 rc=1；本轮未改任何 APL/核心文件** |
 
 ### 2.1 新增冒烟（`tools/ui_smoke.lua` §12）
 
 - 6 页切换与构建、每页可搜索项 ≥3、可搜索总数 ≥40。
+- F1/F2：**首开**（未访问其它页）即 `searchTotal ≥ 60`、每页 ≥3、无重复；中文/英文/拼音同义词逐条命中并跳页。
+- F3：视口压到 100 后六页滚动范围逐页等于“内容高 − 视口高”。
+- F4：全量重置覆盖 `targetMode`/5 个阈值/`debugPower`/`debugMT`/`useDirectDispatch`。
+- F5：经典重置后 `perfTier=full` 且 `throttleInterval=0`；旧档 0.1→full/0、0.06→economy。
+- F6/F7：重建销毁旧页帧并计数；切页/关闭面板都收起语音下拉。
 - 中文 `启用`、英文 `hud`、拼音 `qiyong` 命中；跳转后 `state.page/highlight` 正确。
 - 置顶：默认 10、添加/去重/上移/移除/清空（空状态）/重置恢复 10。
 - 分区重置：返回键集 == 注册表 `spage=3` 且 `reset~=false` 的键集；重置 HUD 页后语音/治疗/循环页值保持不变。
@@ -129,7 +150,9 @@
 
 - 新面板使用 `EnableKeyboard` 做键盘导航；若首开发生在战斗中，`EnableKeyboard` 被 pcall 跳过，本次会话的 ↑↓/Esc 面板级导航不可用（搜索框内仍可用），不产生 taint。
 - 新面板与经典面板同时改同一键：以最后一次写入为准，另一面板在下次 OnShow 回填；未做跨面板实时联动。
-- 打包体积：新增面板代码约 75KB，未触及 12MB 整包红线。
+- 打包体积：新增面板代码约 80KB，未触及 12MB 整包红线。
+- F6 切页销毁策略：切页只保留目标页控件，来回切页会重建目标页（设置面板场景开销可接受），
+  换来的是不叠层/不积累内存；实机需确认连续快速切页无明显卡顿。
 
 ---
 
@@ -138,10 +161,10 @@
 | 文件 | 说明 |
 | --- | --- |
 | `HuaGuDuo-5.0.0-settings6-candidate.zip` | 白名单候选包（含 5 个 TOC、5002 文件、随包音频 7.31MB） |
-| `HuaGuDuo-5.0.0-settings6-candidate-SHA256SUMS.txt` | 候选包**逐文件** sha256 清单（与 zip 内同名清单一致，供 `package.py --verify` 复算） |
-| `HuaGuDuo-5.0.0-settings6-candidate.zip.sha256` | 候选包整体 sha256：`5db2873abd0c9c27807b937568276453f8faace1259efbd7d1f3198ced869e17` |
+| `HuaGuDuo-5.0.0-settings6-candidate-SHA256SUMS.txt` | **与 zip 并排**写出的逐文件 sha256 清单（`package.py` 产物，供 `--verify` 对拍）；**zip 内不含任何清单文件** |
+| `HuaGuDuo-5.0.0-settings6-candidate.zip.sha256` | 候选包**包体** sha256：`f9e3ad4f7de30bafb37d80c44aeacd8210edb09655c9b76f7ecb36baeb6aa89b` |
 | `fix-settings-6page.bundle` | `feat/settings-6page` 分支 git bundle（HEAD 含本报告提交） |
 | `SETTINGS-6PAGE-REPORT.md` | 本报告 |
 
-复算：`python3 tools/package.py --verify <zip>`（rc=0，结构/哈希逐条一致）；候选包 zip 内含
-`HuaGuDuo-5.0.0-{SHA256SUMS,MD5SUMS,MANIFEST}.txt`。
+复算：`python3 tools/package.py --verify <zip>`（rc=0，结构/哈希逐条一致）。清单文件
+`HuaGuDuo-5.0.0-{SHA256SUMS,MD5SUMS,MANIFEST}.txt` 只写在打包输出目录、与 zip 并排，不随包进入游戏目录。

@@ -372,9 +372,13 @@ UI 主图标刷新(同拍或下一拍)
 
 - 注册表每个装修键新增 `spage`（六页页号）：分区重置遍历 `SETTINGS.keys`，只处理 `spage==n and reset~=false` 的键，
   逐键写回默认值并调用对应 `EFFECT`（缩放/显隐/透明度/角标/键位/驱散/阈值/性能档），**不触碰其它页**。
-- 第 1 页（常用）重置 = 恢复默认置顶 `db.ui.pinned`；全量重置 = 所有 `reset` 或 `group=="setting"` 键 + 置顶，
+- 第 1 页（常用）重置 = 恢复默认置顶 `db.ui.pinned`；全量重置 = **所有有 `spage` 且未显式 `reset=false` 的键**
+  （含 `targetMode`、5 个 `healThreshold_*`、`debugPower/debugMT`、`useDirectDispatch`）+ 置顶，
   UI 按钮二次确认（`S6.showDialog`）。
-- 重置清单由注册表驱动，不在面板里手抄；冒烟断言"重置 HUD 页不误伤语音/治疗/循环页"。
+- 重置清单由注册表驱动，不在面板里手抄；冒烟断言"重置 HUD 页不误伤语音/治疗/循环页"，
+  并逐键断言全量重置覆盖所有面板可见键。
+- `perfTier` 与 `throttleInterval` 的映射只在 `UI.perfTierMs` 定义一次：重置/经典重置/旧档归一
+  统一走 `UI.normalizePerf(d)`（旧档 0.1/0.05 归 `full/0`，0.06 识别 `economy`）。
 
 ### 11.4 新增存档键（只加不改，不升 `CONFIG_VERSION`）
 
@@ -403,9 +407,10 @@ UI 主图标刷新(同拍或下一拍)
 `tools/ui_smoke.lua` §12（四端 + 预置存档）覆盖：6 页切换与构建、每页可搜索项 ≥3、
 中文/英文/拼音首字母搜索与跳转高亮、置顶默认 10/增删改/空状态/重置恢复、
 `showPage(1..4)` 映射（含"旧页 2 不得落到新页 2"负向）、分区重置键集与"不误伤"负向、
-全量重置、性能档 → 节流、HUD 透明度即时生效、战斗中隐藏、
+全量重置（含 9 个可见键）、性能档 → 节流与旧档归一、HUD 透明度即时生效、战斗中隐藏、
+首开全量搜索索引与页名/同义词、六页滚动范围、切页/重建销毁旧页帧、切页/关闭收起下拉、
 6 音色位/分组/未安装不可选/未安装试听零播放与"不静默回落"负向、试听全部只排 3 个、
 停止/关闭即停、`/hgd` 默认新面板与 `/hgd classic` 经典入口。
 
-面板审计口：`HuaGuDuo.Settings6.state()`（页/构建/行数/置顶/搜索计数/高亮/下拉）、`pins()`、`search(q)`、
+面板审计口：`HuaGuDuo.Settings6.state()`（页/构建/行数/置顶/搜索计数/搜索重复数/销毁计数/高亮/下拉）、`pins()`、`search(q)`、
 `jump(page,key)`、`resetPage(n)`、`resetAll()`、`pageOf(key)`、`toggleVoiceMenu()`、`previewCurrent()`。
