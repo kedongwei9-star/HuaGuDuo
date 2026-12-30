@@ -4,7 +4,7 @@
 | --- | --- |
 | 基线 | `fix-overview-5.0.0.bundle`，HEAD `c04a3f1`（已含 78 键注册表 / `UI.ctl` / showPage 4 帧修复 / `/hgd voice` / 音色元数据单一来源） |
 | 分支 | `feat/settings-6page`（不合并 main、不推送、不发布、不打 tag） |
-| 提交 | `57335ff` 音色元数据与未安装显式禁用；`ff4f05b` 六页设置面板；`cd74dd9` 冒烟/契约/音色包文档；本报告单独提交 |
+| 提交 | `57335ff` 音色元数据与未安装显式禁用；`ff4f05b` 六页设置面板；`cd74dd9` 冒烟/契约/音色包文档；本报告单独提交；`74defeb` 重建页面时收起语音下拉 |
 | 结论 | 六页面板与语音下拉/试听已落地，离线冒烟四端全绿；**门禁总体 rc=1**，原因与基线完全一致（vanilla 逐拍 diff=24），不得表述为"门禁通过" |
 
 ---
@@ -67,7 +67,7 @@
 
 ## 2. 测试与门禁（真实 rc，不写成通过）
 
-命令：`bash /home/trae/huaguduo-m6fix-handoff/runner/gates.sh <out> <repo>`，完整日志 `/tmp/gates-run.log`，产物 `/home/trae/hgd-settings6/gates/`。
+命令：`bash /home/trae/huaguduo-m6fix-handoff/runner/gates.sh <out> <repo>`，完整日志随交付：`gates-settings6-final.log`；构建产物目录 `/home/trae/hgd-settings6/gates3/`（不随包）。
 
 | 组 | 结果 | rc |
 | --- | --- | --- |
@@ -139,7 +139,7 @@
 | --- | --- |
 | `HuaGuDuo-5.0.0-settings6-candidate.zip` | 白名单候选包（含 5 个 TOC、5002 文件、随包音频 7.31MB） |
 | `HuaGuDuo-5.0.0-settings6-candidate-SHA256SUMS.txt` | 候选包**逐文件** sha256 清单（与 zip 内同名清单一致，供 `package.py --verify` 复算） |
-| `HuaGuDuo-5.0.0-settings6-candidate.zip.sha256` | 候选包整体 sha256：`5c6f697a78772cbdc086ebd34c1cfe1a125e68d81e2f0fb170f497e0ce93ff57` |
+| `HuaGuDuo-5.0.0-settings6-candidate.zip.sha256` | 候选包整体 sha256：`5db2873abd0c9c27807b937568276453f8faace1259efbd7d1f3198ced869e17` |
 | `fix-settings-6page.bundle` | `feat/settings-6page` 分支 git bundle（HEAD 含本报告提交） |
 | `SETTINGS-6PAGE-REPORT.md` | 本报告 |
 
