@@ -114,4 +114,4 @@ GNU General Public License v3.0，全文见 [LICENSE](LICENSE)。
 
 - 允许他人通过 Pull Request 提交修改，合并与否由仓库作者决定（见 [CONTRIBUTING.md](CONTRIBUTING.md)）。
 - 任何分发的修改版本或衍生作品必须以 GPL-3.0 开源。
-- 内嵌的 LibStub（Public Domain）的版权归属与许可证、以及随包语音的生成管线与授权记录见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+- 内嵌的 LibStub（Public Domain）的版权归属与许可证、以及附加媒体素材的撤下记录见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。

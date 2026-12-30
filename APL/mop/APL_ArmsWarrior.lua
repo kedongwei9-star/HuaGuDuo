@@ -85,7 +85,8 @@ local ActionList = {
 --[A4 2026-12-30 数据审计: 85730(致命平静)是天赋法术, 只有"已学(known)"不够 ——
 --客户端解析不到(不同rank/未学/无此ID)时, HUD 会指向一个按不出来、也取不到图标/名字的行.
 --改为 known + Engine.resolveID 双门: 两道都通过才允许进入推荐.
---注意: 只加门不删行 —— 行留在 ActionList, 语音索引与随包音频才不会出现孤立项]
+--注意: 只加门不删行 —— 行留在 ActionList, 命中时由上面两道门拦下;
+--删行会让"已学但解析不到"的分支退化成静默跳过, 反而更难排查]
 local function talentCastable(id)
     if not U.known(id) then return false end
     if not (Engine.resolveID and Engine.resolveID(id)) then return false end

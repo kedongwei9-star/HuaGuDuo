@@ -2573,7 +2573,7 @@ pages[i] = pg
 end
 --[2026-10-14 外部APL导入: 基本页新增"APL方案"行(y-98, 按钮高20), 页高76->122]
 pages[1]:SetSize(CFG_W, 122)
-pages[2]:SetSize(CFG_W, 290) --[2026-12-29 新增两侧槽滑块/hideHud 两行后加高; 2026-12-30 再增一键驱散一行; 2026-12-31 移除语音分区后再减 112]
+pages[2]:SetSize(CFG_W, 290) --[2026-12-29 新增两侧槽滑块/hideHud 两行后加高; 2026-12-30 再增一键驱散一行; 2026-12-31 该页下线一块分区后再减 112]
 TXC.PAGE_FULL_H[1] = (-PAGE_Y) + 122 + 24
 TXC.PAGE_FULL_H[2] = (-PAGE_Y) + 402 + 24
 
@@ -5167,7 +5167,7 @@ elseif msg == "classic" or msg == "old" then
 	cfg:Show()
 	showPageClassic(activePage)
 elseif msg == "help" or msg == "?" then
-print("花咕朵: /hgd 打开设置面板(六页) /hgd classic 旧面板(保留一版)")
+print("花咕朵: /hgd 打开设置面板(五页) /hgd classic 旧面板(保留一版)")
 print("花咕朵: /hgd diag 专精诊断 /hgd detect 施放对比 /hgd data 数据诊断 /hgd status 实时状态 /hgd rec 推荐刷新记录 /hgd mech 机制诊断 /hgd ab on|off|report 真机A/B /hgd cd 冷却圈判定")
 print("花咕朵: /hgd test 查看APL状态 /hgd test w 监控推荐10秒 /hgd export 导出设置 /hgd import <串> 导入设置 /hgd evalfloor <ms> 空闲求值下限")
 --[2026-12-30 M6 阶段1: HUD 调度层性能/场景读数(方案 §9 建议记录项); perf 为 QA 习惯叫法的别名]

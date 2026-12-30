@@ -196,7 +196,8 @@ local function badDeadlyCalmGate(src)
 	if not src:find("talentCastable(SpellId.DeadlyCalm)", 1, true) then return true end
 	if not src:find("Engine.resolveID(id)", 1, true) then return true end
 	if not src:find("U.known(id)", 1, true) then return true end
-	-- 只加门不删行: 行还在 ActionList 里, 语音索引/音频才不会出现孤立项
+	-- 只加门不删行: 行还在 ActionList 里, 命中时由 known+resolveID 双门拦下;
+	-- 删行会让"已学但解析不到"的分支退化成静默跳过, 反而更难排查
 	if not src:find("{ SpellId.DeadlyCalm,", 1, true) then return true end
 	return false
 end
