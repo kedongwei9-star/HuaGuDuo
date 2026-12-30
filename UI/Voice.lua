@@ -284,10 +284,13 @@ end
 V.ensurePreviewDriver = ensurePreviewDriver
 
 function V.stopPreview()
+	local wasPreview = previewUntil ~= nil
 	previewUntil = nil
 	if previewDriver then previewDriver:Hide() end
-	--[3.3.5 起 PlaySoundFile(file, channel) 可用 StopSound(channel) 停同一通道;
-	-- 部分客户端没有 StopSound 或通道名不同, 全部 pcall 兜住(停不掉也不报错, 最长 2.5s 自然结束)]
+	if not wasPreview then return end
+	--[只在"确实有试听在播"时停通道, 避免面板关闭顺手掐掉正在播的推荐朗读;
+	-- 3.3.5 起 PlaySoundFile(file, channel) 可用 StopSound(channel) 停同通道, 部分客户端没有
+	-- StopSound 或通道名不同 → 全部 pcall 兜住(停不掉也不报错, 最长 2.5s 自然结束)]
 	pcall(StopSound, "Dialog")
 	pcall(StopSound, "Master")
 end
