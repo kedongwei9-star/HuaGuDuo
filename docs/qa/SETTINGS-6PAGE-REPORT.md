@@ -4,7 +4,7 @@
 | --- | --- |
 | 基线 | `fix-overview-5.0.0.bundle`，HEAD `c04a3f1`（已含 78 键注册表 / `UI.ctl` / showPage 4 帧修复 / `/hgd voice` / 音色元数据单一来源） |
 | 分支 | `feat/settings-6page`（不合并 main、不推送、不发布、不打 tag） |
-| 提交 | `57335ff` 音色元数据与未安装显式禁用；`ff4f05b` 六页设置面板；`cd74dd9` 冒烟/契约/音色包文档；`74defeb` 重建页面时收起语音下拉；`7791765` 质检 F1–F7 修复（本报告与契约同步更新） |
+| 提交 | `57335ff` 音色元数据与未安装显式禁用；`ff4f05b` 六页设置面板；`cd74dd9` 冒烟/契约/音色包文档；`74defeb` 重建页面时收起语音下拉；`7791765` 质检 F1–F7 修复；`c11b8d6` 深度质检 P3-01~04 收口（本报告与契约同步更新） |
 | 结论 | 六页面板与语音下拉/试听已落地，离线冒烟四端全绿；**门禁总体 rc=1**，原因与基线完全一致（vanilla 逐拍 diff=24），不得表述为"门禁通过" |
 
 ---
@@ -54,7 +54,7 @@
 | 音色 | 分组 | 状态 | 音频 |
 | --- | --- | --- | --- |
 | `female_calm` 女声沉稳 | 基础·女声 | 完整可用 | 随包（3 音量） |
-| `female_bright` 女声清亮 | 基础·女声 | 完整可用 | 随包（3 音量） |
+| `female_bright` 女声明亮 | 基础·女声 | 完整可用 | 随包（3 音量） |
 | `male_calm` 男声沉稳 | 基础·男声 | 完整可用 | 随包（3 音量） |
 | `alliance_king` 联盟·王者 | 联盟 | 仅元数据 | 不生成、不伪造；试听禁用 |
 | `horde_war_song` 部落·战歌 | 部落 | 仅元数据 | 同上 |
@@ -79,11 +79,24 @@
 - F1–F7 均为离线冒烟可复现的代码修复；真机观感/taint/听感仍属 §3.2 未实测。
 - F2 只加关键词，不改搜索匹配算法（子串匹配，中文/英文/拼音首字母一视同仁）。
 
+### 1.5 深度质检 P3 收口（本轮）
+
+| 编号 | 结论 | 修复内容 / 证据 |
+| --- | --- | --- |
+| P3-01 | 已修 | 文档统一为索引实际名称「女声明亮」（原「女声清亮」），`voice-packs.md`/本报告/README/THIRD_PARTY 全仓无「女声清亮」；冒烟 12.14 同时断言运行期 `voiceLabel.female_bright` 与文档文案一致 |
+| P3-02 | 已修 | `UI/UI.lua` 恢复仓库基准 CRLF（`.gitattributes: * -text` 不做转换）。相对基线 `c04a3f1` 的 numstat 从 6370/6281 行压回 **158 增/65 删** 的真实语义改动；新增 `Settings6.lua` 沿用仓库多数派的 LF；冒烟 12.16 断言 CRLF 行数 >6000 且无裸 LF |
+| P3-03 | 已修（文档化，不改经典行为） | 新面板「恢复全部默认」= **全部可见设置 39 键 + 置顶**；经典「恢复默认设置」= **30 个用户设置键**（行为一字未改）。新增 `S6.resetScope()` 动态计数；高级页新增「恢复范围」信息行、按钮 tooltip、二次确认框、经典按钮 tooltip 均写明差异；差异恰为 9 键：`targetMode`、5 个 `healThreshold_*`、`debugPower/debugMT`、`useDirectDispatch`。冒烟 12.15 断言 39/30 与差异键集 |
+| P3-04 | 已修 | 门禁桩补 `UnitIsDeadOrGhost`（委托 `_G.UnitIsDead`，兼容既有“目标死亡”用例）与 `UnitIsConnected`；`/hgd data` 加入斜杠矩阵，并捕获输出断言“无报错 + 有诊断正文（≥20 字节）”。修前该命令靠缺桩静默失败 |
+
+- P3-03 属于“能安全统一则统一、不能则文档化”的后者：经典面板重置范围由 `e.reset` 标记驱动，
+  若扩到 39 键会改变经典行为并影响老用户预期，本轮按任务要求**只文档化**。
+- P3-02 只恢复换行符，未改任何语义行；`git diff c04a3f1 -- UI/UI.lua` 现为 158/65。
+
 ---
 
 ## 2. 测试与门禁（真实 rc，不写成通过）
 
-命令：`bash /home/trae/huaguduo-m6fix-handoff/runner/gates.sh <out> <repo>`，完整日志随交付：`gates-settings6-final.log`；构建产物目录 `/home/trae/hgd-settings6/gates5/`（不随包）。
+命令：`bash /home/trae/huaguduo-m6fix-handoff/runner/gates.sh <out> <repo>`，完整日志随交付：`gates-settings6-final.log`；构建产物目录 `/home/trae/hgd-settings6/gates6/`（不随包）。
 
 | 组 | 结果 | rc |
 | --- | --- | --- |
@@ -96,9 +109,9 @@
 | 6 逐 flavor TOC 逐拍 | 四端对兜底 TOC diff=0；vanilla 对 M3 基线 diff=24 | **1** |
 | 7 四套数据同端加载 | 四端与单套 diff=0 | 0 |
 | 8 Node 静态 API | 跳过（事实库不入库，按 DEVELOPMENT §6.2） | 未执行 |
-| 9 表现层冒烟 | 563/563/563/564/563，全 0 失败（含 F1–F7 新增用例） | 0 |
-| 10 白名单打包 + 包内复跑 | 5002 文件 / zip 8.35MB / 原始 11691960 字节；包内语法/TOC/冒烟/逐拍/UI 冒烟全部 0 失败 | 0（vanilla 逐拍 diff=24） |
-| 11 预置存档回归 | 566/566/566/566/567，全 0 失败 | 0 |
+| 9 表现层冒烟 | 571/571/571/572/571，全 0 失败（含 F1–F7 与 P3 新增用例） | 0 |
+| 10 白名单打包 + 包内复跑 | 5002 文件 / zip 8752650 字节 / 原始 11699970 字节；包内语法/TOC/冒烟/逐拍/UI 冒烟全部 0 失败 | 0（vanilla 逐拍 diff=24） |
+| 11 预置存档回归 | 574/574/574/575/574，全 0 失败 | 0 |
 | **总体** | **rc=1** | **原因：vanilla 逐拍与 M3 基线 diff=24，基线 `gates-final.log` 同样为 24 且总体 rc=1；本轮未改任何 APL/核心文件** |
 
 ### 2.1 新增冒烟（`tools/ui_smoke.lua` §12）
@@ -109,6 +122,8 @@
 - F4：全量重置覆盖 `targetMode`/5 个阈值/`debugPower`/`debugMT`/`useDirectDispatch`。
 - F5：经典重置后 `perfTier=full` 且 `throttleInterval=0`；旧档 0.1→full/0、0.06→economy。
 - F6/F7：重建销毁旧页帧并计数；切页/关闭面板都收起语音下拉。
+- P3：`/hgd data` 无报错且有诊断正文；文档/运行期「女声明亮」一致；新面板 39 键+置顶 vs 经典 30 键
+  的范围计数与差异键集；`UI/UI.lua` 维持 CRLF。
 - 中文 `启用`、英文 `hud`、拼音 `qiyong` 命中；跳转后 `state.page/highlight` 正确。
 - 置顶：默认 10、添加/去重/上移/移除/清空（空状态）/重置恢复 10。
 - 分区重置：返回键集 == 注册表 `spage=3` 且 `reset~=false` 的键集；重置 HUD 页后语音/治疗/循环页值保持不变。
@@ -162,7 +177,7 @@
 | --- | --- |
 | `HuaGuDuo-5.0.0-settings6-candidate.zip` | 白名单候选包（含 5 个 TOC、5002 文件、随包音频 7.31MB） |
 | `HuaGuDuo-5.0.0-settings6-candidate-SHA256SUMS.txt` | **与 zip 并排**写出的逐文件 sha256 清单（`package.py` 产物，供 `--verify` 对拍）；**zip 内不含任何清单文件** |
-| `HuaGuDuo-5.0.0-settings6-candidate.zip.sha256` | 候选包**包体** sha256：`f9e3ad4f7de30bafb37d80c44aeacd8210edb09655c9b76f7ecb36baeb6aa89b` |
+| `HuaGuDuo-5.0.0-settings6-candidate.zip.sha256` | 候选包**包体** sha256：`d88f75e486c0709e9134f6c5325faa73df37b036d78ae7934c6b0e9ca844566b` |
 | `fix-settings-6page.bundle` | `feat/settings-6page` 分支 git bundle（HEAD 含本报告提交） |
 | `SETTINGS-6PAGE-REPORT.md` | 本报告 |
 
