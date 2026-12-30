@@ -1,0 +1,27 @@
+== 10) 白名单打包 + 结构/哈希复算 ==
+打包完成：/tmp/qa/out-final/dist/HuaGuDuo-5.0.0.zip
+  版本 5.0.0 | 文件 5004 | 原始 11614593 字节 | zip 8724140 字节 | sha256 2ecba45132db9b70d918f039ab8fcb234cb51161216ad09df4be6bf7e77044f5
+  随包音频 4851 个 / 7.31 MB（红线 8MB；整包红线 12MB，实际 8.32 MB）
+  合规物 LICENSE/THIRD_PARTY_NOTICES.md
+  清单：HuaGuDuo-5.0.0-{SHA256SUMS,MD5SUMS,MANIFEST}.txt
+  结构校验：顶层 HuaGuDuo/、5 个 TOC、5004 个文件、无 docs/tools/contracts/.git、哈希逐条复算一致
+  随包音频：4851 个 mp3，合计 7.31 MB（红线 8MB）
+  结构校验：顶层 HuaGuDuo/、5 个 TOC、5004 个文件、无 docs/tools/contracts/.git、哈希逐条复算一致
+  随包音频：4851 个 mp3，合计 7.31 MB（红线 8MB）
+  -- 包内语法 --
+checked=133 errors=0 bom=0
+  Mists    50504    mop      56     5.0.0
+  兜底       11509,20506,38002,50504 all      133    5.0.0
+  结果：通过（无缺失、无多余、无重复、共享段逐行一致）
+  包内 冒烟 titan exit=0 结果: 72 通过, 0 失败
+  包内 逐拍 titan(HuaGuDuo_Wrath) exit=0 diff行=0 # specs=30 ticks=18 errors=0
+  包内 UI冒烟 titan exit=0 结果: 434 通过, 0 失败
+  包内 冒烟 mop exit=0 结果: 74 通过, 0 失败
+  包内 逐拍 mop(HuaGuDuo_Mists) exit=0 diff行=0 # specs=34 ticks=18 errors=0
+  包内 UI冒烟 mop exit=0 结果: 434 通过, 0 失败
+  包内 冒烟 tbc exit=0 结果: 68 通过, 0 失败
+  包内 逐拍 tbc(HuaGuDuo_TBC) exit=0 diff行=0 # specs=27 ticks=18 errors=0
+  包内 UI冒烟 tbc exit=0 结果: 434 通过, 0 失败
+  包内 冒烟 vanilla exit=0 结果: 55 通过, 0 失败
+  包内 逐拍 vanilla(HuaGuDuo_Vanilla) exit=0 diff行=24 # specs=20 ticks=18 errors=0
+  包内 UI冒烟 vanilla exit=0 结果: 435 通过, 0 失败

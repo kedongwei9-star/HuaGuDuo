@@ -1,0 +1,15 @@
+=== package.py ===
+打包完成：/tmp/qa/candidate/HuaGuDuo-5.0.0.zip
+  版本 5.0.0 | 文件 5004 | 原始 11614593 字节 | zip 8724140 字节 | sha256 2ecba45132db9b70d918f039ab8fcb234cb51161216ad09df4be6bf7e77044f5
+  随包音频 4851 个 / 7.31 MB（红线 8MB；整包红线 12MB，实际 8.32 MB）
+  合规物 LICENSE/THIRD_PARTY_NOTICES.md
+  清单：HuaGuDuo-5.0.0-{SHA256SUMS,MD5SUMS,MANIFEST}.txt
+  结构校验：顶层 HuaGuDuo/、5 个 TOC、5004 个文件、无 docs/tools/contracts/.git、哈希逐条复算一致
+  随包音频：4851 个 mp3，合计 7.31 MB（红线 8MB）
+
+=== package.py --verify ===
+  结构校验：顶层 HuaGuDuo/、5 个 TOC、5004 个文件、无 docs/tools/contracts/.git、哈希逐条复算一致
+  随包音频：4851 个 mp3，合计 7.31 MB（红线 8MB）
+
+=== zip sha256 ===
+2ecba45132db9b70d918f039ab8fcb234cb51161216ad09df4be6bf7e77044f5  HuaGuDuo-5.0.0.zip

@@ -1,0 +1,5 @@
+== 4) 核心层逐拍 ==
+  titan 核心层 diff=0（第 1 行 impl= 标记不计）
+  mop exit=0 结果: 全部节拍无报错
+  tbc exit=0 结果: 全部节拍无报错
+  vanilla exit=0 结果: 全部节拍无报错

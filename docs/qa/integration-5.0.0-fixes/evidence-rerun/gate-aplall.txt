@@ -1,0 +1,5 @@
+== 7) 四套数据同端同时加载 ==
+  titan exit=0 与单套diff行=0 # specs=30 ticks=18 errors=0
+  mop exit=0 与单套diff行=0 # specs=34 ticks=18 errors=0
+  tbc exit=0 与单套diff行=0 # specs=27 ticks=18 errors=0
+  vanilla exit=0 与单套diff行=0 # specs=20 ticks=18 errors=0
