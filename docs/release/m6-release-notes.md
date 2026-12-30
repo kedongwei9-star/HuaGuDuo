@@ -69,5 +69,10 @@
 | 候选包 | `HuaGuDuo-5.0.0.zip`：**5004 文件** / 原始 11 614 593 字节 / zip **8 724 140** 字节 / sha256 `2ecba45132db9b70d918f039ab8fcb234cb51161216ad09df4be6bf7e77044f5` |
 | 校验 | `python3 tools/package.py --verify` 通过（结构、逐文件哈希、音频一一对应） |
 | 门禁 | 12 组 rc=1，唯一失败项为 A3 意图内 11 拍（`MAGE:FROST 07..17`）；其余全组通过 |
-| 未做 | 四端真机冒烟；Node 静态 API（事实库缺失，跳过） |
+| 未做 | 四端真机冒烟；Node 静态 API = **N/A-未构建**（事实库 `api_facts.json` 是构建产物、不入库；缺库时脚本以退出码 3 显式报 N/A，不打印"通过"） |
 | 未发布声明 | 未合并 `main`、未打 tag、未推远端、未替换正式包、未对外发布 |
+
+> Node 静态 API 的 N/A 口径：`tools/api_static_check.js` 缺事实库时输出 `N/A-未构建` 并 `exit 3`；
+> `tools/gates.sh` 第 8 组把 3 记为「显式 N/A」（不计通过/失败，`SUMMARY.txt` 单独计数）。
+> 需要真实结论时先建库：`node tools/build_api_factbase.js --client-dir "<WoW 安装目录>\_classic_titan_"`，
+> 再跑 `node tools/api_static_check.js`（或 `--facts <path>`）。**不伪造事实库、不入库空 JSON。**

@@ -198,8 +198,11 @@ node tools/api_static_check.js
 ```
 
 - 事实库产物在 `docs/qa/api_factbase/`，**不入库**（见 `.gitignore`）。
-- 直接跑 `api_static_check.js` 会因缺 `api_facts.json` 报 `ENOENT`，先跑上一条命令生成。
-- 事实库依赖本机 `~/.wowdoc` 下的 `wow-ui-source` 镜像；没有镜像就跳过这一步，不要伪造事实库。
+- 缺 `api_facts.json` 时脚本输出 `N/A-未构建` 并**以退出码 3 结束**（不是 0，也不打印 findings/通过）；
+  `tools/gates.sh` 第 8 组把 3 记为「显式 N/A」，在 `SUMMARY.txt` 单独计数。
+  这是唯一允许的"没跑"表达方式 —— 不要用 shell 的 `if` 静默跳过，更不要入库空/假 JSON。
+- 事实库依赖本机 `~/.wowdoc` 下的 `wow-ui-source` 镜像；没有镜像就保持 N/A-未构建，不要伪造事实库。
+- 接入入口：`node tools/api_static_check.js --facts <已建好的 api_facts.json>`。
 
 ### 6.2.1 设置键改动守则（2026-12-30 起）
 
@@ -207,7 +210,11 @@ node tools/api_static_check.js
   "恢复默认 / `/hgd export` / `/hgd import` / `migrateConfig` / 控件映射"全部由它派生，**不得再手抄第二份清单**。
 - `reset` 键集必须与 `export` 键集一致（`hideAutoAttack` 属按专精表的额外重置项，单独登记）。
 - 新增控件时在 `buildConfig` 末尾把真控件回填进 `UI.ctl`，否则 `UI.settingsAudit().missingCtl` 会在离线冒烟里报错。
-- 改完跑 `tools/ui_smoke.lua` §11（注册表/页号/控件/死资产/语音）与 `tools/check_voice.py`（音频与预设）。
+- 只在部分客户端有意义的键，必须登记 `flavors`（TITAN/MOP/TBC/VANILLA，缺省=全端）与可选的 `caps`
+  （见 `SETTINGS.caps`）；六页面板与经典面板统一经 `SETTINGS.applicable(e)` 置灰并显示「本端不适用：原因」。
+  **门控只改呈现**：不写存档、不改支持端的默认值与运行期行为。
+- 改完跑 `tools/ui_smoke.lua` §11（注册表/页号/控件/死资产/语音）与 §13（flavor 门控）、
+  `tools/check_voice.py`（音频与预设）。
 
 ### 6.3 兼容层与核心层离线门禁（M2 起）
 
