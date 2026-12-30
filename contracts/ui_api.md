@@ -160,9 +160,10 @@ UI 主图标刷新(同拍或下一拍)
 | --- | --- | --- | --- |
 | c1.0 | 2026-12-07 | 首版，冻结模块宿主接口、刷新频率与快照字段 | 系统架构师 |
 | c1.1 | 2026-12-30 | P0-03：停用并删除 `UI/HudModules.lua`（0 Register / 加载期建帧 + 0.08s 空跑），宿主统一为 `HudManager` | 系统架构师 |
-| c1.2 | 2026-12-30 | 总览修复：设置键注册表（§10）、`showPage` 页号归位、删除死资产 `UI/Glow.lua` + `LibCustomGlow-1.0`、语音出口 `/hgd voice` | 开发工程师 |
+| c1.2 | 2026-12-30 | 总览修复：设置键注册表（§10）、`showPage` 页号归位、删除死资产 `UI/Glow.lua` + `LibCustomGlow-1.0` | 开发工程师 |
+| c1.3 | 2026-12-31 | 语音/朗读整体下线：删除音频目录、索引表与播放器模块，删 `tts*` 键/命令/面板页（六页→五页）；`CONFIG_VERSION` 保持 30 | 开发工程师 |
 
-## 8. 2026-12-29 HUD 增强轮（信息带/角标/朗读/去主题）
+## 8. 2026-12-29 HUD 增强轮（信息带/角标/去主题）
 
 本轮只动表现层与设置/音频，不改推荐逻辑与任何 APL 数据。
 
@@ -194,19 +195,17 @@ UI 主图标刷新(同拍或下一拍)
 
 ### 8.4 `hideHud`（默认 false）
 
-- 开启后只隐藏信息带（`Hide`，不占视觉），推荐计算、按键施放、模式切换、朗读全部继续；角标仍按 8.3 可访问菜单。
+- 开启后只隐藏信息带（`Hide`，不占视觉），推荐计算、按键施放、模式切换全部继续；角标仍按 8.3 可访问菜单。
 - 与 `showIcon` 并存：任一为关闭即不显示信息带；可见性统一走 `UI.applyHudVisibility()`。
 - 存档键 `HuaGuDuoDB.hideHud`，参与设置页/恢复默认/导出导入/syncUI。
 
-### 8.5 技能朗读（随包音频）
+### 8.5 音频播报（2026-12-31 整体下线）
 
-- 客户端不能调用系统 TTS；音频由 `tools/gen_voice.py` 在构建期用 espeak-ng 合成，随包放 `Media/Voice/<voice>/<vol>/<hash>.mp3`，索引 `Data/VoiceIndex.lua`（名字→哈希）。
-- 设置：`ttsEnabled`（默认 false）、`ttsVoice`（主包 3 个已安装音色；另有 3 个"音色位"只有元数据，见 §11.5）、`ttsVolume`（低/中/高）、`ttsScope`（current/next/both，默认 both）。
-- 触发：只在推荐变化（UI `stateChanged` 分支）时读，节流 ≥0.5s；`both` 先读当前、约 0.9s 后读下一个。
-- 音量结论：3.3.5 只有 `PlaySoundFile(path, channel)`，**没有逐次播放音量 API**（改音量只能动全局 CVar），故按低/中/高三档增益预生成三份文件，运行时换目录即可。
-- 缺音频的技能名静默跳过并计入 `HuaGuDuo.Voice.stats.missing`（不刷屏、不报错、不打断施法）。
-- **音色/音量预设**无效（存档里的 key 不在索引里）时**不再静默回落**：计入 `stats.badPreset`、首次显式提示一条，并跳过播放（见 §10.3）。
-- 通道：优先 `Dialog`，失败回落 `Master`；全程 `pcall`，只调 `PlaySoundFile`，不碰受保护函数。
+- 原子系统（构建期合成的技能名口播音频、索引表 `Data/VoiceIndex.lua`、播放器 `UI/Voice.lua`、
+  `tts*` 存档键、设置页分区、`/hgd` 子命令）已整体删除，主包不再分发任何音频。
+- 对外契约：`HuaGuDuo.Voice` / `HuaGuDuo.VoiceIndex` **不存在**；任何代码不得再引用，
+  出现即被 `tools/check_toc.py`（TOC/源码/音频卫生）与 `tools/check_audio_removed.py`（含负向对照）判失败。
+- 旧存档里的 `tts*` 键不迁移、不清理、不消费，`CONFIG_VERSION` 保持 30。
 
 ### 8.6 主题/皮肤下架（只保留默认外观）
 
@@ -320,25 +319,16 @@ UI 主图标刷新(同拍或下一拍)
 
 - `UI.ctl` 在 `buildConfig` 末尾回填"注册表 ctl 名 → 真控件"，`UI.settingsAudit()` 返回
   `{ total, setting, internal, spec, legacy, exportKeys, resetKeys, importKeys, migrateKeys, withCtl, missingCtl, controls, deps }`。
-- 断言口径：`missingCtl` 必须为空、`controls ≥ 20`、朗读三键依赖 `ttsEnabled`、信息带三项依赖 `showIcon`、四页均有键映射。
+- 断言口径：`missingCtl` 必须为空、`controls ≥ 20`、信息带三项依赖 `showIcon`、四页均有键映射。
 - 本轮**不做**6 页视觉重排，也不新增/移动控件；依赖条件只登记不改变外观。
 
-### 10.5 语音出口（`/hgd voice` / `/hgd tts`）
+### 10.5 音频播报出口（已下线）
 
-| 子命令 | 行为 |
-| --- | --- |
-| `status` | 打印开关/音色/音量/范围/索引可用性/队列/节流/试听上限/统计 |
-| `list` | 按索引列出音色（ID/名称/分组/目录）+ 音量档 + 范围 + 预设解析结果 |
-| `test [音色] [技能名]` | 试听：`Voice.preview()`，最长 `2.5s`（`Voice.PREVIEW_MAX`），设置面板关闭时立即停 |
-| `stop` | `Voice.stopAll()`：清队列 + 停试听 |
+- `/hgd` 不再有播报相关子命令（原 `voice` / `tts` 及 `status/list/test/stop`）；未知子命令只打印用法并返回，
+  不报错、不抛 Lua 错误。
+- 设置面板不再有音色/音量/范围/试听控件，也没有对应的帮助与补全条目。
 
-- 全程只 `PlaySoundFile`/`StopSound`（非受保护），不弹任何 UI，战斗中调用不产生 taint。
-- 元数据单一来源：音色/音量的 ID、名称、分组、文件前缀只在 `Data/VoiceIndex.lua`（生成物，
-  由 `tools/gen_voice.py` 写出）；朗读范围三档只在 `UI/Voice.lua` 定义一次，`UI.lua` 只引用。
-- 预设解析不到时显式失败（`stats.badPreset` + 首次提示），**禁止静默回落 `female_calm`**；
-  `Voice.verifyPresets()` 对 3 音色 × 3 音量做全组合自检。
-
-## 11. 六页设置面板（2026-12-30，feat/settings-6page）
+## 11. 设置面板（2026-12-30 六页；2026-12-31 起五页）
 
 > 默认设置面板由 `UI/Settings6.lua` 提供；经典四页签面板（`UI/UI.lua` 的 `HuaGuDuoConfig`）**保留一版**，
 > 两者共用同一份 `UI.SETTINGS.keys` 注册表、同一份 `HuaGuDuoDB`、同一套即时生效出口
@@ -389,28 +379,22 @@ UI 主图标刷新(同拍或下一拍)
 | `hideInCombat` | bool | `false` | 战斗中隐藏信息带；进出战斗由 `PLAYER_REGEN_*` 重算可见性 |
 | `perfTier` | enum | `full` | 性能档 `full/balanced/economy` → 既有 `throttleInterval` 0/30/60ms（内部键，不进设置串，参与重置） |
 
-### 11.5 语音音色位（6 主包 + 9 可选包清单）
+### 11.5 音频播报下线（原「音色位」一节撤销）
 
-- `Data/VoiceIndex.lua` 由 `tools/gen_voice.py` 生成：每个音色条目含 `key/label/group/style/installed/prefix`，
-  另有 `voiceGroups`（基础·女声 / 基础·男声 / 联盟 / 部落 / 中立 / 敌对）。
-- 主包 3 个已安装音色（`female_calm/female_bright/male_calm`）音频齐全，可选中/试听/试听全部；
-  3 个音色位（`alliance_king` 联盟·王者 / `horde_war_song` 部落·战歌 / `neutral_time` 中立·时光）
-  只有元数据，`installed=false`，下拉可见但禁用，试听返回显式失败。
-- 未安装音色**不得静默回落**：`ttsVoice` 写入已安装集合，`Voice.play/preview` 对未安装/缺索引显式失败并计数
-  （`stats.badPreset/uninstalled`），面板给出置灰提示。
-- 其余 9 个音色属可选包清单（见 `docs/qa/voice-packs.md`），本包不生成、不伪造音频；
-  音频为构建期 espeak-ng→ffmpeg 合成，命名是风格原型，不使用/克隆暴雪 NPC 或演员声音。
-- 试听约束不变：≤2.5s、面板关闭即停（含"试听全部"排期）、`/hgd voice|tts` 保留、战斗中不弹 UI。
+- 面板页序（五页）：`1 常用 / 2 循环与推荐 / 3 HUD 显示 / 4 治疗与驱散 / 5 高级与诊断`。
+- `showPage(1..4)` 旧页号映射：`1→1, 2→3, 3→2, 4→4`；`UI.openSettings()` 落到第 3 页（HUD 显示）。
+- 旧存档的 `tts*` 键不迁移、不清理、不消费；注册表 `UI.SETTINGS.keys` 不再登记这些键，
+  导入白名单/导出键/分区重置集合里也不再出现。
+- 搜索索引只覆盖现存五页：`语音/yuyin/voice/朗读/tts/音色` 等关键词零命中，也不会跳到已删页。
 
 ### 11.6 测试与审计口
 
 `tools/ui_smoke.lua` §12（四端 + 预置存档）覆盖：6 页切换与构建、每页可搜索项 ≥3、
-中文/英文/拼音首字母搜索与跳转高亮、置顶默认 10/增删改/空状态/重置恢复、
+中文/英文/拼音首字母搜索与跳转高亮、置顶默认 8/增删改/空状态/重置恢复、
 `showPage(1..4)` 映射（含"旧页 2 不得落到新页 2"负向）、分区重置键集与"不误伤"负向、
 全量重置（含 9 个可见键）、性能档 → 节流与旧档归一、HUD 透明度即时生效、战斗中隐藏、
-首开全量搜索索引与页名/同义词、六页滚动范围、切页/重建销毁旧页帧、切页/关闭收起下拉、
-6 音色位/分组/未安装不可选/未安装试听零播放与"不静默回落"负向、试听全部只排 3 个、
-停止/关闭即停、`/hgd` 默认新面板与 `/hgd classic` 经典入口。
+首开全量搜索索引与页名/同义词、五页滚动范围、切页/重建销毁旧页帧、
+语音关键词零命中负向、`/hgd` 默认新面板与 `/hgd classic` 经典入口。
 
 面板审计口：`HuaGuDuo.Settings6.state()`（页/构建/行数/置顶/搜索计数/搜索重复数/销毁计数/高亮/下拉）、`pins()`、`search(q)`、
-`jump(page,key)`、`resetPage(n)`、`resetAll()`、`pageOf(key)`、`toggleVoiceMenu()`、`previewCurrent()`。
+`jump(page,key)`、`resetPage(n)`、`resetAll()`、`pageOf(key)`。

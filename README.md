@@ -38,13 +38,12 @@
 
 | 命令 | 作用 |
 | --- | --- |
-| `/hgd`、`/ly` | 打开设置面板（六页；`/hgd classic` 打开保留一版的经典四页签面板） |
+| `/hgd`、`/ly` | 打开设置面板（五页；`/hgd classic` 打开保留一版的经典四页签面板） |
 | `/hgd help` | 打印全部子命令 |
 | `/hgd diag` / `detect` / `data` / `status` / `rec` / `mech` / `cd` | 专精诊断、施放对比、数据诊断、实时状态、推荐刷新记录、机制诊断、冷却圈判定 |
 | `/hgd test`、`/hgd test w` | 查看 APL 状态、监控推荐 10 秒 |
 | `/hgd export`、`/hgd import <串>` | 导出 / 导入设置串 |
 | `/hgd sound [on\|off]` | 推荐提示音（斩杀 / 爆发 / 资源溢出，默认关闭） |
-| `/hgd voice status\|list\|test [音色] [技能名]\|stop` | 技能朗读出口（`/hgd tts` 同义）：状态 / 预设列表 / 试听（≤2.5s）/ 停止 |
 | `/hgd evalfloor <ms>` | 空闲求值下限 |
 | `/hgd apl list`、`/hgd apl use <id>`、`/hgd apl delete <id>` | 查看 / 切换 / 删除外部导入的 APL 方案 |
 | `/hgd shadow start [WA区域名]`、`stop`、`report`、`status` | 影子双跑对照 |
@@ -52,8 +51,8 @@
 
 ## 配置与存档
 
-- 设置面板默认六页：**常用 / 循环与推荐 / HUD 显示 / 语音播报 / 治疗与驱散 / 高级与诊断**，
-  左导航 + 可滚动内容，顶部支持中文 / 英文 / 拼音首字母搜索；常用页为可增删改的置顶项（默认 10 个）。
+- 设置面板默认五页：**常用 / 循环与推荐 / HUD 显示 / 治疗与驱散 / 高级与诊断**，
+  左导航 + 可滚动内容，顶部支持中文 / 英文 / 拼音首字母搜索；常用页为可增删改的置顶项（默认 8 个）。
 - 经典四页签面板（基本 / 显示 / 输出 / 治疗）保留一版：高级与诊断页的「经典设置入口」或 `/hgd classic`，
   两套界面共用同一份设置键注册表、存档与即时生效出口。
 - 存档变量：`HuaGuDuoDB`（SavedVariables）。
@@ -77,7 +76,7 @@
 | `Data\` | `BossLibrary.lua`（首领时间轴）、`BurstPolicy.lua` / `Mechanism.lua`（爆发与机制判定），均为纯数据/只读判定 |
 | `APL\` | `APL_Loader.lua` / `APL_Importer.lua` / `APL_ImportDecode.lua` 三个入口 + 按客户端分池的专精循环数据 |
 | `APL\titan\` `APL\mop\` `APL\tbc\` `APL\vanilla\` | 四端各自的 `APL_<职业><专精>.lua`（一专精一文件，装载器只挂本端那一池） |
-| `UI\` | `Settings6.lua` 六页设置面板（默认）、`UI.lua` 主面板与经典设置页、`HudManager.lua` HUD 调度层（唯一宿主）、`Voice.lua` 技能朗读播放器 |
+| `UI\` | `Settings6.lua` 五页设置面板（默认）、`UI.lua` 主面板与经典设置页、`HudManager.lua` HUD 调度层（唯一宿主） |
 | `Media\` | 面板与 HUD 贴图（九宫格窗框、蚀刻边框、徽记、图标 logo） |
 | `Libs\` | 内嵌第三方库（LibStub） |
 | `contracts\` | 引擎 / UI / APL / 遥测接口契约 |

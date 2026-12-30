@@ -13,8 +13,8 @@ setfenv(1, HuaGuDuo.APLEnv.VANILLA)
    重写口径:
      - 循环本体 = 寒冰箭; 急速冷却只重置冰系CD, 本身不产生伤害, 只保留为 Utility 行/爆发宏,
        不再每拍推荐(原实现把 12472 当爆发常驻推荐);
-     - 寒冰屏障(11958)是防御技, 且随包语音索引里没有它的朗读音频, 因此不作为 ActionList 行
-       (加行会触发 check_voice 的 noindex), 也不进循环判定。]
+     - 寒冰屏障(11958)是防御技, 加入 ActionList 只会挤占循环拍位, 因此不作为 ActionList 行,
+       也不进循环判定。]
 ]]
 
 HuaGuDuo = HuaGuDuo or {}

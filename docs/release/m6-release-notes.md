@@ -1,5 +1,9 @@
 # HuaGuDuo 5.0.0 发布说明（单包多端 · 最终版）
 
+> [2026-12-31 音频播报下线] 本文件已删去音频播报相关的三条条目（包体音频行、播报能力、
+> 声线已知限制）。主包不再分发音频：当前候选包 **150 文件 / 1.04 MB**（原 5005 文件 / 8.76 MB），
+> 见 §7。历史数字保留在 §1/§6 以免篡改发布记录。
+
 > 一份安装包，四个客户端。解压后把唯一顶层目录 `HuaGuDuo/` 放进
 > `World of Warcraft/_classic_era_/Interface/AddOns/`（或 `_anniversary_` / `_classic_titan_` / `_classic_`），
 > 重载界面（`/reload`），用 `/hgd` 打开主界面。
@@ -13,7 +17,6 @@
 | 版本 | `5.0.0`（TOC `## Version` 与包名一致，五个 TOC 全同版本） |
 | 安装包 | `HuaGuDuo-5.0.0.zip`，**5005 文件** |
 | 组成 | 5 个 TOC + `Core/ APL/ UI/ Data/ Media/ Libs/` + 根级合规物 `LICENSE`、`THIRD_PARTY_NOTICES.md` |
-| 音频 | 4851 个 mp3（3 音色 × 3 音量 × 539 个技能名），7.31 MB |
 | 不含 | `docs/` `tools/` `contracts/` `.git/` `*.ps1` `*.json`（构建与文档不进发行包） |
 | 校验 | 包内自带 `HuaGuDuo-5.0.0-SHA256SUMS.txt`（5005 行）、`MD5SUMS`、`MANIFEST`；解压后在 `HuaGuDuo/` 内 `sha256sum -c` 即可复算 |
 
@@ -26,7 +29,6 @@
   `hudFade` 非战斗渐隐、`hideHud` 只隐显示不影响推荐、空槽不残留、角标五项菜单（默认左上、悬停显形、战斗中不响应鼠标）。
 - **治疗一键驱散**（`dispelEnabled`，**默认关闭**）：仅治疗专精；四端法术矩阵；坦克 > 治疗 > 其他；
   GUID 去重、施放后 1.5s 不重复；经受信任按钮片段施放，不碰受保护帧。关闭时零行为变化。
-- **技能朗读**：3 音色 × 3 音量，推荐变化才读、≥0.5s 节流，缺音频静默跳过并计数。
 - **命令**：`/hgd`（主界面）、`/hgd diag`、`/hgd dispel`、`/hgd cast`、`/hgd hudstats`（别名 `/hgd perf`）。
 
 ## 3. 已知限制（发布前明确）
@@ -36,7 +38,6 @@
 | 经典旧世无治疗循环数据 | 该端一键驱散不激活（数据边界，非缺陷） |
 | 无施放前视线/距离 API | 超距/卡视野只能在施放时由宏条件过滤，表现为"按了没反应" |
 | Esc 关菜单 | 已用 `UISpecialFrames`；个别客户端 FrameXML 差异仍可能同时弹出游戏菜单 |
-| 语音音色 | 离线合成（espeak-ng），机械感明显；音频余量 0.69 MB（红线 8 MB） |
 | 施法条"看不见填充" | 多为 `hudFade` 非战斗渐隐所致（整条 HUD 淡至 0）；`/hgd cast` 可复核，或关「非战斗渐隐」观察 |
 
 ## 4. 本版变更（相对上一轮包）
@@ -67,7 +68,7 @@
 | R1 冻结文件 | 4 个已批准（A3/A7/A6），记录见 `docs/design/rfc-r1-frozen-apl-2026-12-30.md`；**批准 ≠ 已发布** |
 | 存档语义变化 | 仅 A8（神牧单位宏行 ID），迁移说明见 `docs/qa/apl-data-audit-5.0.0.md` §3 |
 | 候选包 | `HuaGuDuo-5.0.0.zip`：**5004 文件** / 原始 11 614 593 字节 / zip **8 724 140** 字节 / sha256 `2ecba45132db9b70d918f039ab8fcb234cb51161216ad09df4be6bf7e77044f5` |
-| 校验 | `python3 tools/package.py --verify` 通过（结构、逐文件哈希、音频一一对应） |
+| 校验 | `python3 tools/package.py --verify` 通过（结构、逐文件哈希） |
 | 门禁 | 12 组 rc=1，唯一失败项为 A3 意图内 11 拍（`MAGE:FROST 07..17`）；其余全组通过 |
 | 未做 | 四端真机冒烟；Node 静态 API = **N/A-未构建**（事实库 `api_facts.json` 是构建产物、不入库；缺库时脚本以退出码 3 显式报 N/A，不打印"通过"） |
 | 未发布声明 | 未合并 `main`、未打 tag、未推远端、未替换正式包、未对外发布 |
@@ -76,3 +77,14 @@
 > `tools/gates.sh` 第 8 组把 3 记为「显式 N/A」（不计通过/失败，`SUMMARY.txt` 单独计数）。
 > 需要真实结论时先建库：`node tools/build_api_factbase.js --client-dir "<WoW 安装目录>\_classic_titan_"`，
 > 再跑 `node tools/api_static_check.js`（或 `--facts <path>`）。**不伪造事实库、不入库空 JSON。**
+
+
+## 7. 本轮候选包（`refactor/remove-voice`，**未发布**）
+
+| 项 | 值 |
+| --- | --- |
+| 基线 | `fix/version-isolation`（`dc6c070`）新建分支 `refactor/remove-voice`；未合并 main、未推送 |
+| 变更 | 整体删除音频播报：音频目录（约 4851 个文件）、索引表、播放器模块、播报键/命令/面板页（六页→五页） |
+| 候选包 | `HuaGuDuo-5.0.0-candidate.zip`：**150 文件** / 原始 3 980 656 字节 / zip **1 085 296** 字节 / sha256 `0d434c185dd9434f5173ae93f039c8792fdb95b4cf6d77b3d174ebfa5a373b28` |
+| 体积对照 | zip 8.76 MB → **1.04 MB**（−88%）；包内音频文件与播报模块均为 0 |
+| 校验 | `python3 tools/package.py --verify` 通过；`tools/check_audio_removed.py` 正向 + 5 条负向对照全过 |

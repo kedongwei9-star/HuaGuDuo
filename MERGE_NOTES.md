@@ -40,11 +40,7 @@ tools/extract_apidocs.lua
 | `tools/package.py` | 无 | 有 | `61567c5` | 白名单打包/哈希复算（门禁第 10 组） |
 | `tools/check_toc.py` | 无 | 有 | `a6547ed` | 五 TOC 校验（门禁第 0 组） |
 | `tools/apl_ticks.lua` | 无 | 有 | `17595e5` | APL 逐专精逐拍（门禁第 5/6/7 组） |
-| `tools/check_voice.py` | 无 | 有 | `c029de1` | 随包音频门禁（门禁第 12 组） |
-| `tools/gen_voice.py` | 无 | 有 | `c029de1` | 语音索引/音频生成器 |
-| `tools/voice_extra.txt` | 无 | 有 | `51eba78` | 语音补充名单（`圣光之锤` 等） |
 | `tools/__pycache__/check_toc.cpython-313.pyc` | 无 | 有 | 随 `check_toc.py` 入库 | 生成缓存（历史既有，非门禁依赖） |
-| `tools/__pycache__/gen_voice.cpython-313.pyc` | 无 | 有 | 随 `gen_voice.py` 入库 | 同上 |
 
 同名的 2 个文件也不是“被回退”，而是后续增强未同步到旧分支：`tools/check_flavor_discipline.js`（+207/-…）、
 `tools/compat_smoke.lua`（+61/-…），合计 `+254 / -14`。
@@ -60,7 +56,7 @@ tools/extract_apidocs.lua
 | `lua tools/ui_smoke.lua`（titan） | exit=0（362 通过 0 失败） |
 | `lua tools/core_ticks.lua`（baseline vs unified） | exit=0，**diff=0** |
 | `lua tools/apl_ticks.lua`（titan） | exit=0（specs=30 ticks=18 errors=0） |
-| `python3 tools/check_voice.py` | exit=0（539 名 / 4851 文件 / 7.31MB 一一对应） |
+| `python3 tools/check_audio_removed.py` | exit=0（语音下线后：0 音频 / 0 语音模块；负向对照 5/5 成立） |
 | `python3 tools/package.py --verify dist/HuaGuDuo-5.0.0.zip` | exit=0（结构/哈希逐条一致） |
 
 `runner/gates.sh` 位于 `/home/trae/huaguduo-hud-minimal-handoff/runner/gates.sh`，权限 `-rwxr-xr-x`（可直接执行，
@@ -105,10 +101,10 @@ git diff --shortstat ea7c7ce..ca6e745                # -> +28214 / -1926（反�
 
 ## 7. tools 复核（先做，结论：完整，无需恢复）
 
-- 工作树 `tools/` 共 **12 个脚本 + `voice_extra.txt`**：
-  `api_static_check.js`、`apl_audit.lua`（审计新增）、`apl_ticks.lua`、`build_api_factbase.js`、
-  `check_flavor_discipline.js`、`check_toc.py`、`check_voice.py`、`compat_smoke.lua`、`core_ticks.lua`、
-  `extract_apidocs.lua`、`gen_voice.py`、`package.py`、`ui_smoke.lua`。
+- 工作树 `tools/`（语音下线后）：
+  `api_static_check.js`、`apl_audit.lua`、`apl_ticks.lua`、`build_api_factbase.js`、
+  `check_flavor_discipline.js`、`check_toc.py`、`compat_smoke.lua`、`core_ticks.lua`、
+  `extract_apidocs.lua`、`package.py`、`ui_smoke.lua`、`check_audio_removed.py`。
 - `runner/gates.sh` 为 `-rwxr-xr-x`；外部依赖 `/home/trae/m5-tools/{lua,syntax_check.py}` 与
   `/home/trae/huaguduo-m3-handoff/verification/new-*.txt` 均在位。
 - **未合入 `ea7c7ce` 的树**（第一部分已证其为 M2 过期分支）；合并后 `git diff --name-status af3de3c HEAD -- tools`
@@ -124,7 +120,7 @@ git diff --shortstat ea7c7ce..ca6e745                # -> +28214 / -1926（反�
 - **零冲突**：审计只动 `APL/`（48 个）+ `AUDIT_REPORT.md` + `tools/apl_*`；本线 3 提交只动 `UI/UI.lua`、
   `docs/design/m6-fix-c029de1.md`、`tools/ui_smoke.lua`、`MERGE_NOTES.md`，两边文件不相交。
 - 回退核对 `git diff --name-status af3de3c HEAD -- UI Core Libs '*.toc'`：**空**；
-  HUD/Dispel/Voice/HudData/HudManager 与 gates 依赖的 `tools/` 全部保留。
+  HUD/Dispel/HudData/HudManager 与 gates 依赖的 `tools/` 全部保留。
 
 ## 9. readiness 补丁 `ec0675a`：**不存在，无法合入（实际差异）**
 
@@ -153,7 +149,7 @@ git diff --shortstat ea7c7ce..ca6e745                # -> +28214 / -1926（反�
 | 四端审计（27 场景） | titan 810 / mop 918 / tbc 729 / vanilla 540 = **2997 场景**；errors 0、unmapped 0、globalmiss 0、`@FROZEN` 0、`@RANGE` 0（仅 mop/tbc）、`@WARN` 0 |
 | 加载期形态 `APL_LOAD_FORM=3` | 四端 `files==specs`（30/34/27/20），无 `@LOADFAIL`/`@SPECCOUNT` |
 | 导入用例 / 装载器用例 | **26/26**、**8/8** |
-| 音频门 | 539 个技能名 / 4851 个 mp3 / 7.31MB，一一对应 |
+| 音频门 | 语音下线后：0 音频 / 0 语音模块，`check_audio_removed.py` 正向与 5 条负向对照全过 |
 | 打包 | 5003 文件，zip 8,702,141 字节，`package.py --verify` 结构/哈希逐条一致 |
 
 ## 12. 逐项新增差异（不假设 diff=0，按通道列全）

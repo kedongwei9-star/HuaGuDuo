@@ -159,11 +159,11 @@ UI/UI.lua            信息带 3 槽、角标与菜单、渐隐、设置页、�
 | --- | --- |
 | 新增 `hudDensity` | 默认 `minimal`；非法值回落 `minimal`；旧档缺键自动补默认（幂等） |
 | 新增 `hudAutoAdapt` | 默认 `true`；显式 `false` 保留（不被默认值重置） |
-| 旧设置 | `hudFade` / `hideHud` / `hudSideScale` / `tts*` / `hudCorner` 语义不变；`showName`/`showBorder`/`alpha`/`hud` 残键继续在 `applyDefaults` 清理 |
+| 旧设置 | `hudFade` / `hideHud` / `hudSideScale` / `hudCorner` 语义不变；`showName`/`showBorder`/`alpha`/`hud` 残键继续在 `applyDefaults` 清理 |
 | 导出/导入 | 标量白名单新增 `hudDensity`、`hudAutoAdapt`；导入后立即 `applyBrandScale` + `applyHudVisibility` + 调度层 `refresh(true)` |
 | 恢复默认 | 密度回 `minimal`、自动适配回 `true`，控件同步刷新 |
 | 版本 | 仍为 `5.0.0`（旧存档无迁移断层） |
-| 隐藏/关闭 HUD | 只影响显示：推荐计算、按键施法、模式切换、朗读全部继续（冒烟断言） |
+| 隐藏/关闭 HUD | 只影响显示：推荐计算、按键施法、模式切换全部继续（冒烟断言） |
 
 ---
 

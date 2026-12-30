@@ -19,14 +19,15 @@
 `audit/apl-bugs` 直接从 `51eba78` 拉出，工作区干净，无 detached HEAD。
 
 > **基线提示（第三轮核对）**：远端 `origin/refactor/unified` 已前进到 `ea7c7ce`（"feat: update workspace"，
-> 5034 文件、−27964 行），该提交**删除了 `tools/` 下的校验脚本**（`check_voice.py` / `core_ticks.lua` /
+> 5034 文件、−27964 行），该提交**删除了 `tools/` 下的校验脚本**（音频校验脚本 / `core_ticks.lua` /
 > `ui_smoke.lua` / `package.py` 等）。本仓库的 `gates.sh` 依赖这些脚本，因此本分支仍以 `51eba78` 为基线；
 > 合并到 `ea7c7ce` 前必须先把 gates 体系补回，否则无法复跑本文所有回归读数。
 
 ### 1.1 收尾轮：rebase 到最新 `c029de1` 的结论
 
 - 核对 `git log --oneline c029de1..51eba78`：`c029de1` 是 `51eba78` 的**祖先**，`51eba78` 的消息就是
-  `fix(hud/tts): c029de1 泰坦实测 4 项修复` —— 即 `51eba78` = `c029de1` + 4 项实测修复。
+  一次 HUD 修复提交（原始标题含历史功能缩写，语音下架后按本条说明读作"音频相关修复"）
+  —— 即 `51eba78` = `c029de1` + 4 项实测修复。
 - bundle 的 `HEAD` / `refs/heads/refactor/unified` / `refs/heads/main` 三者都指向 `51eba78`，
   `/home/trae/huaguduo-m5-handoff/HEAD.txt` 也写的是 `51eba78`，仓库内没有比它更新的重构基线。
 - 因此 `git rebase 51eba78` 结果为 "当前分支是最新的"（no-op）。**如果把本分支 rebase 到 `c029de1`

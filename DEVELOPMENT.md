@@ -211,10 +211,10 @@ node tools/api_static_check.js
 - `reset` 键集必须与 `export` 键集一致（`hideAutoAttack` 属按专精表的额外重置项，单独登记）。
 - 新增控件时在 `buildConfig` 末尾把真控件回填进 `UI.ctl`，否则 `UI.settingsAudit().missingCtl` 会在离线冒烟里报错。
 - 只在部分客户端有意义的键，必须登记 `flavors`（TITAN/MOP/TBC/VANILLA，缺省=全端）与可选的 `caps`
-  （见 `SETTINGS.caps`）；六页面板与经典面板统一经 `SETTINGS.applicable(e)` 置灰并显示「本端不适用：原因」。
+  （见 `SETTINGS.caps`）；五页面板与经典面板统一经 `SETTINGS.applicable(e)` 置灰并显示「本端不适用：原因」。
   **门控只改呈现**：不写存档、不改支持端的默认值与运行期行为。
-- 改完跑 `tools/ui_smoke.lua` §11（注册表/页号/控件/死资产/语音）与 §13（flavor 门控）、
-  `tools/check_voice.py`（音频与预设）。
+- 改完跑 `tools/ui_smoke.lua` §11（注册表/页号/控件/死资产）与 §13（flavor 门控）、
+  `tools/check_audio_removed.py`（音频残留 + 负向对照）。
 
 ### 6.3 兼容层与核心层离线门禁（M2 起）
 
@@ -293,8 +293,8 @@ COMPAT_PROFILE=vanilla HGD_TOC=HuaGuDuo_Vanilla.toc lua tools/ui_smoke.lua
 HGD_SEED_SV=1 COMPAT_PROFILE=titan lua tools/ui_smoke.lua
 
 # [2026-12-29 HUD 增强] 同一套冒烟内含：角标五项菜单（外部点击/Esc 关闭）、3 槽 + hudSideScale、
-# 整槽 alpha 渐变、角标悬停可见/战斗中 EnableMouse(false)、hideHud、朗读设置与播放链路、
-# 以及"无主题设置/无皮肤资源引用/无空菜单"负向断言
+# 整槽 alpha 渐变、角标悬停可见/战斗中 EnableMouse(false)、hideHud、
+# 以及"无主题设置/无皮肤资源引用/无空菜单/无语音残留"负向断言
 ```
 
 - 控件是宽容 mock（任何方法可调、取尺寸返回数值），所以它**只挡 nil 调用 / 字段错位 /
@@ -311,13 +311,13 @@ HGD_SEED_SV=1 COMPAT_PROFILE=titan lua tools/ui_smoke.lua
 python3 tools/check_toc.py                 # 5 个 TOC：编码/Interface/Version/加载清单一一对应/共享段一致
 python3 tools/package.py --out dist        # 白名单打包 + 结构校验 + 逐文件哈希复算
 python3 tools/package.py --verify dist/HuaGuDuo-5.0.0.zip   # 只复算已有安装包
-python3 tools/check_voice.py               # 随包音频：索引↔文件一一对应、只允许 mp3、总量 ≤8MB
+python3 tools/check_audio_removed.py       # 音频播报下线：零音频、零播报模块、五页面板（含 --negative 负向对照）
 ```
 
-- 技能朗读音频（`Media/Voice/<voice>/<vol>/<hash>.mp3`）由 `tools/gen_voice.py` 在构建期离线合成，
-  索引 `Data/VoiceIndex.lua` 同为生成物；两者都不手改。改 APL 技能名后必须重跑生成脚本并复跑门禁。
-  音频红线：**音频 ≤8MB、整包 zip ≤12MB**（超限时降码率/减音色/按端分包并在交接里说明）。
-  生成机需要 `espeak-ng`（含 `espeak-ng-data`）与 `ffmpeg`（libmp3lame），只用于构建，不进包。
+- 主包**不分发任何音频**（本次重构起音频播报功能整体下线）：运行目录或包里出现任何音频后缀文件、
+  语音索引表/播放器模块、或对已删播放器出口的引用，都判失败。
+  整包 zip 红线 12MB（当前约 1MB）；`tools/check_audio_removed.py --negative all` 用五条负向对照
+  证明"加回去一定被抓"。
 
 - 新增/移动/删除任何运行文件，**必须同时改 5 个 TOC**（兜底 `HuaGuDuo.toc` + 四个 flavor TOC），
   否则 `check_toc.py` 会报"漏登记/多余/共享段不一致"。

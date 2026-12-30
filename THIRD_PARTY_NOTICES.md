@@ -24,43 +24,13 @@ Public Domain 与 GPL-3.0 兼容，可随本仓库再分发。
 
 两者均与 GPL-3.0 兼容。若你重新分发这些分支，请保留相应出处说明。
 
-## 3. 随包语音（技能朗读音频）
+## 3. 随包音频（已撤下）
 
-插件不能调用系统 TTS、也不能运行期合成语音，因此技能朗读音频是**构建期离线合成**的成品，随包放在
-`Media/Voice/<voice>/<volume>/<hash>.mp3`，运行期只按索引查表 `PlaySoundFile`。
-
-### 3.1 随包规模（可复算）
-
-| 项 | 数值 | 复算方式 |
-| --- | --- | --- |
-| 语音文件 | **4,851** 个 mp3（539 个技能名 × 3 音色 × 3 音量档） | `find Media/Voice -name '*.mp3' \| wc -l`；`python3 tools/check_voice.py` |
-| 音频总量 | 7.31 MB（红线 8 MB） | `du -sb Media/Voice`；`docs/qa/voice_manifest.txt` |
-| 音色 | 3 档已安装：`female_calm` 女声沉稳 / `female_bright` 女声明亮 / `male_calm` 男声沉稳；另有 3 个"音色位"只有元数据（未安装，无音频） | `Data/VoiceIndex.lua` 的 `voices`（生成物，运行期唯一来源；`installed=false` 即未安装） |
-| 音量 | 3 档：`low` −9 dB / `mid` −3 dB / `high` 0 dB | `Data/VoiceIndex.lua` 的 `volumes`；`docs/qa/voice_manifest.txt` |
-| 编码 | mp3 单声道 16000 Hz 8 kbps（去首尾静音） | `tools/gen_voice.py` 的 ffmpeg 参数 |
-
-### 3.2 合成管线（仓库内可查）
-
-1. `tools/gen_voice.py` 从四端 APL 数据提取"可被推荐的技能名"（动作行第三列、宏内 `/cast`|`/use` 名、
-   治疗显示名表、`tools/voice_extra.txt` 手工补充），同一名字跨端去重；
-2. 构建机用 `espeak-ng`（脚本注释记录为 piper 发行包内自带的 **espeak-ng 1.52**，`cmn` 普通话变体 +
-   音高参数）逐名合成 wav，再用 `ffmpeg`（`libmp3lame`）按三档增益编码成 mp3；
-3. 生成 `Data/VoiceIndex.lua`（名字 → 10 位哈希）与 `docs/qa/voice_manifest.txt`（数量/体积/参数清单）。
-   两者都是生成物，不手改；
-4. `tools/check_voice.py` 校验索引与磁盘文件一一对应、无孤立 mp3、总量 ≤8 MB，并复算"可推荐技能名"是否全覆盖。
-
-### 3.3 授权与来源记录
-
-- **语音内容来源**：由上述离线 TTS 管线从**仓库内 APL 技能名文本**合成，不含任何第三方录音素材。
-- **未安装音色位**：`alliance_king` / `horde_war_song` / `neutral_time` 只有元数据（`installed=false`），
-  本包不带音频、不伪造音频；设置页显式标"未安装"并禁用试听，绝不静默回落基础音色。
-  可选音色包清单与授权边界见 `docs/qa/voice-packs.md`（不使用/克隆暴雪 NPC 或演员声音）。
-- **生成工具**：`espeak-ng` 与 `ffmpeg` 只在构建机使用，**不随包分发**（`tools/` 不进安装包）。
-- **许可结论**：`espeak-ng` 及其语音数据的许可证文本、以及"合成音频的再分发授权"结论，
-  **仓库内没有留档记录 → 来源记录待补**。在补齐前，本仓库不对这批 mp3 主张任何第三方许可证条款，
-  也不声称其已通过某一许可证审核；如需对外分发，请先补齐该记录（建议在构建机留存 espeak-ng 版本、
-  其 LICENSE 原文与语音数据目录的许可说明）。
-- 该批音频随本仓库整体以 GPL-3.0 分发（与插件其余部分一致），但不改变上述"工具/语音数据授权待补"的事实。
+> [2026-12-31 音频播报下线] 原先随包分发的技能名口播音频（含索引表与播放器模块）已整体移除：
+> 音频目录（约 4851 个文件）、索引表与播放器脚本均已删除，主包不再分发任何音频，
+> 也不再依赖 `espeak-ng` / `ffmpeg` 等构建期合成工具。原“随包音频”一节的体积表、合成管线
+> 与授权待补结论一并撤下；历史版本可回溯 `dc6c070` 的本文件。
+> 当前包内音频文件数恒为 0（打包与门禁脚本会逐文件复算并在出现音频时判失败）。
 
 ## 4. API 事实库（不在本仓库内分发）
 
