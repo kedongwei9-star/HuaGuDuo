@@ -24,10 +24,26 @@ local APLLoader = {}
 ]]
 local POOL_NAMES = { TITAN = true, MOP = true, TBC = true, VANILLA = true }
 
+--[版本隔离 A03(P1): 未识别客户端(Flavor 缺失/不认识)回落到泰坦池时必须留痕, 否则表现为
+-- "插件能跑但循环不像本端". 只打一条: PoolName 被 MountPool/Check/诊断反复调用, 每次都打会刷屏.
+-- /hgd diag 会以红色高亮同一条结论并给出补映射的位置.]
+local unknownFlavorLogged = false
 function APLLoader.PoolName()
 	local f = Compat and Compat.Flavor or nil
 	if f and POOL_NAMES[f] then return f end
+	if not unknownFlavorLogged then
+		unknownFlavorLogged = true
+		APLLoader._unknownFlavor = f or "UNKNOWN"
+		print("|cffff5555[HuaGuDuo] 未识别客户端(Flavor=" .. tostring(f)
+			.. "): 循环按泰坦池兜底加载. 请执行 /hgd diag 核对, 并在 Core/Compat.lua 的"
+			.. " PROJECT_FLAVOR / flavorFromInterface 补映射|r")
+	end
 	return "TITAN"
+end
+
+--[供 /hgd diag 与离线用例判定"是否发生过未识别回落"(nil=识别正常)]
+function APLLoader.UnknownFlavor()
+	return APLLoader._unknownFlavor
 end
 
 -- 各端真实存在的职业/专精(方案 §8.3): 不存在的直接跳过, 不报错、不猜
@@ -659,6 +675,12 @@ end
 function APLLoader.Debug()
 --@compat-allow 诊断只读探测: /lydiag 如实报告客户端"有没有"某命名空间, 不参与业务分支
 print("花咕朵[识别诊断]")
+print(" 客户端=" .. tostring(Compat and Compat.FlavorLabel and Compat.FlavorLabel() or "?"))
+print(" APL池=" .. tostring(APLLoader._poolName or "?")
+.. (APLLoader._unknownFlavor and "|cffff5555 (未识别客户端→泰坦兜底)|r" or ""))
+if APLLoader._culled and #APLLoader._culled > 0 then
+print(" 本端裁掉的专精=" .. table.concat(APLLoader._culled, ","))
+end
 print(" 职业(UnitClassBase)=" .. tostring(UnitClassBase("player")))
 print(" C_SpecializationInfo.GetSpecialization=" .. tostring(C_SpecializationInfo and C_SpecializationInfo.GetSpecialization and "存在" or "无"))
 print(" GetSpecialization=" .. tostring(GetSpecialization and "存在" or "无"))

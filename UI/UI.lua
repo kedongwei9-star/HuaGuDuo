@@ -5811,6 +5811,13 @@ print("花咕朵[ui] 位置: left=" .. tostring(_panelL) .. " top=" .. tostring(
 print("花咕朵[ui] 以上为主面板帧布局信息, 供位置异常排查")
 elseif msg == "diag" then
 if HuaGuDuo.APLLoader and HuaGuDuo.APLLoader.Debug then HuaGuDuo.APLLoader.Debug() end
+--[版本隔离 A03: 未识别客户端必须显眼, 不能只靠读加载期那条日志(可能被其它输出顶掉);
+-- 红色高亮 + 明确给出补映射位置, 避免"能跑但循环不像本端"被当成 APL 数据问题排查]
+local _unk = HuaGuDuo.APLLoader and HuaGuDuo.APLLoader.UnknownFlavor and HuaGuDuo.APLLoader.UnknownFlavor()
+if _unk then
+print("|cffff5555花咕朵[警告] 未识别客户端: Flavor=" .. tostring(_unk)
+.. ", 循环按泰坦池兜底; 本端 TOC 与 APL 池可能不匹配. 请在 Core/Compat.lua 补 PROJECT_FLAVOR 映射|r")
+end
 local cls = HuaGuDuo.APLLoader and HuaGuDuo.APLLoader.GetClassToken() or "?"
 local spec = HuaGuDuo.APLLoader and HuaGuDuo.APLLoader.GetSpecName() or "?"
 print("花咕朵: 职业=" .. tostring(cls) .. " 专精=" .. tostring(spec) .. (HuaGuDuo.APL and " 循环已挂载" or " 循环未挂载"))
