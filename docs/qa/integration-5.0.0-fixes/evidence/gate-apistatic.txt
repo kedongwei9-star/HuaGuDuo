@@ -1,0 +1,2 @@
+== 8) Node 静态 API 检查 ==
+  跳过（DEVELOPMENT.md §6.2）：缺 docs/qa/api_factbase/api_facts.json；事实库不入库、不伪造

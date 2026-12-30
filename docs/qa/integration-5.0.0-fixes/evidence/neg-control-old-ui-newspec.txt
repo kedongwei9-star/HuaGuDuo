@@ -1,0 +1,98 @@
+  加载: 文件=134 成功=134 失败=0 控件=103
+花咕朵: 检测到旧版配置, 已自动迁移到v3.0设置结构 (界面自定义已保留)
+花咕朵[识别诊断]
+ 职业(UnitClassBase)=MAGE
+ C_SpecializationInfo.GetSpecialization=无
+ GetSpecialization=存在
+ GetSpecialization()=nil
+ spec[1]=ERR:nil
+ spec[2]=ERR:nil
+ spec[3]=ERR:nil
+ 天赋树检测:
+ GetSpecName=冰霜
+ GetSpecKey=MAGE:FROST
+ 循环挂载=已挂载
+花咕朵: 职业=MAGE 专精=冰霜 循环已挂载
+信道: msgr_queue重置信道
+推荐位置: nil 上次施放: 0
+推荐: 0 
+可施放: 是 判定ID=nil 解析=nil
+池帧:0 队列:20 就绪:false
+APL状态: 冰霜法师
+花咕朵[状态] enabled=true protect=nil castRemain=nil castLock剩=-1000.0 dedup剩=0.0 gcdBase=nil
+花咕朵[状态] chanPos=nil display=nil chanID=nil lastCastID=nil
+花咕朵[状态] 无推荐(chanPos=nil)
+花咕朵[test] GCD剩=0.000 win=0.001 APL返回=31687(id=31687) 显示=nil
+花咕朵[CD] 推荐=无推荐(0)
+   转圈(GCD): 最近=0.00/0.00 剩余=0.00 | 当前探针=0.00/0.00 剩余=0.00
+   技能自身CD=0.00/0.00 剩余=0.00 (仅用于暗化) | 暗化=否
+花咕朵[HUD] 密度=极简(minimal) 自动适配=开 信息带可见=是 暂停=否
+   场景: 战斗=否 目标=有(可攻击=是 已死=否) 队伍=solo(1) 多目标=0 移动=否 危险=否 首领战=否
+   刷新=7 应用=2 跳过=0 布局=5 采样=1 临时提示=0 错误=0
+   活跃模块=2 [hud.band, hud.cast] 注册=5 Frame=1 文本区域=0 采样帧=停止 限额=3
+   接口: InCombatLockdown=有 组队人数=有 移动=有 多目标=有 生命=有 首领战=有
+花咕朵[HUD] 密度=极简(minimal) 自动适配=开 信息带可见=是 暂停=否
+   场景: 战斗=否 目标=有(可攻击=是 已死=否) 队伍=solo(1) 多目标=0 移动=否 危险=否 首领战=否
+   刷新=8 应用=2 跳过=0 布局=5 采样=2 临时提示=0 错误=0
+   活跃模块=2 [hud.band, hud.cast] 注册=5 Frame=1 文本区域=0 采样帧=停止 限额=3
+   接口: InCombatLockdown=有 组队人数=有 移动=有 多目标=有 生命=有 首领战=有
+花咕朵[施法条] 面板显示=是 alpha=1.00 施法条开关=开
+   设置: enabled=true showIcon=true hideHud=false hudFade=true 密度=minimal
+   读条: name=nil id=nil start=nil end=nil
+   引导: name=nil id=nil start=nil end=nil
+   轨道: 显示=是 宽=104.0 | 填充: 显示=否 有效宽=0.0 | 文本: 显示=否
+   提示: 非战斗渐隐(hudFade)开启且鼠标不在 HUD 上时整条 alpha=0, 施法条同样不可见(设计行为);
+         hideHud/关闭技能带时整条 HUD 不显示, 施法条一并隐藏; 战斗中或鼠标悬停时应可见
+花咕朵[驱散] 开关=关 专精=MAGE:FROST 治疗专精=否
+   本端驱散法术=无(本端未登记/未学会)
+   动作行=未注入 去重窗口=1.5s 已记账目标=0
+   当前选择=无(目标没有可驱散 debuff / 都在射程外 / 都刚处理过)
+  FAIL P0-03: 旧 HUD 宿主 HudModules 不再加载
+  FAIL P0-03: 5 个 TOC 均不再登记 HudModules(实际残留 5 个)
+  FAIL P0-05: 渐隐到 alpha 0 → EnableMouse(false), 隐形面板不再挡点击
+  FAIL P0-05: 状态机同步 mouse=false(透明度即命中态)
+  FAIL P0-05: 恢复可见 → EnableMouse(true) 重新命中(悬停/拖动照旧)
+花咕朵[导入] 设置已应用
+花咕朵[导入] 设置已应用
+  FAIL P0-05: 完全透明时鼠标命中关闭
+  FAIL P0-05: 透明期按光标几何判定 hover(mock 面板矩形内)
+  FAIL P0-05: 光标移回 → 淡入并恢复 EnableMouse(true)
+  FAIL P0-05: 光标离开 → 再次淡出到透明并让出点击
+花咕朵[导入] 设置已应用
+花咕朵[导入] 设置已应用
+花咕朵[导入] 设置已应用
+花咕朵[导入] 设置已应用
+花咕朵[导入] 设置已应用
+花咕朵: 战斗中无法改键位, 脱战后将自动应用 F8
+花咕朵: 战斗中无法改键位2, 脱战后将自动应用清除
+花咕朵: 战斗中无法改切换APL键位, 脱战后将自动应用清除
+花咕朵[导入] 设置已应用
+花咕朵: 战斗中无法改键位, 脱战后将自动应用 F8
+花咕朵: 战斗中无法改键位2, 脱战后将自动应用清除
+花咕朵: 战斗中无法改切换APL键位, 脱战后将自动应用清除
+花咕朵[导入] 设置已应用
+  FAIL P0-04: 导入串无法打开一键驱散(安全隔离)
+  FAIL P0-04: 被拒项提示去设置页手动开启
+  FAIL P0-01: 危险提示为条件维持型, 不再靠 1.2s 到期顺延
+  FAIL P0-01: 3000 拍持续危险无 Lua 报错: tools/ui_smoke.lua:2084: attempt to call a nil value (field 'tempAlpha')
+  FAIL P0-01: 危险期间临时队列稳定 1 条(实际峰值 0)
+  FAIL P0-02: scale=50 被拒, 存档缩放不变(不再出现 5700×2500 px)
+  FAIL P0-02: 越界缩放给出拒绝提示
+  FAIL P0-02: 面板尺寸仍在边界内(5700×2500 ≤ 420×220)
+  FAIL P0-02: 非数字/非布尔/非枚举值被拒(不写脏值进存档)
+  FAIL P0-02: 三类非法值各自给提示
+  FAIL P0-02: 位置越界被拒(x/y 不被丢到屏幕外)
+  FAIL P0-02: 位置越界提示区间
+  FAIL P0-02: 合法位置生效, 非法角名被拒(保持原角)
+  FAIL P0-02: 合法角名 hudCorner 可导入
+  FAIL P0-02: 高版本串整串拒绝(不猜着读)
+  FAIL P0-02: 版本不符给出提示
+  FAIL P0-02: 白名单外字段被拒并提示
+  FAIL P0-02: 导出串带版本字段 ver=
+  FAIL P0-02: 导出串补 hudCorner/x/y
+  FAIL P0-02: 导出串可解析出设置载荷
+  FAIL P0-02: applyDefaults 兜住旧存档超界值(scale≤3, 位置±4096)
+  FAIL P0-03: HudModules 未加载(不再建驱动帧/0.08s 空跑)
+  FAIL P0-05: 稳定透明时保持点击穿透
+  FAIL P0-05: 光标移回信息带 → 恢复可见与鼠标命中
+结果: 400 通过, 33 失败

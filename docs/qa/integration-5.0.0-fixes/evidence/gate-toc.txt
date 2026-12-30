@@ -1,0 +1,10 @@
+== 0) 多 TOC 校验 ==
+多 TOC 校验：HuaGuDuo.toc + 4 个 flavor TOC
+  运行文件总数：4997（Core/APL/UI/Data/Media/Libs）
+  TOC      Interface APL池     文件     版本
+  Vanilla  11509    vanilla  42     5.0.0
+  TBC      20506    tbc      49     5.0.0
+  Wrath    38002    titan    52     5.0.0
+  Mists    50504    mop      56     5.0.0
+  兜底       11509,20506,38002,50504 all      133    5.0.0
+  结果：通过（无缺失、无多余、无重复、共享段逐行一致）
