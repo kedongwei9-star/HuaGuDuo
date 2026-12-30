@@ -50,5 +50,24 @@
 ## 5. 升级与回滚
 
 - 升级：直接覆盖安装目录即可；旧存档（含经典旧世 `LianYunDB`）自动迁移，`showName/showBorder/alpha/hud/skin` 等废弃键幂等清理。
+- **升级到含数据审计修复的版本时（泰坦神圣牧师必读）**：单位宏行 ID 的分配顺序由"哈希序"改为固定顺序，
+  按行 ID 保存的治疗单位宏开关**不会丢，但含义可能变** —— 升级后请进 `/hgd` → 技能开关页复核该专精的行开关。
+  旧顺序本身每次登录都在变（两进程仅 13% 一致），**无法自动迁移**；完整说明见
+  `docs/qa/apl-data-audit-5.0.0.md` §3。
 - 回滚：使用 `rollback/HuaGuDuo-4.9.0-rollback.zip`（143 文件，sha256 `93bf2f49…30aee26`），
   或只关功能（`hudFade=false` / `dispelEnabled=false` / 删除四个 flavor TOC 只留兜底）。详见 `m5-rollback-drill.md` §5。
+
+## 6. 候选包（`integration/5.0.0-fixes`，**未发布**）
+
+> 本节记录的是**候选包**，不是已发布版本；正式包仍是 §1 的 `HuaGuDuo-5.0.0.zip`（5005 文件，未被替换）。
+
+| 项 | 值 |
+| --- | --- |
+| 来源 | `integration/5.0.0-fixes` = `ff58b02` + 数据审计修复（A1–A9）+ HUD P0 五项 |
+| R1 冻结文件 | 4 个已批准（A3/A7/A6），记录见 `docs/design/rfc-r1-frozen-apl-2026-12-30.md`；**批准 ≠ 已发布** |
+| 存档语义变化 | 仅 A8（神牧单位宏行 ID），迁移说明见 `docs/qa/apl-data-audit-5.0.0.md` §3 |
+| 候选包 | `HuaGuDuo-5.0.0.zip`：**5004 文件** / 原始 11 614 593 字节 / zip **8 724 140** 字节 / sha256 `2ecba45132db9b70d918f039ab8fcb234cb51161216ad09df4be6bf7e77044f5` |
+| 校验 | `python3 tools/package.py --verify` 通过（结构、逐文件哈希、音频一一对应） |
+| 门禁 | 12 组 rc=1，唯一失败项为 A3 意图内 11 拍（`MAGE:FROST 07..17`）；其余全组通过 |
+| 未做 | 四端真机冒烟；Node 静态 API（事实库缺失，跳过） |
+| 未发布声明 | 未合并 `main`、未打 tag、未推远端、未替换正式包、未对外发布 |
