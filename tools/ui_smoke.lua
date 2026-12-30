@@ -2498,6 +2498,23 @@ if S12 and SET11 and ui11 then
 	gdb12.hideInCombat = false
 	_G.HuaGuDuo.UI.applyHudVisibility()
 
+	-- 12.7b 用户可见帮助的页数必须与五页面板一致（P3：/hgd help 曾写「六页」）
+	do
+		local realPrint = print
+		local buf, has5, has6 = {}, false, false
+		print = function(msg)
+			msg = tostring(msg or "")
+			buf[#buf + 1] = msg
+			if msg:find("五页", 1, true) then has5 = true end
+			if msg:find("六页", 1, true) then has6 = true end
+		end
+		local okHelp, errHelp = pcall(slashFn, "help")
+		print = realPrint
+		ok(okHelp and has5 and not has6, "12.7b: /hgd help 页数为五页且无「六页」残句"
+			.. (has6 and "; 仍出现「六页」" or "") .. (has5 and "" or "; 未见「五页」")
+			.. (okHelp and "" or ("; 报错: " .. tostring(errHelp))))
+	end
+
 	-- 12.7 语音已移除：注册表/存档/搜索全部不再加载或命中
 	local goneK = {}
 	for _, e in ipairs(SET11.keys) do goneK[e.key] = true end
