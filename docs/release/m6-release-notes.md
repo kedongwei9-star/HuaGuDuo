@@ -85,6 +85,6 @@
 | --- | --- |
 | 基线 | `fix/version-isolation`（`dc6c070`）新建分支 `refactor/remove-voice`；未合并 main、未推送 |
 | 变更 | 整体删除音频播报：音频目录（约 4851 个文件）、索引表、播放器模块、播报键/命令/面板页（六页→五页） |
-| 候选包 | `HuaGuDuo-5.0.0-candidate.zip`：**150 文件** / 原始 3 981 031 字节 / zip **1 085 456** 字节 / sha256 `30cc95e5cfa274c51e04d2514bf11edb0d7362e9a6b5ac7042074a386fcf4fac` |
+| 候选包 | `HuaGuDuo-5.0.0-candidate.zip`：**150 文件** / 原始 3 980 955 字节 / zip **1 085 431** 字节 / sha256 `fa9a85f7516edda1b74f57abb80a124f0f440764b89279440bce269a055dfa9a` |
 | 体积对照 | zip 8.76 MB → **1.04 MB**（−88%）；包内音频文件与播报模块均为 0 |
 | 校验 | `python3 tools/package.py --verify` 通过；`tools/check_audio_removed.py` 正向 + 5 条负向对照全过 |

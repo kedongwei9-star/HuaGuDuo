@@ -166,6 +166,8 @@ Vanilla 为 diff=24 且与基线完全一致 —— 不是 diff=0，原因见 §
 | Vanilla 逐拍 diff | `tools/apl_ticks.lua` 输出 `diff行=N`（gates 第 5/6 组） | 本表 §2/§5/§6.3 |
 | 包体文件数/哈希 | `tools/package.py --out dist --label candidate` + `--verify` | 本表 §5 |
 | Node 静态 API | `tools/api_static_check.js` 退出码 3 = `N/A-未构建` | 本表 §6.4 |
+| 关键字残留 | `tools/check_audio_removed.py`（英文 6 词 + 中文 4 词；运行期 0 命中，文档例外登记） | 本表 §6.7、报告 §12 |
+| 包内文本关键字 | `tools/package.py --verify`（包内复算必须 0） | 本表 §5 |
 
 - 以上四类数字都由 `tools/ui_smoke.lua` §13.6 在运行时**从仓库实测值反查文档**：
   TOC 行数由 TOC 文件现算、包体总数由「唯一 `.lua` + `Media/*.tga` + 5 TOC + 2 合规物」现算、
