@@ -1070,14 +1070,26 @@ local function buildPage6(pg)
 	cy = addInfo(6, card, cy, "版本", versionText, "诊断", "banben version")
 	y = endCard(card, cy, y)
 	card, cy = beginCard(pg, y, "恢复与兼容")
+	cy = addInfo(6, card, cy, "恢复范围", function()
+		return string.format("新面板：全部可见设置 %d 键 + 置顶；经典面板：%d 键（口径不同）",
+			#newResetKeys(), classicResetCount())
+	end, "恢复", "huifufanwei scope reset")
 	cy = addActionButton(6, card, cy, "重置本页", "只重置『高级与诊断』这一页的注册表键，不动其它页", function()
 		S6.resetPage(6)
 	end, 130)
-	cy = addActionButton(6, card, cy, "恢复全部默认", "二次确认后重置全部设置键（含置顶恢复默认）", function()
-		S6.showDialog("恢复全部默认", "会把全部设置键恢复默认并即时生效（置顶项也恢复默认）。\n此操作不可撤销。", {
-			ok = "确认恢复", onOK = function() S6.resetAll() end,
-		})
-	end, 150)
+	cy = addActionButton(6, card, cy, "恢复全部默认",
+		string.format("二次确认后重置全部可见设置（%d 键）并恢复默认置顶；经典面板的恢复默认只重置 %d 个用户设置键，两者口径不同",
+			#newResetKeys(), classicResetCount()), function()
+			local n = #newResetKeys()
+			local cn = classicResetCount()
+			S6.showDialog("恢复全部默认", string.format(
+				"会把全部可见设置（%d 键）恢复默认并即时生效，置顶项也恢复默认。\n"
+				.. "范围：用户设置 + 治疗阈值/调试日志/性能档等面板可见项。\n"
+				.. "经典面板的“恢复默认设置”只重置 %d 个用户设置键，不含上述内部可见项。\n"
+				.. "此操作不可撤销。", n, cn), {
+				ok = "确认恢复", onOK = function() S6.resetAll() end,
+			})
+		end, 150)
 	cy = addAction(6, card, cy, "classic", "恢复与兼容", "经典设置入口（旧面板保留一版）", "旧四页签面板：APL 选择/爆发策略/治疗逐技能开关/键位捕捉都在那里", "jingdian classic jd", 150)
 	y = endCard(card, cy, y)
 	card, cy = beginCard(pg, y, "关于")
@@ -1473,6 +1485,28 @@ end
 -- ============================================================
 -- §10 重置（分区/全量）
 -- ============================================================
+--[P3-03: 新面板"恢复全部默认"= 全部可见设置(有 spage 且未显式 reset=false);
+-- 经典面板"恢复默认设置"= 注册表 reset 标记的 30 个用户设置键. 两者口径不同,
+-- 这里各算一份, 用于按钮/确认框文案与冒烟断言, 不改变任何一方的重置行为]
+local function newResetKeys()
+	local out = {}
+	for _, e in ipairs(SETTINGS.keys) do
+		if ((e.spage ~= nil and e.reset ~= false) or e.group == "setting") and e.group ~= "legacy" then
+			out[#out + 1] = e
+		end
+	end
+	return out
+end
+local function classicResetCount()
+	local n = 0
+	for _, e in ipairs(SETTINGS.keys) do if e.reset then n = n + 1 end end
+	return n
+end
+function S6.resetScope()
+	local keys = {}
+	for _, e in ipairs(newResetKeys()) do keys[#keys + 1] = e.key end
+	return { keys = keys, count = #keys, classicCount = classicResetCount(), pins = true }
+end
 local function resetEntry(e)
 	local d = gdb()
 	if e.kind == "map" then d[e.key] = {}
@@ -1547,15 +1581,11 @@ function S6.resetAll()
 		seen[key] = true
 		done[#done + 1] = key
 	end
-	for _, e in ipairs(SETTINGS.keys) do
-		--[F4: 之前只覆盖 setting 组, 漏了面板上可见的 targetMode/5 个 healThreshold/
-		-- debugPower/debugMT/useDirectDispatch. 口径改为"有页号且未显式 reset=false"的逐键清单,
-		-- 与重置本页共用同一份注册表]
-		local visible = (e.spage ~= nil and e.reset ~= false) or e.group == "setting"
-		if visible and e.group ~= "legacy" then
-			resetEntry(e)
-			take(e.key)
-		end
+	--[F4: 口径是"有页号且未显式 reset=false"的逐键清单(见 newResetKeys),
+	-- 与重置本页/范围文案共用同一份注册表]
+	for _, e in ipairs(newResetKeys()) do
+		resetEntry(e)
+		take(e.key)
 	end
 	gdb().ui = gdb().ui or {}
 	gdb().ui.pinned = nil

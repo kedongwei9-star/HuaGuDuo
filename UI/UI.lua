@@ -3635,7 +3635,11 @@ UI.dispelHint = dispelHint
 y = y - 32
 local resetBtn = makeFlatButton(pageShow, "恢复默认设置", 180, 24)
 resetBtn:SetPoint("LEFT", pageShow, "TOPLEFT", COL1, y)
-makeTip(resetBtn, "把设置注册表里所有用户设置键(含主面板大小/两侧槽/冷却/渐隐/信息密度/朗读/驱散/键位/自动种族饰品药水/禁用AOE/贴角/信息带位置)恢复默认并即时生效")
+do
+local _rn = 0
+for _, e in ipairs(SETTINGS.keys) do if e.reset then _rn = _rn + 1 end end
+makeTip(resetBtn, string.format("把设置注册表里 %d 个用户设置键(含主面板大小/两侧槽/冷却/渐隐/信息密度/朗读/驱散/键位/自动种族饰品药水/禁用AOE/贴角/信息带位置)恢复默认并即时生效；新面板“恢复全部默认”的“全部可见设置”还包含治疗阈值/调试日志/性能档等内部可见项，两个面板口径不同", _rn))
+end
 --[2026-12-30 总览修复: 恢复默认改为遍历 SETTINGS.keys(与 /hgd export 同一键集),
 -- 不再手抄一份"恢复默认清单" —— 原清单漏了 enabled/autoRacial/autoTrinket/autoPotion/
 -- disableAOE/hudCorner/x/y 共 8 个键, 出现"能导出却不能恢复默认"]

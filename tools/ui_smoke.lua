@@ -322,6 +322,14 @@ function T.setup()
 
 	UnitExists = function(u) return u == "player" or u == "target" end
 	UnitIsDead = function() return false end
+	--[P3-04: /hgd data 的诊断路径会经治疗核心调用这两个 API; 缺桩会让命令静默失败.
+	-- 委托 _G.UnitIsDead: 既支持本用例后续"目标死亡"覆写, 又保证常规路径返回 false]
+	UnitIsDeadOrGhost = function(u)
+		local f = _G.UnitIsDead
+		if type(f) == "function" then return f(u) and true or false end
+		return false
+	end
+	UnitIsConnected = function() return true end
 	UnitAffectingCombat = function() return false end
 	IsMounted = function() return false end
 	IsFlying = function() return false end
@@ -588,7 +596,7 @@ for name, fn in pairs(SlashCmdList or {}) do
 	if type(fn) == "function" and not seen[fn] then
 		seen[fn] = true
 		slashFn = slashFn or fn
-		for _, sub in ipairs({ "", "diag", "status", "test", "cd", "hudstats", "perf", "cast", "dispel" }) do
+		for _, sub in ipairs({ "", "diag", "status", "test", "cd", "hudstats", "perf", "cast", "dispel", "data" }) do
 			local okc, e = pcall(fn, sub)
 			if not okc then err("斜杠命令 " .. tostring(name) .. " [" .. sub .. "] 报错: " .. tostring(e)) end
 			cmds = cmds + 1
@@ -596,6 +604,25 @@ for name, fn in pairs(SlashCmdList or {}) do
 	end
 end
 ok(cmds > 0, string.format("斜杠命令执行 %d 次(含空参数=打开面板)", cmds))
+
+--[P3-04: /hgd data 必须真正进门禁: 旧桩缺 UnitIsDeadOrGhost, 命令内部报错被 pcall 吞掉.
+-- 这里捕获输出, 断言"无报错 + 有诊断正文", 而不是只看 pcall 成功]
+do
+	local realPrintD = print
+	local outD = {}
+	print = function(...)
+		local t = {}
+		for i = 1, select("#", ...) do t[i] = tostring(select(i, ...)) end
+		outD[#outD + 1] = table.concat(t, " ")
+	end
+	local okD, errD
+	if slashFn then okD, errD = pcall(slashFn, "data") end
+	print = realPrintD
+	ok(okD == true, "/hgd data 执行无报错" .. (okD and "" or (": " .. tostring(errD))))
+	local txtD = table.concat(outD, "\n")
+	ok(#txtD >= 20 and not txtD:find("报错", 1, true),
+		"/hgd data 有诊断正文且无错误输出(实际 " .. tostring(#txtD) .. " 字节)")
+end
 
 -- ============================================================
 -- §5 关键控件与模块存在性
@@ -2799,6 +2826,60 @@ if S12 and SET11 and ui11 then
 	S12.toggleVoiceMenu()
 	S12.close()
 	ok(S12.voiceMenuOpen() == false, "12.13: 关闭面板强制收起语音下拉")
+
+	-- 12.14 P3-01: 文档/UI 文案与音色索引实际名称一致(女声明亮, 不是"女声清亮")
+	ok(V12 and V12.voiceLabel and V12.voiceLabel.female_bright == "女声明亮",
+		"12.14: 运行期 female_bright 标签为「女声明亮」")
+	local labelDocs = { "README.md", "THIRD_PARTY_NOTICES.md", "docs/qa/voice-packs.md",
+		"docs/qa/SETTINGS-6PAGE-REPORT.md" }
+	local labelOk, labelBad = true, nil
+	for _, f in ipairs(labelDocs) do
+		local fh = io.open(here .. "/" .. f, "r")
+		if fh then
+			local body = fh:read("*a") or ""
+			fh:close()
+			if body:find("女声清亮", 1, true) then
+				labelOk, labelBad = false, f .. " 仍含「女声清亮」"
+			end
+			if (f:find("voice-packs", 1, true) or f:find("REPORT", 1, true))
+				and not body:find("女声明亮", 1, true) then
+				labelOk, labelBad = false, f .. " 缺「女声明亮」"
+			end
+		end
+	end
+	ok(labelOk, "12.14: 文档音色标签与索引一致" .. (labelBad and ("（" .. labelBad .. "）") or ""))
+
+	-- 12.15 P3-03: 两个面板重置范围口径可见且差异明确(不改经典行为)
+	local scope12 = S12.resetScope()
+	ok(scope12.count == 39 and scope12.classicCount == 30 and scope12.pins == true,
+		string.format("12.15: 重置范围 新面板 %d 键+置顶 / 经典 %d 键",
+			scope12.count, scope12.classicCount))
+	local cset12 = {}
+	for _, e in ipairs(SET11.keys) do if e.reset then cset12[e.key] = true end end
+	local diff12 = {}
+	for _, k in ipairs(scope12.keys) do if not cset12[k] then diff12[#diff12 + 1] = k end end
+	table.sort(diff12)
+	local wantDiff12 = { "debugMT", "debugPower", "healThreshold_flash", "healThreshold_penance",
+		"healThreshold_pom", "healThreshold_shield", "healThreshold_tank", "targetMode", "useDirectDispatch" }
+	table.sort(wantDiff12)
+	local diffSame12 = (#diff12 == #wantDiff12)
+	if diffSame12 then
+		for i = 1, #wantDiff12 do if diff12[i] ~= wantDiff12[i] then diffSame12 = false end end
+	end
+	ok(diffSame12, "12.15: 差异恰为 9 个可见键(治疗阈值/调试/直投/推荐模式)")
+	ok(S12.state().pins == 10, "12.15: 重置范围文案不影响置顶默认值")
+
+	-- 12.16 P3-02: UI/UI.lua 保持仓库基准 CRLF(.gitattributes: * -text, 不做转换)
+	do
+		local fh = io.open(here .. "/UI/UI.lua", "rb")
+		local body = fh and fh:read("*a") or ""
+		if fh then fh:close() end
+		local crlf, lf = 0, 0
+		for _ in body:gmatch("\r\n") do crlf = crlf + 1 end
+		for _ in body:gmatch("\n") do lf = lf + 1 end
+		ok(crlf > 6000 and crlf == lf,
+			string.format("12.16: UI/UI.lua 维持 CRLF(%d 行, 裸 LF %d)", crlf, lf - crlf))
+	end
 end
 
 print(string.format("结果: %d 通过, %d 失败", pass, fail))
