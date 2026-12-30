@@ -2694,8 +2694,10 @@ if S12 and SET11 and ui11 then
 	end
 	ok(defOk13, "13.5: 三项默认值未改(autoRacial/autoPotion 默认开, dispelEnabled 默认关)")
 
-	-- 13.6 A06: 兼容矩阵必须是实测读数(含审计稿口径与 Vanilla diff=24 的逐拍说明);
-	--      旧稿数字必须清除。包内无 docs/ 时显式跳过(与 12.14 同口径)。
+	-- 13.6 A06: 兼容矩阵的读数必须"文档值 == 仓库实测值"(单一事实源)。
+	--   不再写死文档里的数字来"证明没改": 这里现算 TOC 行数 / 包体文件数 / 逐拍证据,
+	--   再要求文档与实测相等; 文档写错(如 133 写成 134、diff 方向写反)直接 FAIL。
+	--   包内无 docs/ 时显式跳过(与 12.14 同口径)。
 	do
 		local fh13 = io.open(here .. "/docs/release/compatibility-matrix.md", "r")
 		if not fh13 then
@@ -2703,30 +2705,159 @@ if S12 and SET11 and ui11 then
 		else
 			local body13 = fh13:read("*a") or ""
 			fh13:close()
-			local need13 = {
-				{ "41 | 48 | 51 | 55 | 132", "审计稿文件数" },
-				{ "42 | 49 | 52 | 56 | 134", "版本隔离轮文件数" },
-				{ "40 | 47 | 50 | 54 | 131", "本轮实测文件数(删语音两行)" },
-				{ "513 | 512 | 512 | 512 | 512", "本轮 UI 冒烟计数" },
-				{ "573 | 573 | 573 | 574 | 573", "审计稿 UI 冒烟" },
-				{ "diff=24", "Vanilla 逐拍差异" },
-				{ "10181", "FROST 07-17 旧拍" },
-				{ "12472", "FROST 07-17 新拍" },
-				{ "不是 diff=0", "差异说明" },
-				{ "N/A-未构建", "事实库缺席结论" },
-			}
-			local miss13 = {}
-			for _, it in ipairs(need13) do
-				if not body13:find(it[1], 1, true) then miss13[#miss13 + 1] = it[2] end
+			fh13 = nil
+			-- (1) 现算: 各 TOC 的 .lua 行数 / 唯一 .lua 数 / Media 贴图数
+			local tocs13 = { "HuaGuDuo_Vanilla.toc", "HuaGuDuo_TBC.toc", "HuaGuDuo_Wrath.toc",
+				"HuaGuDuo_Mists.toc", "HuaGuDuo.toc" }
+			local cnt13, seen13, uniq13, tga13 = {}, {}, 0, 0
+			local readOk13 = true
+			for _, rel in ipairs(tocs13) do
+				local f = io.open(here .. "/" .. rel, "r")
+				if not f then readOk13 = false break end
+				local n = 0
+				for line in f:lines() do
+					line = line:gsub("\r$", "")
+					if line ~= "" and line:sub(1, 1) ~= "#" then
+						local low = line:lower()
+						if low:match("%.lua$") then
+							n = n + 1
+							if not seen13[low] then seen13[low] = true uniq13 = uniq13 + 1 end
+						end
+					end
+				end
+				f:close()
+				cnt13[rel] = n
 			end
-			ok(#miss13 == 0, "13.6: 兼容矩阵含实测读数与 diff=24 逐拍说明"
-				.. (#miss13 > 0 and ("；缺: " .. table.concat(miss13, ",")) or ""))
-			local old13 = {}
-			for _, it in ipairs({ "363 / 0", "43 | 50 | 53 | 57", "366 / 0" }) do
-				if body13:find(it, 1, true) then old13[#old13 + 1] = it end
+			-- Media 贴图不在 TOC 里登记(运行期按路径加载), 只能数目录
+			if io.popen then
+				local ph = io.popen('ls "' .. here .. '/Media" 2>/dev/null')
+				if ph then
+					for name in ph:lines() do
+						if name:lower():match("%.tga$") then tga13 = tga13 + 1 end
+					end
+					ph:close()
+				end
 			end
-			ok(#old13 == 0, "13.6b: 旧稿读数已清除"
-				.. (#old13 > 0 and ("；残留: " .. table.concat(old13, ",")) or ""))
+			ok(readOk13 and uniq13 > 0 and tga13 > 0, "13.6: 能现算 TOC/素材读数(唯一 .lua "
+				.. uniq13 .. " / Media 贴图 " .. tga13 .. ")")
+			local row13 = string.format("%d | %d | %d | %d | %d",
+				cnt13["HuaGuDuo_Vanilla.toc"] or -1, cnt13["HuaGuDuo_TBC.toc"] or -1,
+				cnt13["HuaGuDuo_Wrath.toc"] or -1, cnt13["HuaGuDuo_Mists.toc"] or -1,
+				cnt13["HuaGuDuo.toc"] or -1)
+			-- (2) 文档「本轮实测」行必须等于现算值
+			local rowHit13, rowLines13 = false, 0
+			for line in body13:gmatch("[^\n]+") do
+				if line:find("| " .. row13 .. " |", 1, true) then
+					rowLines13 = rowLines13 + 1
+					if line:find("本轮实测", 1, true) then rowHit13 = true end
+				end
+			end
+			ok(rowHit13 and rowLines13 >= 2,
+				"13.6a: 矩阵「本轮实测」行 == 现算 TOC 行数(" .. row13 .. "), 命中 "
+				.. rowLines13 .. " 处")
+			-- (3) §1 表逐 flavor 的最后一列同样要等于现算值
+			local head13 = { "| Vanilla 经典旧世", "| TBC 燃烧远征", "| Wrath 巫妖王 / 泰坦",
+				"| Mists 熊猫人", "| （兜底）" }
+			local bad13 = {}
+			for i, pre in ipairs(head13) do
+				local got
+				for line in body13:gmatch("[^\n]+") do
+					if line:sub(1, #pre) == pre then
+						for num in line:gmatch("(%d+)") do got = tonumber(num) end
+					end
+				end
+				local want = cnt13[tocs13[i]]
+				if got ~= want then
+					bad13[#bad13 + 1] = pre:sub(3) .. "(" .. tostring(got) .. "≠" .. tostring(want) .. ")"
+				end
+			end
+			ok(#bad13 == 0, "13.6b: §1 表各 flavor 的 .lua 列 == 现算值"
+				.. (#bad13 > 0 and ("; 不符: " .. table.concat(bad13, ",")) or ""))
+			-- (4) 包体文件数 = 唯一 .lua + Media 贴图 + 5 TOC + 2 合规物
+			local pkg13 = uniq13 + tga13 + 5 + 2
+			ok(body13:find("**" .. pkg13 .. " 文件**", 1, true) ~= nil,
+				"13.6c: 包体文件数 == 现算值(" .. pkg13 .. " = " .. uniq13 .. " lua + "
+				.. tga13 .. " tga + 5 TOC + 2 合规物)")
+			-- (5) Vanilla 逐拍: diff 行数与技能 ID 方向必须等于证据文件现算值
+			local fe13 = io.open(here
+				.. "/docs/qa/integration-5.0.0-fixes/evidence-rerun/vanilla-frost-11beats.diff", "r")
+			if not fe13 then
+				ok(true, "13.6d: 逐拍证据缺失(包内无 docs), 跳过")
+			else
+				local curIds, baseIds, nCur, nBase = {}, {}, 0, 0
+				for line in fe13:lines() do
+					line = line:gsub("\r$", "")
+					local side, _tick, id = line:match("^([<>])%s+@TICK MAGE:FROST (%d+) (%d+)$")
+					if side then
+						if side == "<" then nCur = nCur + 1 curIds[id] = true
+						else nBase = nBase + 1 baseIds[id] = true end
+					end
+				end
+				fe13:close()
+				local function oneId13(t)
+					local only, c = nil, 0
+					for k in pairs(t) do only = k c = c + 1 end
+					return c == 1 and only or nil
+				end
+				local idCur13, idBase13 = oneId13(curIds), oneId13(baseIds)
+				local diffN13 = 2 + nCur + nBase
+				ok(idCur13 and idBase13 and body13:find("diff=" .. diffN13, 1, true) ~= nil,
+					"13.6d: 矩阵 diff 行数 == 证据现算(" .. diffN13 .. " = 2 + " .. nCur
+					.. " + " .. nBase .. ")")
+				ok(idCur13 ~= nil and idBase13 ~= nil
+					and body13:find("当前 = `" .. tostring(idCur13) .. "`", 1, true) ~= nil
+					and body13:find("基线（M3）= `" .. tostring(idBase13) .. "`", 1, true) ~= nil,
+					"13.6e: 逐拍方向正确(当前=" .. tostring(idCur13) .. " / 基线="
+					.. tostring(idBase13) .. "; 证据 `<`=当前, `>`=基线)")
+				ok(body13:find("`<` 侧=**当前**", 1, true) ~= nil
+					and body13:find("`>` 侧=**基线**", 1, true) ~= nil,
+					"13.6f: 矩阵写明证据 diff 的方向(`<`=当前, `>`=基线)")
+			end
+			-- (6) 已知旧错值不得残留
+			local stale13 = {}
+			for _, it in ipairs({ "| 56 | 134 |", "363 / 0", "43 | 50 | 53 | 57", "366 / 0",
+				"基线推荐 `10181`" }) do
+				if body13:find(it, 1, true) then stale13[#stale13 + 1] = it end
+			end
+			ok(#stale13 == 0, "13.6g: 旧稿错值已清除"
+				.. (#stale13 > 0 and ("; 残留: " .. table.concat(stale13, ",")) or ""))
+			ok(body13:find("N/A-未构建", 1, true) ~= nil
+				and body13:find("不是 diff=0", 1, true) ~= nil,
+				"13.6h: 矩阵保留 N/A-未构建 与「不是 diff=0」的结论")
+		end
+	end
+
+	-- 13.7 A04 P2: caps 必须按「当前 flavor」判定, 不能因为任何一端有表就恒 true
+	do
+		local C13 = _G.HuaGuDuo.Compat
+		local curFl = (C13 and C13.Flavor) or "UNKNOWN"
+		local probe = { key = "capsProbe", caps = { "Dispel" } }
+		local mx = (C13 and C13.DispelMatrix and C13.DispelMatrix()) or {}
+		local curHas = type(mx[curFl]) == "table" and next(mx[curFl]) ~= nil
+		local otherHas = false
+		for f, t in pairs(mx) do
+			if f ~= curFl and type(t) == "table" and next(t) ~= nil then otherHas = true end
+		end
+		local okProbe, whyProbe = SET11.applicable(probe)
+		ok(okProbe == curHas, "13.7: 只带 {caps=Dispel} 的条目按当前 flavor(" .. curFl .. ")判定"
+			.. (okProbe and "=可用" or ("=置灰(" .. tostring(whyProbe) .. ")")))
+		local dispelE
+		for _, e in ipairs(SET11.keys) do if e.key == "dispelEnabled" then dispelE = e end end
+		ok(dispelE and type(dispelE.flavors) == "table" and #dispelE.flavors == 3,
+			"13.7b: dispelEnabled 仍保留 flavors(3 端)作为第一道门")
+		if C13 and type(C13.DispelMatrix) == "function" and otherHas then
+			local orig = C13.DispelMatrix
+			local empt = {}
+			for f, t in pairs(mx) do if f ~= curFl then empt[f] = t end end
+			C13.DispelMatrix = function() return empt end
+			local okEmpty = SET11.applicable(probe)
+			C13.DispelMatrix = orig
+			local okBack = SET11.applicable(probe)
+			ok(okEmpty == false, "13.8 负向: 当前 flavor 表为空(模拟经典旧世)时必须置灰,"
+				.. " 不能因其它端有表而放行(旧实现恒 true)")
+			ok(okBack == curHas, "13.8b: 恢复矩阵后判定回到当前 flavor 实测值")
+		else
+			ok(false, "13.8: 无法构造负向对照(缺 Compat.DispelMatrix 或矩阵只有本端有表)")
 		end
 	end
 end
