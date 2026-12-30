@@ -24,15 +24,18 @@
 | 4 | 冰法 11 拍逐行核对 | **通过**：`MAGE:FROST 07..17` 全部 `12472 → 10181`，其余 0 行变化（详见 §4.1） |
 | 5 | 定量回归（1998/2997/26/8/30·34·27·20/3000×4） | **通过**，全部实测达标，明细见 §5 |
 | 6 | HUD 五项 P0 负向对照 | **通过**，五项在旧代码上全部可复现（§6）；**其中一项断言在负向对照下是"空转通过"，另记缺陷单 D-2** |
-| 7 | 冻结项（A3/A7）行为变化已冻结记录 | **通过（记录）**，但**R1 双签范围应扩大到 4 个文件**（§7，缺陷单 D-1） |
-| 8 | A8 行 ID 对老存档的影响已量化 | **通过（记录）**，影响面比原报告描述更大：**270/276 行 ID 含义变化**（§8） |
-| 9 | 真机四端冒烟 | **未测**（无游戏客户端），不计通过 |
+| 7 | 冻结项（A3/A7/A6）行为变化已冻结记录 + 已获批准 | **通过**：R1 范围按 D-1 修正为 **4 个文件**，用户 2026-12-30 批准，质检技术复核签字见 `docs/design/rfc-r1-frozen-apl-2026-12-30.md`（§7 / §13） |
+| 8 | A8 行 ID 对老存档的影响已量化并写入发布/审计文档 | **通过**：**270/276 行 ID 含义变化**（§8）；迁移说明已落 `docs/qa/apl-data-audit-5.0.0.md` §3 与 `docs/release/m6-release-notes.md` §5/§6（§13） |
+| 9 | 候选包可交付（打包 + 复算） | **通过**：5004 文件 / zip 8 724 140 字节 / sha256 `2ecba451…44f5`；`package.py --verify` 通过（§13） |
+| 10 | 真机四端冒烟 | **未测**（无游戏客户端），不计通过 |
 
-**放行条件（三条，缺一不可）**
+**放行条件（三条）与当前状态**
 
-1. `contracts` §9 R1 冻结文件共 **4 个**（`APL/{titan,vanilla}/APL_FrostMage.lua`、`APL/titan/APL_BMHunter.lua`、`APL/titan/APL_RetPaladin.lua`）需 RFC + 双签，之后才允许进 `main`。
-2. 发布说明必须写明 A8 行 ID 语义变化与"治疗单位宏需重设"（无自动迁移）。
-3. 真机冒烟（四端加载/切专精/木桩/旧存档迁移）执行完毕前，不得对外发版。
+| # | 条件 | 状态 |
+| --- | --- | --- |
+| 1 | R1 四个冻结文件需 RFC + 双签 | **已满足**（`docs/design/rfc-r1-frozen-apl-2026-12-30.md`：用户批准 + 质检签字）；`main` 仍未合并 |
+| 2 | 发布说明必须写明 A8 迁移、且"不丢配置但含义可能变" | **已满足**（`m6-release-notes.md` §5/§6、`apl-data-audit-5.0.0.md` §3） |
+| 3 | 真机冒烟执行完毕前不得对外发版 | **未满足**（本轮仍未进游戏）→ 仍**不得发版** |
 
 ---
 
@@ -275,13 +278,14 @@ $ diff out-int/new-vanilla.txt <M3 基线 new-vanilla.txt>
 
 | 编号 | 级别 | 内容 | 建议 |
 | --- | --- | --- | --- |
-| D-1 | **高（流程）** | R1 冻结文件实际被改 4 个，数据分支报告只标了 A3/A7 两个（漏 BMHunter、RetPaladin 的 A6 改动） | RFC 双签清单补齐 4 文件；报告 §4 表格补两行；不阻断集成，阻断合 main |
-| D-2 | 中（测试质量） | 负向对照下 `P0-01 alpha 稳定` 断言**空转通过**：老代码无 `tempAlpha()` → `pcall` 抛错中断循环 → `minA/maxA` 停在哨兵 2 / −1，`minA≥0.999 and maxA≤1.001` 恒真。开发报告里那句"实测 0.667~1.000"**不能从该 bundle 原样复现**（同命令只会打印 nil 报错那条） | 断言改用"按帧文本取 `_alpha`"的回退口径（本轮质检插桩即用此法，可照抄）；或显式断言"采样数 ≥ 一次" |
-| D-3 | 中（可维护性） | `gates.sh` 永远 rc=1（A3 意图内 11 拍），后续任何新回归都会被这 24 行 diff 噪声掩盖 | 把 `MAGE:FROST 07..17` 登记为"意图内基线偏移"白名单并重建 vanilla 基线，让门禁回到 rc=0 |
-| D-4 | 中（发布） | A8 行 ID 语义变化无迁移、无用户告知 | 发布说明 + （可选）设置页重置入口 |
-| D-5 | 低（测试质量） | 数据分支/ HUD 分支报告里的部分读数需"带新 runner"才复现（`HGD_NO_CLEU` / `HGD_NO_TALENT_API` / `HGD_TICKS` 旋钮由 `200ecb2` 引入，直接用旧 `tools/apl_ticks.lua` 跑基线会"全绿假象"） | 交接包内固定带 runner，或在报告里写明"须拷新 runner 到基线" |
+| D-1 | **高（流程）** | R1 冻结文件实际被改 4 个，数据分支报告只标了 A3/A7 两个（漏 BMHunter、RetPaladin 的 A6 改动） | **已关闭**：用户 2026-12-30 按 D-1 口径批准 4 文件，RFC 记录 `docs/design/rfc-r1-frozen-apl-2026-12-30.md`（含质检签字与"批准≠已发布"） |
+| D-2 | 中（测试质量） | 负向对照下 `P0-01 alpha 稳定` 断言**空转通过**：老代码无 `tempAlpha()` → `pcall` 抛错中断循环 → `minA/maxA` 停在哨兵 2 / −1，`minA≥0.999 and maxA≤1.001` 恒真。开发报告里那句"实测 0.667~1.000"**不能从该 bundle 原样复现**（同命令只会打印 nil 报错那条） | **未关闭**（属 HUD 分支测试债，本轮不改产品/测试代码）：断言改用"按帧文本取 `_alpha`"的回退口径（质检插桩已证可行）；或显式断言"采样数 ≥ 一次" |
+| D-3 | 中（可维护性） | `gates.sh` 永远 rc=1（A3 意图内 11 拍），后续任何新回归都会被这 24 行 diff 噪声掩盖 | **未关闭**：把 `MAGE:FROST 07..17` 登记为"意图内基线偏移"白名单并重建 vanilla 基线，让门禁回到 rc=0 |
+| D-4 | 中（发布） | A8 行 ID 语义变化无迁移、无用户告知 | **已关闭（文档侧）**：`docs/qa/apl-data-audit-5.0.0.md` §3 + `docs/release/m6-release-notes.md` §5/§6 已写"不丢配置但含义可能变、无法自动迁移、升级后复核"；可选"设置页重置入口"仍属产品决策 |
+| D-5 | 低（测试质量） | 数据分支/ HUD 分支报告里的部分读数需"带新 runner"才复现（`HGD_NO_CLEU` / `HGD_NO_TALENT_API` / `HGD_TICKS` 旋钮由 `200ecb2` 引入，直接用旧 `tools/apl_ticks.lua` 跑基线会"全绿假象"） | **未关闭**：交接包内固定带 runner，或在报告里写明"须拷新 runner 到基线" |
 
-**打回意见**：无"必须返工才能合入集成分支"的项。D-1（R1 范围）、D-4（发布告知）是**合 main / 发版前**的硬门槛；D-2、D-3、D-5 是测试与门禁的长期债。
+**打回意见**：无"必须返工才能合入集成分支"的项。D-1、D-4 已关闭；D-2、D-3、D-5 是测试与门禁的长期债；
+**真机冒烟未做 → 仍不得发版、不得合 `main`**。
 
 ---
 
@@ -301,18 +305,31 @@ $ diff out-int/new-vanilla.txt <M3 基线 new-vanilla.txt>
 ## 11. 交付物与校验
 
 ```
-docs/qa/integration-5.0.0-fixes/
+交付目录（工作区 docs/qa/integration-5.0.0-fixes/ 与 /home/trae/huaguduo-integration-5.0.0-fixes/）
 ├── QA-REPORT-integration-5.0.0-fixes.md     本报告
 ├── huaguduo-integration-5.0.0-fixes.bundle  集成分支 + 两修复分支 + main + 8 tag
-├── SHA256SUMS.txt                           逐文件 SHA256
-└── evidence/                                32 个原始读数（12 组门禁、逐拍、负向对照、A8 双进程 dump）
+├── HuaGuDuo-5.0.0.zip                       候选包（**未发布**，与正式包不同 SHA）
+├── SHA256SUMS.txt                           逐文件 SHA256（含分支 HEAD 与各提交 SHA）
+├── evidence/                                首次复验 32 份原始读数（12 组门禁、逐拍、负向对照、A8 双进程 dump）
+└── evidence-rerun/                          收口复跑读数（门禁 12 组、1998 拍、11 拍 diff、候选包清单）
+
+仓库内（集成分支）：仅 `QA-REPORT-*.md` + `evidence/` + `evidence-rerun/`；
+zip 与 bundle 为 8 MB 级二进制，只放交付目录，不进 git 树。
 ```
+
+仓库内新增文档（随集成分支提交）：
+
+| 文件 | 作用 |
+| --- | --- |
+| `docs/design/rfc-r1-frozen-apl-2026-12-30.md` | R1 四文件批准记录（含用户批准、质检签字、"批准≠已发布"） |
+| `docs/qa/apl-data-audit-5.0.0.md` | A1–A9 审计记录 + A8 存档迁移说明 |
+| `docs/release/m6-release-notes.md` | §5 升级告知（A8）+ §6 候选包段落（未发布） |
 
 分支 ref（bundle 内）：
 
 | ref | 指向 |
 | --- | --- |
-| `refs/heads/integration/5.0.0-fixes` | 合并结果 `2e5ed1b` + 1 个 `docs(qa)` 提交（HEAD，SHA 见同目录 `SHA256SUMS.txt` 末行；**代码内容等同 `2e5ed1b`**） |
+| `refs/heads/integration/5.0.0-fixes` | 合并结果 `2e5ed1b` + 2 个文档提交（`docs(qa)` 质检报告、`docs(rfc/qa/release)` 批准记录与 A8 说明；HEAD，SHA 见同目录 `SHA256SUMS.txt` 末行；**代码内容等同 `2e5ed1b`**） |
 | `refs/heads/fix/data-audit-5.0.0-rebuild` | `200ecb2` |
 | `refs/heads/fix/hud-p0-5.0.0` | `b7bf6e4` |
 | `refs/heads/main` | `ff58b02` |
@@ -347,4 +364,74 @@ cd /tmp/base && COMPAT_PROFILE=titan HGD_TOC=HuaGuDuo.toc /home/trae/m5-tools/lu
 
 # A8 行 ID 确定性
 HGD_DUMP_IDS=1 COMPAT_PROFILE=titan APL_DIR=APL/titan /home/trae/m5-tools/lua tools/apl_ticks.lua | grep '^@IDS PRIEST:HOLY'
+
+# 候选包（打包 + 复算）
+python3 tools/package.py --out /tmp/candidate
+python3 tools/package.py --verify /tmp/candidate/HuaGuDuo-5.0.0.zip
 ```
+
+---
+
+## 13. 收口记录（R1 批准 · A8 说明 · 复跑 · 候选包）
+
+> 本节为收口追加；§1–§12 的首次复验结论不变。
+
+### 13.1 R1 批准记录已落库
+
+`docs/design/rfc-r1-frozen-apl-2026-12-30.md`：
+
+| 项 | 内容 |
+| --- | --- |
+| 文件清单（4 个） | `APL/vanilla/APL_FrostMage.lua`（A3，`69fdc64`）、`APL/titan/APL_FrostMage.lua`（A7，`88cb264`）、`APL/titan/APL_BMHunter.lua`（A6，`88cb264`）、`APL/titan/APL_RetPaladin.lua`（A6，`88cb264`） |
+| 用户批准 | **2026-12-30**，口径「以 D-1 列出的四个为准」 |
+| 质检技术复核签字 | 已签（复核 8 项，读数见 §4/§5/§7；保留意见：Era `12472/11958` 语义离线不可自证、`useColdSnap` 孤儿键无副作用、建议登记 D-3 白名单） |
+| 未动冻结文件 | `APL_BalanceDruid.lua`（R1 第四个专精）本轮 0 改动 |
+| 声明 | **批准 ≠ 已发布**：未合 `main`、未打 tag、未推远端、未替换正式包 |
+
+### 13.2 A8 迁移说明已补两处
+
+| 位置 | 内容 |
+| --- | --- |
+| `docs/qa/apl-data-audit-5.0.0.md` §3（审计文档） | 改了什么（`pairs(S)` → `SOrder`，276 行不变）；影响面（旧两进程仅 **13.0%** 一致、新老 **270/276** 行含义变化、无自动迁移）；用户处置（升级后复核神牧单位宏开关，**不丢配置但含义可能变**）；去上一拍缓存的真机观察点 |
+| `docs/release/m6-release-notes.md` §5 + §6（发布说明） | §5 升级条目：泰坦神牧必读、指向审计文档 §3；§6 候选包段落：来源分支、RFC、A8、"批准≠已发布"、候选包读数、未发布声明 |
+
+### 13.3 收口后全量复跑（HEAD = 本次文档提交，代码面仍等于 `2e5ed1b`）
+
+| 项 | 读数 | 与首次复验比 |
+| --- | --- | --- |
+| `gates.sh` 12 组 | **rc=1**；第 5/6 组 `vanilla diff行=24`（11 拍），其余全绿；语法 142/0；TOC 4997；音频 4851/7.31MB | **一致** |
+| 冰法 11 拍 | 仍是 `MAGE:FROST 07..17` `12472→10181`，`diff行=24`（`evidence-rerun/vanilla-frost-11beats.diff`） | **一致** |
+| 1998 拍 | 540 + 612 + 486 + 360 = **1998**，`errors=0` | **一致** |
+| 四端审计 | 810 + 918 + 729 + 540 = **2997**，`errors=0 unmapped=0 globalmiss=0` | **一致** |
+| 导入 / 装载器 / 数据审计 | **26** / **8** / **32** 条，0 失败 | **一致** |
+| 四端装载闭包 | 30 / 34 / 27 / 20，与单套 `diff=0` | **一致** |
+| 3000 拍 × 四端 | 3000 + 3400 + 2700 + 2000 = **11 100** 拍，`@ERR=0 @LOADFAIL=0` | **一致** |
+| UI 冒烟 / 预置存档 | 434/434/434/435/434；437/437/437/437/438 | **一致** |
+
+### 13.4 候选包（未发布）
+
+| 项 | 值 |
+| --- | --- |
+| 产物 | `HuaGuDuo-5.0.0.zip`（顶层 `HuaGuDuo/`，固定时间戳，可复算） |
+| 文件数 | **5004** |
+| 原始字节 | 11 614 593 |
+| zip 字节 | **8 724 140** |
+| SHA256 | `2ecba45132db9b70d918f039ab8fcb234cb51161216ad09df4be6bf7e77044f5` |
+| 复算 | `python3 tools/package.py --verify` **通过**（结构、逐文件哈希、音频 4851 一一对应、无 `docs/tools/contracts/.git`） |
+| 与正式包关系 | 正式包 `HuaGuDuo-5.0.0.zip` = 5005 文件 / sha256 `e417c5de…`，**未被替换**；候选包少 1 个文件 = 被 P0-03 删除的 `UI/HudModules.lua` |
+| 可复算性 | 与门禁第 10 组两次独立构建的 SHA256 **完全相同**（固定时间戳生效） |
+
+### 13.5 交付路径
+
+| 文件 | 路径 |
+| --- | --- |
+| bundle | `/home/trae/huaguduo-integration-5.0.0-fixes/huaguduo-integration-5.0.0-fixes.bundle` |
+| 候选包 | `/home/trae/huaguduo-integration-5.0.0-fixes/HuaGuDuo-5.0.0.zip` |
+| 质检报告 | `/home/trae/huaguduo-integration-5.0.0-fixes/QA-REPORT-integration-5.0.0-fixes.md` |
+| 校验清单 | `/home/trae/huaguduo-integration-5.0.0-fixes/SHA256SUMS.txt` |
+
+### 13.6 仍未做（不写"通过"）
+
+- 四端真机冒烟（加载 / 切专精 / 木桩与战斗 / 旧存档迁移 / 功能提示）——**未测**。
+- Node 静态 API（事实库缺失，跳过）。
+- D-2（HUD P0-01 断言空转）、D-3（门禁长期 rc=1）、D-5（负向对照须带新 runner）仍开放。

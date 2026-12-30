@@ -1,0 +1,16 @@
+=== 四端审计 ===
+titan    # scenarios=810 errors=0 unmapped=0 globalmiss=0
+mop      # scenarios=918 errors=0 unmapped=0 globalmiss=0
+tbc      # scenarios=729 errors=0 unmapped=0 globalmiss=0
+vanilla  # scenarios=540 errors=0 unmapped=0 globalmiss=0
+=== 导入 ===
+# 用例 26 条, 失败 0 条
+=== 装载器 ===
+# 用例 8 条, 失败 0 条
+=== 数据审计用例 ===
+# 用例 32 条, 失败 0 条
+=== 3000 拍计数 ===
+titan    ticks=3000 err=0 loadfail=0
+mop      ticks=3400 err=0 loadfail=0
+tbc      ticks=2700 err=0 loadfail=0
+vanilla  ticks=2000 err=0 loadfail=0

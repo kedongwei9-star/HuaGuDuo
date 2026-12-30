@@ -1,5 +1,6 @@
-cdf3c37d8df1c7d1dc49718f4b21ef1a9ede20f7758426f376de1180c2666420  huaguduo-integration-5.0.0-fixes.bundle
-f19a1f81f428f4027d3419a38c664e18e6e320d8970ad0ef87435d7b9c19aec7  QA-REPORT-integration-5.0.0-fixes.md
+cd955ddd44eb585c11ff21e4ccb828671ed57f9097b12c956b0c50e0790f05bb  huaguduo-integration-5.0.0-fixes.bundle
+2ecba45132db9b70d918f039ab8fcb234cb51161216ad09df4be6bf7e77044f5  HuaGuDuo-5.0.0.zip
+75f0b9a6493e2484508008abf69d83f01692c519c80ed7761d45016fee424e50  QA-REPORT-integration-5.0.0-fixes.md
 2f0b3b8a5eb5754c7d09a32a0c5e869fb9ce96891e7e2f47e47827081773a82c  evidence/a8-ids-new-run1.txt
 2f0b3b8a5eb5754c7d09a32a0c5e869fb9ce96891e7e2f47e47827081773a82c  evidence/a8-ids-new-run2.txt
 3c75dbb487e8c8053a2614aec30de05dee018ba110465a2f983d6efcd1454bf2  evidence/a8-ids-old-run1.txt
@@ -32,8 +33,35 @@ db64ffc27e08f78fba784ff2ac98bb7e557858268f6b2cb5ad4eff71385ce668  evidence/ticks
 03d6bad6f0f77a6e7b623b9153abe8efc08a88f7e1e64a1d1c77fd1b3ce9918f  evidence/ticks-1998-titan.txt
 07bb8b891c3b88119360fd7d8da60c8063666f58392d3c73d68791e01f65b606  evidence/ticks-1998-vanilla.txt
 c52394137aeb35c105b1bca9276880f83b2d73ab4f77175ef40c0bf0705eac5f  evidence/vanilla-frost-11beats.diff
-# integration/5.0.0-fixes HEAD = f111a689d003c567a3b906218e47b04374293fa6 (103 提交)
+226298b09f13f1a314d2243b642cd5032c564b5334f3b31327b04f7d5ba57197  evidence-rerun/candidate-package.txt
+86e0bdc13bda6af52e06c3dd296f27c41dcce79289e398ecf6b3555ab07109b2  evidence-rerun/gate-apistatic.txt
+9630f7c713a5decd42a059c234179b3c2e77443fe0953698554f86e36c6d595d  evidence-rerun/gate-aplall.txt
+07302f7886168b932d83dce4eb304549655c02f6f0a1d2dbeaff0aac930e55c7  evidence-rerun/gate-apl-toc.txt
+f6b979069535fa8c76cf787939fbb872b6d84bc5b32e6ef58b8dc49d4c6d24ea  evidence-rerun/gate-apl.txt
+28bff643265029ce2f739f3c18dbbeb698ee3f71ac81c066d89db80815c0a1b5  evidence-rerun/gate-audio.txt
+e4ec7bbd46a3e46e09bb97a8908db1461e14861f4e4a9215d1633ee0925ccd5d  evidence-rerun/gate-core.txt
+960d4d4aab565d7bd798432c89e3403f686bc2f395949f9b267254983940b0b3  evidence-rerun/gate-discipline-corezero.txt
+c936764b490568a2e88067c82ae48c3ab3c219c3384e40f82f82ced701048029  evidence-rerun/gate-discipline.txt
+8920c6027ac60fc821cf33e3d95ad7b438a43222aa849e02eac020a434b4e40f  evidence-rerun/gate-package.txt
+d70dd17c6149a8fcbd1442856096548bd050c1bc52d01b9118cf0b95987893bd  evidence-rerun/gates-12groups-rerun.log
+1513a18774b009552ea67aaffb07a7a13117c0fdee5bdc7e9756e60f73645443  evidence-rerun/gate-smoke.txt
+a5f097080a5ef31f96a45b47a51766fd99cb4a9cfd0338555e98bda2956ff4b7  evidence-rerun/gate-syntax.txt
+1e58274cb5ade0ae8d4e08ff5237654fcc90601afaa38ba165c41b8458a6f119  evidence-rerun/gate-toc.txt
+1c983d84d5920cb811e349e2b7671d1b87b6ada6e05ce07f0e6534c99afc9762  evidence-rerun/gate-toggle.txt
+9228a57381fb56de525e015643644ff83576a15c861a8547b32d844469d14350  evidence-rerun/gate-uispec.txt
+1383513ef01c2e77a5ca727b8b98f622acbb7f93481901c0a867fd6a12957e8a  evidence-rerun/suites-rerun.txt
+db64ffc27e08f78fba784ff2ac98bb7e557858268f6b2cb5ad4eff71385ce668  evidence-rerun/ticks-1998-mop.txt
+35ea7fc70bb0d7b600d2809802684ddb3ed3835469e20eac4e794637f5eb2bf9  evidence-rerun/ticks-1998-tbc.txt
+03d6bad6f0f77a6e7b623b9153abe8efc08a88f7e1e64a1d1c77fd1b3ce9918f  evidence-rerun/ticks-1998-titan.txt
+07bb8b891c3b88119360fd7d8da60c8063666f58392d3c73d68791e01f65b606  evidence-rerun/ticks-1998-vanilla.txt
+ce5fe36f4001610fd56a3a45837def5820b1f4c3f30afed385d3d944f1121b92  evidence-rerun/ticks-3000-mop.txt
+dea93d015bafefb12dd7fe56aca1a862eb8bf88cd9c9da61f731dc1a934f05dc  evidence-rerun/ticks-3000-tbc.txt
+c017b0d69af73043b831cc767c9dedb0d04e5ac294d83b25e2af41a9c3a3dad1  evidence-rerun/ticks-3000-titan.txt
+8876e114cdde4a3782086c6ce0379649318dbc1eacdbc3b0ab2a7e3f77e29f39  evidence-rerun/ticks-3000-vanilla.txt
+c52394137aeb35c105b1bca9276880f83b2d73ab4f77175ef40c0bf0705eac5f  evidence-rerun/vanilla-frost-11beats.diff
+# integration/5.0.0-fixes HEAD = 1b8261698263879f5d130c2bca63f1625a647f0f (105 提交)
 # 合并结果(代码面)           = 2e5ed1b5f71ead3f34782e2af7e5bdae5d1aa446
 # 基线(未动)                 = ff58b0211c3aabd2fcdc9646c80738221ff08d12
 # 数据分支                   = 200ecb270b85ae05e043e011efe288ecd29a26f2
 # HUD 分支                    = b7bf6e445a99bef2cabada78298a5ec97972c61a
+# 候选包 = 未发布；正式包 HuaGuDuo-5.0.0.zip(e417c5de…) 未被替换
