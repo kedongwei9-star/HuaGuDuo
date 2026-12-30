@@ -44,6 +44,7 @@
 | `/hgd test`、`/hgd test w` | 查看 APL 状态、监控推荐 10 秒 |
 | `/hgd export`、`/hgd import <串>` | 导出 / 导入设置串 |
 | `/hgd sound [on\|off]` | 推荐提示音（斩杀 / 爆发 / 资源溢出，默认关闭） |
+| `/hgd voice status\|list\|test [音色] [技能名]\|stop` | 技能朗读出口（`/hgd tts` 同义）：状态 / 预设列表 / 试听（≤2.5s）/ 停止 |
 | `/hgd evalfloor <ms>` | 空闲求值下限 |
 | `/hgd apl list`、`/hgd apl use <id>`、`/hgd apl delete <id>` | 查看 / 切换 / 删除外部导入的 APL 方案 |
 | `/hgd shadow start [WA区域名]`、`stop`、`report`、`status` | 影子双跑对照 |
@@ -61,9 +62,7 @@
 | 库 | 位置 | 许可证 |
 | --- | --- | --- |
 | LibStub（MAJOR `LibStub`，MINOR 2） | `Libs\LibStub\LibStub.lua` | Public Domain（源文件头声明） |
-| LibCustomGlow-1.0（锁 MINOR 25） | `Libs\LibCustomGlow-1.0\` | MIT，Copyright (c) 2022 Benjamin Staneck；含 nevcairiel「LibButtonGlow-1.0」的 MIT 授权代码 |
 
-- `HuaGuDuo.toc` 中声明 `## OptionalDeps: LibCustomGlow-1.0`。库缺失时代码自动降级为纹理闪烁，不会报错。
 - `Libs\` 视为只读：不手改，升级时整份替换并记录版本。
 
 ## 目录结构
@@ -75,9 +74,9 @@
 | `Data\` | `BossLibrary.lua`（首领时间轴）、`BurstPolicy.lua` / `Mechanism.lua`（爆发与机制判定），均为纯数据/只读判定 |
 | `APL\` | `APL_Loader.lua` / `APL_Importer.lua` / `APL_ImportDecode.lua` 三个入口 + 按客户端分池的专精循环数据 |
 | `APL\titan\` `APL\mop\` `APL\tbc\` `APL\vanilla\` | 四端各自的 `APL_<职业><专精>.lua`（一专精一文件，装载器只挂本端那一池） |
-| `UI\` | `UI.lua` 主面板与设置页、`HudManager.lua` HUD 调度层（唯一宿主）、`Glow.lua` 高亮封装 |
+| `UI\` | `UI.lua` 主面板与设置页、`HudManager.lua` HUD 调度层（唯一宿主）、`Voice.lua` 技能朗读播放器 |
 | `Media\` | 面板与 HUD 贴图（九宫格窗框、蚀刻边框、徽记、图标 logo） |
-| `Libs\` | 内嵌第三方库（LibStub / LibCustomGlow-1.0） |
+| `Libs\` | 内嵌第三方库（LibStub） |
 | `contracts\` | 引擎 / UI / APL / 遥测接口契约 |
 | `tools\` | API 静态检查、兼容层冒烟、核心/APL 逐拍对拍、UI 加载冒烟脚本 |
 | `LICENSE` / `THIRD_PARTY_NOTICES.md` | 许可证与第三方组件声明 |
@@ -113,4 +112,4 @@ GNU General Public License v3.0，全文见 [LICENSE](LICENSE)。
 
 - 允许他人通过 Pull Request 提交修改，合并与否由仓库作者决定（见 [CONTRIBUTING.md](CONTRIBUTING.md)）。
 - 任何分发的修改版本或衍生作品必须以 GPL-3.0 开源。
-- 内嵌的 LibStub（Public Domain）与 LibCustomGlow-1.0（MIT）的版权归属与许可证见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+- 内嵌的 LibStub（Public Domain）的版权归属与许可证、以及随包语音的生成管线与授权记录见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。

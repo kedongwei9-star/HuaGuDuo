@@ -102,7 +102,7 @@ Textures: 新增 HGD_Glow 发光切图 — 无逻辑变更
 | `Targeting` | `HGD_BehindFinder.lua` | 背身 / 朝向判定 | 只读世界状态，不改循环 |
 | `Profiles` | `HGD_Profiles.lua` | 配置档案与 SavedVariables 结构 | 改结构必须带迁移，老配置只补不改 |
 | `TOC` | `HuaGuDuo.toc` | 接口号、版本号、加载顺序 | 新增文件必须同时改 toc；加载顺序不许随意调整 |
-| `Libs` | `Libs\**` | 第三方库（LibStub / LibCustomGlow） | **只读，禁止手改**，升级需整份替换并记录版本 |
+| `Libs` | `Libs\**` | 第三方库（LibStub） | **只读，禁止手改**，升级需整份替换并记录版本 |
 | `Tools` | `tools\*.js`、`tools\*.lua` | API 校验、事实库构建 | 改动需能复现工具自身输出（产物本地生成，不入库） |
 | `Contracts` | `contracts\*.md` | 引擎/UI/APL/遥测接口契约 | 契约先行，代码后行；改接口先改契约 |
 | `Textures` | `*.tga` | 素材 | 只增不改名，改图另起新名字 |

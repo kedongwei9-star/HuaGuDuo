@@ -8,7 +8,7 @@
 | Owner | 系统架构师（@architect） |
 | 实现方 | UI 框架工程师（@ui-framework） |
 | 消费方 | 视觉设计师、QA、专精开发（只读） |
-| 最后更新 | 2026-12-07 |
+| 最后更新 | 2026-12-30 |
 
 ## 0. 范围与实现映射
 
@@ -18,7 +18,6 @@
 | --- | --- |
 | 面板、设置页、主图标、队列、资源条 | `UI/UI.lua` |
 | HUD 调度层（模块注册/显隐/密度/临时提示） | `UI/HudManager.lua` |
-| 发光库封装 | `UI/Glow.lua` |
 | 贴图资源 | `Media/HGD_*.tga`、`Media/HuaGuDuo.tga` |
 | 数据来源 | `Core/Executor.lua` 快照 + `Engine.*` 只读接口 |
 
@@ -74,7 +73,8 @@
 
 状态位变更规则：
 
-- 开关类只经 `SetEnabled` / `ResetToDefaults` 写入，禁止直接改表后不重放。
+- 开关类只经 `SetEnabled` / `UI.resetSettings()` 写入，禁止直接改表后不重放。
+- 设置键的写入口径由设置键注册表 `UI.SETTINGS.keys` 统一定义（见 §10），"恢复默认/导出/导入/迁移"共用同一份清单。
 - 引擎快照只读；UI 不得为了「让显示不闪」回写 `lastSpellID`。
 
 ## 4. 数据来源
@@ -160,6 +160,7 @@ UI 主图标刷新(同拍或下一拍)
 | --- | --- | --- | --- |
 | c1.0 | 2026-12-07 | 首版，冻结模块宿主接口、刷新频率与快照字段 | 系统架构师 |
 | c1.1 | 2026-12-30 | P0-03：停用并删除 `UI/HudModules.lua`（0 Register / 加载期建帧 + 0.08s 空跑），宿主统一为 `HudManager` | 系统架构师 |
+| c1.2 | 2026-12-30 | 总览修复：设置键注册表（§10）、`showPage` 页号归位、删除死资产 `UI/Glow.lua` + `LibCustomGlow-1.0`、语音出口 `/hgd voice` | 开发工程师 |
 
 ## 8. 2026-12-29 HUD 增强轮（信息带/角标/朗读/去主题）
 
@@ -204,6 +205,7 @@ UI 主图标刷新(同拍或下一拍)
 - 触发：只在推荐变化（UI `stateChanged` 分支）时读，节流 ≥0.5s；`both` 先读当前、约 0.9s 后读下一个。
 - 音量结论：3.3.5 只有 `PlaySoundFile(path, channel)`，**没有逐次播放音量 API**（改音量只能动全局 CVar），故按低/中/高三档增益预生成三份文件，运行时换目录即可。
 - 缺音频的技能名静默跳过并计入 `HuaGuDuo.Voice.stats.missing`（不刷屏、不报错、不打断施法）。
+- **音色/音量预设**无效（存档里的 key 不在索引里）时**不再静默回落**：计入 `stats.badPreset`、首次显式提示一条，并跳过播放（见 §10.3）。
 - 通道：优先 `Dialog`，失败回落 `Master`；全程 `pcall`，只调 `PlaySoundFile`，不碰受保护函数。
 
 ### 8.6 主题/皮肤下架（只保留默认外观）
@@ -265,3 +267,70 @@ UI 主图标刷新(同拍或下一拍)
 ### 9.3 设置项（新增）
 
 `hudDensity`、`hudAutoAdapt`：写入 `applyDefaults`（默认 `minimal` / `true`，非法值回落），参与设置页"显示"页、恢复默认、`/hgd export` / `/hgd import` 白名单、`syncUI` 回填与 `HudManager.refresh(true)`。
+
+
+## 10. 设置面板对外出口与设置键注册表（2026-12-30 总览修复）
+
+> 本节只收敛"对外出口表述"与"设置键清单来源"，不改设置页视觉与控件位置（6 页视觉重排不在本轮范围）。
+
+### 10.1 对外依赖面（唯一口径）
+
+| 入口 | 位置 | 外部是否可依赖 | 说明 |
+| --- | --- | --- | --- |
+| `UI.openConfig()` | `UI/UI.lua` | **是（唯一）** | 面板外部（`Core/Executor.lua` 的调试入口、`/hgd` 命令的兜底分支）唯一被调用的面板入口 |
+| `UI.config` | `UI/UI.lua` | **否（写入后零读取）** | 构建期写入面板 Frame 句柄；全仓无任何读取点（`grep -n "UI\.config"` 只命中赋值）。保留是因为内部仍用它做句柄落位，**不得作为依赖** |
+| `UI.openSettings()` / `UI.showPage(i)` | `UI/UI.lua` | **否（内部）** | 角标菜单/页签内部使用；`showPage` 公开页号 1–4（见 §10.2），旧调用行为不变 |
+
+- 之前文档里把 `UI.config` 与 `UI.openConfig()` 并列成"对外接口"的表述是**错的**，以本表为准。
+- 本节只约束"设置面板"的出口；HUD 只读接口（§8/§9）与引擎快照（§4）不受影响。
+
+### 10.2 `showPage` 页号契约
+
+- 公开页：`1 基本 / 2 显示 / 3 输出 / 4 治疗`，与内部页帧下标**一一对应**（`UI.pageMap = {1,2,3,4}` 恒等映射）。
+- 历史问题：曾建 7 个页帧、公开页映射到内部 `{1,2,4,5}`，另有 3 个空页帧（档案/工具/说明）无人使用。现只建 4 帧，空帧已删。
+- 兼容：`/hgd`（无参数）仍打开面板并落在当前页；`UI.showPage(1..4)` 语义与改造前一致；非法页号回落基本页。
+- 审计口：`UI.pages`（4 个页帧）、`UI.pageMap`。
+
+### 10.3 设置键注册表（唯一来源）
+
+`UI.SETTINGS.keys` 是"恢复默认 / `/hgd export` / `/hgd import` / `migrateConfig` / 控件映射"共用的唯一逐键清单：
+
+| 字段 | 含义 |
+| --- | --- |
+| `key` | 存档键名（`HuaGuDuoDB.<key>`） |
+| `kind` | `bool / str / num / enum / corner / map / legacy` |
+| `def` | 默认值；`SETTINGS.unset` 表示"默认为删除该键"（`keybind2`/`keybindCycle`） |
+| `group` | `setting`（用户设置，参与 reset/export/import） / `spec`（按专精表） / `internal`（内部/调试） / `legacy`（已删功能残键，仅幂等清理） |
+| `page` / `ctl` | 设置页号（0=无页面控件）与 `UI.ctl` 控件键 |
+| `dep` | 依赖键（覆盖守卫断言用；本轮只登记，不改视觉） |
+| `export` / `reset` / `imp` / `migrate` | 四类清单的开关（`group=="setting"` 时前三者默认 `true`） |
+
+约束（由 `tools/ui_smoke.lua` §11.1–11.3 离线断言）：
+
+1. `export` 键集 == `reset` 键集（26 个标量键），仅 `hideAutoAttack`（按专精表）作为额外重置项单独登记；
+2. `enabled / autoRacial / autoTrinket / autoPotion / disableAOE / hudCorner / x / y` 这 8 个"能导出却不能恢复默认"的键已全部纳入 reset；
+3. 源码里出现的所有 `db.* / gdb.* / HuaGuDuoDB.*` 键都必须在注册表登记（旧键无遗漏），反之注册表里没有死键；
+4. `applyDefaults` 的标量默认值、限幅、枚举回落全部由注册表驱动，空表跑一遍与注册表默认值逐键一致；
+5. `migrateConfig` 重置的键由注册表 `migrate=true` 标记驱动（`decisionFlags/burstFlags/healFlags/throttleInterval/envReport`）。
+
+### 10.4 控件覆盖守卫
+
+- `UI.ctl` 在 `buildConfig` 末尾回填"注册表 ctl 名 → 真控件"，`UI.settingsAudit()` 返回
+  `{ total, setting, internal, spec, legacy, exportKeys, resetKeys, importKeys, migrateKeys, withCtl, missingCtl, controls, deps }`。
+- 断言口径：`missingCtl` 必须为空、`controls ≥ 20`、朗读三键依赖 `ttsEnabled`、信息带三项依赖 `showIcon`、四页均有键映射。
+- 本轮**不做**6 页视觉重排，也不新增/移动控件；依赖条件只登记不改变外观。
+
+### 10.5 语音出口（`/hgd voice` / `/hgd tts`）
+
+| 子命令 | 行为 |
+| --- | --- |
+| `status` | 打印开关/音色/音量/范围/索引可用性/队列/节流/试听上限/统计 |
+| `list` | 按索引列出音色（ID/名称/分组/目录）+ 音量档 + 范围 + 预设解析结果 |
+| `test [音色] [技能名]` | 试听：`Voice.preview()`，最长 `2.5s`（`Voice.PREVIEW_MAX`），设置面板关闭时立即停 |
+| `stop` | `Voice.stopAll()`：清队列 + 停试听 |
+
+- 全程只 `PlaySoundFile`/`StopSound`（非受保护），不弹任何 UI，战斗中调用不产生 taint。
+- 元数据单一来源：音色/音量的 ID、名称、分组、文件前缀只在 `Data/VoiceIndex.lua`（生成物，
+  由 `tools/gen_voice.py` 写出）；朗读范围三档只在 `UI/Voice.lua` 定义一次，`UI.lua` 只引用。
+- 预设解析不到时显式失败（`stats.badPreset` + 首次提示），**禁止静默回落 `female_calm`**；
+  `Voice.verifyPresets()` 对 3 音色 × 3 音量做全组合自检。

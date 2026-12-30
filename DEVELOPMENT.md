@@ -67,9 +67,8 @@ Copy-Item sync.config.example.ps1 sync.config.ps1   # 填 $ClientDirs 里的四�
 | `Core/HudData.lua` | HUD 只读数据层：场景快照（战斗/目标/队伍/单多/移动/危险）+ 推荐快照 + 能力探测 | 只读消费，不写 Engine/Executor、不施法；新增场景量先确认客户端可可靠获取 |
 | `UI/HudManager.lua` | HUD 统一调度层：模块注册、P0–P3 排序/限额、密度、场景显隐、临时提示生命周期、性能账本（`/hgd hudstats`） | 新 HUD 元素按模块注册，不自行创建常驻 frame |
 | `UI/UI.lua` | 主面板、决策/爆发勾选、斜杠命令与诊断输出 | 只做展示与开关，不写职业判断 |
-| `UI/Glow.lua` | 高亮表现（`UI/HudModules.lua` 已于 5.0.1 P0-03 停用删除，宿主统一为 `UI/HudManager.lua`） | 纯表现层 |
 | `Media/*.tga` | 九宫格窗框 / 蚀刻边框 / 徽记 / logo | 换皮肤素材；新增素材要同时登记 `Compat.Media.Files` |
-| `Libs/LibStub`、`Libs/LibCustomGlow-1.0` | 内嵌第三方库 | **只读**，升级整份替换并在 PR 说明版本 |
+| `Libs/LibStub` | 内嵌第三方库（APL 导入解码的可选 LibDeflate/LibSerialize 桥） | **只读**，升级整份替换并在 PR 说明版本 |
 | `contracts/*.md` | 引擎/UI/APL/遥测接口契约 | 改接口先改契约再改代码 |
 | `tools/*.js`、`tools/*.lua` | API 事实库构建与静态检查 | 工具自身能力的改动 |
 | `sync.ps1`、`sync.config.example.ps1` | 分支 → 客户端目录导出 | 一般不需要动 |
@@ -201,6 +200,14 @@ node tools/api_static_check.js
 - 事实库产物在 `docs/qa/api_factbase/`，**不入库**（见 `.gitignore`）。
 - 直接跑 `api_static_check.js` 会因缺 `api_facts.json` 报 `ENOENT`，先跑上一条命令生成。
 - 事实库依赖本机 `~/.wowdoc` 下的 `wow-ui-source` 镜像；没有镜像就跳过这一步，不要伪造事实库。
+
+### 6.2.1 设置键改动守则（2026-12-30 起）
+
+- 新增/删除设置键只改 `UI/UI.lua` 的 `SETTINGS.keys` 注册表：`kind / def / group / page / ctl / dep` 一次登记，
+  "恢复默认 / `/hgd export` / `/hgd import` / `migrateConfig` / 控件映射"全部由它派生，**不得再手抄第二份清单**。
+- `reset` 键集必须与 `export` 键集一致（`hideAutoAttack` 属按专精表的额外重置项，单独登记）。
+- 新增控件时在 `buildConfig` 末尾把真控件回填进 `UI.ctl`，否则 `UI.settingsAudit().missingCtl` 会在离线冒烟里报错。
+- 改完跑 `tools/ui_smoke.lua` §11（注册表/页号/控件/死资产/语音）与 `tools/check_voice.py`（音频与预设）。
 
 ### 6.3 兼容层与核心层离线门禁（M2 起）
 
