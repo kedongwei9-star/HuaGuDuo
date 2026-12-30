@@ -14,7 +14,7 @@
 # 独立成行、不与 HuaGuDuoDB 逗号合并: 老客户端对逗号列表的解析不一致, 保持基线写法.
 # 只有兜底与 Vanilla 声明它: TBC/MoP/Wrath 从没有过这个老插件, 不存在迁移来源.
 ## IconTexture: Interface\AddOns\HuaGuDuo\Media\HuaGuDuo.tga
-## OptionalDeps: LibCustomGlow-1.0
+## OptionalDeps: LibStub
 ## X-HGD-Flavor: all
 ## X-HGD-APLPool: titan,mop,tbc,vanilla
 
@@ -34,9 +34,8 @@ Core\Compat.lua
 # 提供按 flavor 的注册池与缺失 API 桥接, 不写 _G
 Core\APLEnv.lua
 
-# 2026-11-22 内嵌第三方库: 先 LibStub 后 LibCustomGlow, 锁 MINOR 25, 无库时代码降级为纹理闪烁
+# 2026-11-22 内嵌第三方库: LibStub(APL 导入解码的可选 LibDeflate/LibSerialize 桥)
 Libs\LibStub\LibStub.lua
-Libs\LibCustomGlow-1.0\LibCustomGlow-1.0.lua
 
 # 2026-12-29 M4: 引擎三件套归入 Core\ (全局名 HuaGuDuo.Engine/AuraQuery/Executor 不变)
 Core\Engine.lua
@@ -186,7 +185,6 @@ Core\Dispel.lua
 Core\HudData.lua
 # 2026-12-30 M6 阶段1: HUD 统一调度层(模块注册/P0-P3/密度/场景/临时提示/性能账本)
 UI\HudManager.lua
-UI\Glow.lua
 UI\UI.lua
 # 2026-12-29 技能朗读播放器(随包音频, 只 PlaySoundFile, 不碰受保护函数)
 UI\Voice.lua

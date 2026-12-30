@@ -55,6 +55,8 @@ VOICES = [
     ("female_bright", "女声明亮", ["-v", "cmn+f3", "-s", "185", "-p", "62"]),
     ("male_calm", "男声沉稳", ["-v", "cmn+m3", "-s", "135", "-p", "28"]),
 ]
+# 音色分组(元数据唯一来源: 写进 Data/VoiceIndex.lua, 运行期只认索引)
+VOICE_GROUPS = {"female_calm": "female", "female_bright": "female", "male_calm": "male"}
 VOLUMES = [
     # key 目录名, 显示名, ffmpeg 增益
     ("low", "低", "-9dB"),
@@ -181,8 +183,11 @@ def write_index(repo, names, files_count):
         "HuaGuDuo.VoiceIndex = {",
         "\tversion = 1,",
         "\tfiles = %d," % files_count,
-        "\tvoices = { %s }," % ", ".join('{ key = "%s", label = "%s" }' % (k, lb) for k, lb, _ in VOICES),
-        "\tvolumes = { %s }," % ", ".join('{ key = "%s", label = "%s" }' % (k, lb) for k, lb, _ in VOLUMES),
+        "\tvoices = { %s }," % ", ".join(
+            '{ key = "%s", label = "%s", group = "%s", prefix = "%s" }'
+            % (k, lb, VOICE_GROUPS.get(k, "female"), k) for k, lb, _ in VOICES),
+        "\tvolumes = { %s }," % ", ".join(
+            '{ key = "%s", label = "%s", prefix = "%s" }' % (k, lb, k) for k, lb, _ in VOLUMES),
         "\tnames = {",
     ]
     for nm in names:

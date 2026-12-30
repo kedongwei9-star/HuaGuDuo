@@ -4,8 +4,8 @@ HuaGuDuo = HuaGuDuo or {}
 HuaGuDuo.VoiceIndex = {
 	version = 1,
 	files = 4851,
-	voices = { { key = "female_calm", label = "女声沉稳" }, { key = "female_bright", label = "女声明亮" }, { key = "male_calm", label = "男声沉稳" } },
-	volumes = { { key = "low", label = "低" }, { key = "mid", label = "中" }, { key = "high", label = "高" } },
+	voices = { { key = "female_calm", label = "女声沉稳", group = "female", prefix = "female_calm" }, { key = "female_bright", label = "女声明亮", group = "female", prefix = "female_bright" }, { key = "male_calm", label = "男声沉稳", group = "male", prefix = "male_calm" } },
+	volumes = { { key = "low", label = "低", prefix = "low" }, { key = "mid", label = "中", prefix = "mid" }, { key = "high", label = "高", prefix = "high" } },
 	names = {
 		["Garrote"] = "58b242b897",
 		["专注"] = "745191c41e",

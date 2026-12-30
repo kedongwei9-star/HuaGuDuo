@@ -312,7 +312,7 @@ console.log('client identifier tokens:', clientTokens.size, 'dotted:', clientDot
 const LUA_STDLIB = new Set(('assert collectgarbage dofile error getmetatable ipairs load loadfile loadstring next pairs pcall print rawequal rawget rawlen rawset require select setmetatable tonumber tostring type unpack xpcall coroutine debug io math os package string table utf8 bit jit _G _VERSION _ENV setfenv getfenv').split(' '));
 const LUA_ALIASES = new Set(('tinsert tremove wipe strtrim strlen strmatch strsub strfind strlower strupper format gsub min max abs ceil floor time date').split(' '));
 const UI_GLOBALS = new Set(('CreateFrame UIParent GameTooltip GameFontNormalSmall TextureUtil CreateFramePool CreateTexturePool AuraUtil SecureHandler_OnLoad SecureHandlerExecute SecureHandlerWrapScript RegisterStateDriver UnregisterStateDriver SetOverrideBindingClick ClearOverrideBindings PlaySound PlaySoundFile debugstack WriteFile CombatLogGetCurrentEventInfo').split(' '));
-const LIBRARY_GLOBALS = new Set('LibStub LibCustomGlow'.split(' '));
+const LIBRARY_GLOBALS = new Set('LibStub'.split(' '));
 
 function lookupDocs(name) {
   return docsByName.get(name) || null;

@@ -2,7 +2,7 @@
 tools/ui_smoke.lua  表现层离线加载冒烟（M4 门禁）
 
 用途: 在没有游戏的机器上, 按 HuaGuDuo.toc 的真实顺序把整套插件加载一遍(含 UI/HudManager,
-      Glow, Executor, 全部 APL), 再依次触发 ADDON_LOADED / VARIABLES_LOADED / PLAYER_LOGIN /
+      Executor, 全部 APL), 再依次触发 ADDON_LOADED / VARIABLES_LOADED / PLAYER_LOGIN /
       PLAYER_ENTERING_WORLD 与 /hgd 的若干诊断子命令, 断言"加载期与事件期 0 报错"。
 
 口径:
@@ -154,6 +154,7 @@ local function newWidget(kind, name)
 	local setters = {
 		SetWidth = "_w", SetHeight = "_h", SetSize = false, SetAlpha = "_alpha",
 		SetScale = "_scale", SetText = "_text", Show = "_shown", Hide = "_shown",
+		SetShown = false,
 	}
 	setmetatable(w, {
 		__index = function(t, k)
@@ -168,6 +169,7 @@ local function newWidget(kind, name)
 					if k == "SetSize" then self._w, self._h = v or 58, h or 58
 					elseif k == "Show" then self._shown = true
 					elseif k == "Hide" then self._shown = false
+					elseif k == "SetShown" then self._shown = v and true or false
 					elseif v ~= nil then self[setter] = v end
 					return self
 				end
@@ -595,7 +597,9 @@ do
 	end
 	ok(tocLeft == 0, "P0-03: 5 个 TOC 均不再登记 HudModules(实际残留 " .. tocLeft .. " 个)")
 end
-ok(_G.HuaGuDuo and _G.HuaGuDuo.Glow ~= nil, "发光封装已加载")
+--[2026-12-30 总览修复: UI/Glow.lua 与 Libs/LibCustomGlow-1.0 全树零调用(历史就绪呼吸灯下线后无调用方),
+-- 已从 5 个 TOC 摘除并从仓库删除; 这里断言"不再加载", 防止有人把死资产加回来]
+ok(_G.HuaGuDuo and _G.HuaGuDuo.Glow == nil, "死资产: 发光封装 Glow 不再加载")
 ok(_G.HuaGuDuo and _G.HuaGuDuo.Engine ~= nil, "引擎已导出")
 ok(_G.HuaGuDuo and _G.HuaGuDuo.Executor ~= nil, "执行器已导出")
 ok(_G.HuaGuDuo and _G.HuaGuDuo.Compat ~= nil, "兼容层已导出")
@@ -2200,6 +2204,273 @@ if ui10 and HM10 and HD10 and ex10 and slashFn then
 	_G.InCombatLockdown = function() return true end
 	gdb.hudFade = true
 	GetTime = realTime10
+end
+
+-- ============================================================
+-- §11 全插件总览修复回归（fix/overview-5.0.0）：设置键注册表 / showPage 归位 /
+--     控件覆盖守卫 / 死资产零引用 / 语音出口与元数据单一来源
+-- ============================================================
+local ui11 = _G.HuaGuDuo.UI
+local V11 = _G.HuaGuDuo.Voice
+local SET11 = ui11 and ui11.SETTINGS
+ok(type(SET11) == "table" and type(SET11.keys) == "table", "11.0: 设置键注册表已导出(UI.SETTINGS.keys)")
+
+local function readRepo(rel)
+	local f = io.open(here .. "/" .. rel, "rb")
+	if not f then return nil end
+	local s = f:read("*a")
+	f:close()
+	return s
+end
+
+if SET11 and ui11 then
+	-- 11.1 键集: 导出 vs 恢复默认必须同一套(含 8 个此前漏掉的键), 注册表覆盖全部活键
+	local exportKeys, resetKeys, resetExtra = {}, {}, {}
+	for _, e in ipairs(SET11.keys) do
+		if e.export then exportKeys[#exportKeys + 1] = e.key end
+		if e.reset then
+			if e.kind == "map" then resetExtra[#resetExtra + 1] = e.key
+			else resetKeys[#resetKeys + 1] = e.key end
+		end
+	end
+	local function sameSet(a, b)
+		if #a ~= #b then return false, "数量 " .. #a .. " vs " .. #b end
+		local m = {}
+		for _, k in ipairs(a) do m[k] = (m[k] or 0) + 1 end
+		for _, k in ipairs(b) do
+			if not m[k] or m[k] == 0 then return false, "键集差异: " .. tostring(k) end
+			m[k] = m[k] - 1
+		end
+		return true
+	end
+	local same, why = sameSet(exportKeys, resetKeys)
+	ok(same, "11.1: 导出键集 == 恢复默认键集(" .. #exportKeys .. " 项)" .. (same and "" or (": " .. tostring(why))))
+	ok(#resetExtra == 1 and resetExtra[1] == "hideAutoAttack",
+		"11.1: 非标量表只有 hideAutoAttack 属额外重置项(实际 " .. table.concat(resetExtra, ",") .. ")")
+	local function hasKey(list, k)
+		for _, v in ipairs(list) do if v == k then return true end end
+		return false
+	end
+	local MISSED8 = { "enabled", "autoRacial", "autoTrinket", "autoPotion", "disableAOE", "hudCorner", "x", "y" }
+	local missReset, missExport = {}, {}
+	for _, k in ipairs(MISSED8) do
+		if not hasKey(resetKeys, k) then missReset[#missReset + 1] = k end
+		if not hasKey(exportKeys, k) then missExport[#missExport + 1] = k end
+	end
+	ok(#missReset == 0, "11.1: 此前漏掉的 8 个键全部纳入恢复默认" ..
+		(#missReset == 0 and "" or ("(缺 " .. table.concat(missReset, ",") .. ")")))
+	ok(#missExport == 0, "11.1: 同上 8 个键也都在导出键集里")
+
+	-- 源码扫描: 所有 db./gdb./HuaGuoDB. 键必须在注册表里(旧键无遗漏), 反之亦然(无死键)
+	local scanFiles = { "UI/UI.lua", "UI/HudManager.lua", "UI/Voice.lua", "Core/Executor.lua",
+		"Core/Engine.lua", "Core/Dispel.lua", "Core/HudData.lua", "Core/AuraQuery.lua", "Data/BurstPolicy.lua" }
+	local used, scanned = {}, 0
+	for _, rel in ipairs(scanFiles) do
+		local body = readRepo(rel)
+		if body then
+			scanned = scanned + 1
+			for k in body:gmatch("[%s%(,;:{}%[%]]g?db%.([%a_][%w_]*)") do used[k] = true end
+			for k in body:gmatch("HuaGuDuoDB%.([%a_][%w_]*)") do used[k] = true end
+		end
+	end
+	local unregistered = {}
+	for k in pairs(used) do
+		if not SET11.fields[k] then unregistered[#unregistered + 1] = k end
+	end
+	table.sort(unregistered)
+	ok(scanned == #scanFiles, "11.1: 源码扫描文件齐全(" .. scanned .. "/" .. #scanFiles .. ")")
+	ok(#unregistered == 0, "11.1: 源码里所有 db 活键都已在注册表登记" ..
+		(#unregistered == 0 and "" or ("(未登记: " .. table.concat(unregistered, ",") .. ")")))
+
+	-- applyDefaults 与注册表默认值一致(空表跑一遍, 每个 setting 键都应等于注册表默认值)
+	local fresh = {}
+	ui11.applyDefaults(fresh)
+	local badDefault = {}
+	for _, e in ipairs(SET11.keys) do
+		if e.group == "setting" and e.kind ~= "map" and e.def ~= SET11.unset and e.def ~= nil then
+			if fresh[e.key] ~= e.def then
+				badDefault[#badDefault + 1] = e.key .. "=" .. tostring(fresh[e.key]) .. "/期望" .. tostring(e.def)
+			end
+		end
+	end
+	ok(#badDefault == 0, "11.1: applyDefaults 缺省值与注册表默认值逐键一致" ..
+		(#badDefault == 0 and "" or ("(" .. table.concat(badDefault, ";") .. ")")))
+
+	-- 恢复默认: 先把设置键写成非默认值, 再调 UI.resetSettings, 必须全部回默认
+	local gdb11 = _G.HuaGuDuoDB
+	gdb11.scale, gdb11.showCD, gdb11.hudCorner, gdb11.x, gdb11.y = 2.5, false, "BOTTOMRIGHT", 123, -456
+	gdb11.enabled, gdb11.autoRacial, gdb11.disableAOE = false, false, true
+	gdb11.ttsVoice, gdb11.ttsScope = "male_calm", "next"
+	local okReset = pcall(ui11.resetSettings)
+	ok(okReset, "11.1: UI.resetSettings 可执行")
+	local notReset = {}
+	for _, e in ipairs(SET11.keys) do
+		if e.reset and e.kind ~= "map" then
+			local want = e.def
+			if want == SET11.unset then want = nil end
+			if gdb11[e.key] ~= want then
+				notReset[#notReset + 1] = e.key .. "=" .. tostring(gdb11[e.key])
+			end
+		end
+	end
+	ok(#notReset == 0, "11.1: 恢复默认覆盖全部设置键(无键丢失)" ..
+		(#notReset == 0 and "" or ("(未复位: " .. table.concat(notReset, ",") .. ")")))
+	ok(gdb11.hideAutoAttack ~= nil and next(gdb11.hideAutoAttack) == nil, "11.1: 恢复默认清空按专精的 hideAutoAttack")
+
+	-- 迁移: 注册表 migrate 标记驱动(决策/爆发/治疗开关表 + throttleInterval + envReport)
+	local mig = { meta = { cfgVersion = 1 }, decisionFlags = { a = true }, burstFlags = { b = true },
+		healFlags = { c = true }, throttleInterval = 0.1, envReport = "x" }
+	local okMig = _G.HuaGuDuo.migrateConfig(mig)
+	ok(okMig and next(mig.decisionFlags) == nil and next(mig.burstFlags) == nil and next(mig.healFlags) == nil
+		and mig.throttleInterval == 0 and mig.envReport == nil,
+		"11.1: migrateConfig 按注册表 migrate 标记重置(决策/爆发/治疗/throttle/envReport)")
+
+	-- 11.2 showPage: 公开页 1..4 与内部帧一一对应, 只建 4 帧, 旧入口行为不变
+	ok(type(ui11.pages) == "table" and #ui11.pages == 4, "11.2: 只建 4 个页帧(实际 " .. tostring(ui11.pages and #ui11.pages) .. ")")
+	local identity = true
+	for i = 1, 4 do if not ui11.pageMap or ui11.pageMap[i] ~= i then identity = false end end
+	ok(identity, "11.2: PAGE_MAP 为恒等映射(公开页号==内部帧下标)")
+	local pageOk, pageErr = pcall(function()
+		for i = 1, 4 do
+			ui11.showPage(i)
+			for k = 1, 4 do
+				if (k == i) ~= ui11.pages[k]:IsShown() then
+					error("showPage(" .. i .. ") 后页帧 " .. k .. " 显示态不符")
+				end
+			end
+		end
+		ui11.showPage(99)
+	end)
+	ok(pageOk, "11.2: showPage(1..4) 每次只显示对应页帧, 非法页号回落基本页" ..
+		(pageOk and "" or (": " .. tostring(pageErr))))
+	ok(ui11.pages[1]:IsShown(), "11.2: 非法页号(99) 回落到基本页")
+	if slashFn then
+		local okSlash = pcall(slashFn, "")
+		ok(okSlash and _G.HuaGuDuoPanel ~= nil, "11.2: 旧入口 /hgd 仍可打开面板(落到当前页)")
+	end
+
+	-- 11.3 控件注册表与覆盖守卫
+	local audit = ui11.settingsAudit()
+	ok(audit ~= nil and audit.total == #SET11.keys, "11.3: 审计口总数与注册表一致")
+	ok(#audit.missingCtl == 0, "11.3: 注册表登记的控件全部存在(缺 " .. tostring(#audit.missingCtl) .. " 个)")
+	ok(audit.controls >= 20, "11.3: 已登记控件数 ≥20(实际 " .. tostring(audit.controls) .. ")")
+	local depMap = {}
+	for _, d in ipairs(audit.deps) do depMap[d.key] = d.dep end
+	ok(depMap.ttsVoice == "ttsEnabled" and depMap.ttsVolume == "ttsEnabled" and depMap.ttsScope == "ttsEnabled",
+		"11.3: 朗读三键声明依赖 ttsEnabled")
+	ok(depMap.hudSideScale == "showIcon" and depMap.hudDensity == "showIcon" and depMap.hudAutoAdapt == "showIcon",
+		"11.3: 信息带三项声明依赖 showIcon")
+	ok(#audit.deps >= 6, "11.3: 依赖条件已登记(" .. #audit.deps .. " 条)")
+	local pageOf = {}
+	for _, e in ipairs(SET11.keys) do if e.page and e.page > 0 then pageOf[e.key] = e.page end end
+	ok(pageOf.enabled == 1 and pageOf.scale == 2 and pageOf.autoRacial == 3 and pageOf.healThreshold_shield == 4,
+		"11.3: 键→页面映射覆盖四页(基本/显示/输出/治疗)")
+
+	-- 11.4 死资产零引用: Glow 与 LibCustomGlow 不再加载、不在 TOC、不在仓库
+	ok(_G.HuaGuDuo.Glow == nil, "11.4: HuaGuDuo.Glow 不再存在(零调用资产已删)")
+	local tocHits, tocDead = 0, 0
+	for _, tn in ipairs({ "HuaGuDuo.toc", "HuaGuDuo_Wrath.toc", "HuaGuDuo_Mists.toc",
+		"HuaGuDuo_TBC.toc", "HuaGuDuo_Vanilla.toc" }) do
+		local body = readRepo(tn)
+		if body then
+			if body:find("Glow", 1, true) or body:find("LibCustomGlow", 1, true) then tocHits = tocHits + 1 end
+		else
+			tocDead = tocDead + 1
+		end
+	end
+	ok(tocDead == 0 and tocHits == 0, "11.4: 5 个 TOC 均不再登记 Glow/LibCustomGlow(命中 " .. tocHits .. " 个)")
+	ok(readRepo("UI/Glow.lua") == nil and readRepo("Libs/LibCustomGlow-1.0/LibCustomGlow-1.0.lua") == nil,
+		"11.4: Glow.lua 与 LibCustomGlow 文件已从仓库删除")
+	ok(_G.HuaGuDuo.LibStub == nil and LibStub ~= nil, "11.4: LibStub 仍随包(APL 解码可选桥), 未被误删")
+
+	-- 11.5 语音元数据单一来源 + 全预设解析 + 显式失败(禁止静默回落 female_calm)
+	if V11 then
+		local vst11 = V11.state()
+		ok(vst11.previewMax == 2.5, "11.5: 试听上限 2.5s(Voice.PREVIEW_MAX)")
+		local idxVoices = _G.HuaGuDuo.VoiceIndex.voices
+		local catOk = true
+		for _, v in ipairs(idxVoices) do
+			if V11.voiceLabel[v.key] ~= v.label or V11.voicePrefix[v.key] ~= v.prefix
+				or V11.voiceGroup[v.key] ~= v.group then catOk = false end
+		end
+		ok(catOk, "11.5: 音色 ID/名称/分组/文件前缀全部来自索引(运行期唯一来源)")
+		local presetsOk, missP = V11.verifyPresets()
+		ok(presetsOk and #missP == 0, "11.5: 3 音色 × 3 音量 = 9 组预设全部可解析" ..
+			(presetsOk and "" or ("(" .. table.concat(missP, ",") .. ")")))
+		-- 源码里不应再有音色字面量表(第二份)
+		local uiSrc, voiceSrc = readRepo("UI/UI.lua") or "", readRepo("UI/Voice.lua") or ""
+		ok(not uiSrc:find("female_bright", 1, true), "11.5: UI.lua 不再抄音色字面量")
+		ok(not voiceSrc:find("female_bright", 1, true), "11.5: Voice.lua 不再抄音色字面量")
+		-- 无效预设: 显式失败 + 计数, 不回落 female_calm
+		local realPlay11 = _G.PlaySoundFile
+		local paths11 = {}
+		_G.PlaySoundFile = function(p) paths11[#paths11 + 1] = tostring(p) return true end
+		local bad0 = V11.stats.badPreset or 0
+		local keepVoice11 = gdb11.ttsVoice
+		gdb11.ttsVoice = "female_nope"
+		local okBad = V11.play("圣光之锤")
+		ok(okBad == false and (V11.stats.badPreset or 0) == bad0 + 1 and #paths11 == 0,
+			"11.5: 无效音色预设: 显式失败并计数, 不静默回落(零播放)")
+		local okPrevBad = V11.preview("圣光之锤")
+		ok(okPrevBad == false, "11.5: 无效音色试听被拒(显式失败)")
+		gdb11.ttsVoice = keepVoice11
+		_G.PlaySoundFile = realPlay11
+
+		-- 试听: 播放 + 2.5s 到点自停 + 面板关闭即停
+		local realPlay12 = _G.PlaySoundFile
+		local realTime12 = GetTime
+		local t12 = 9000
+		GetTime = function() return t12 end
+		_G.PlaySoundFile = function() return true end
+		gdb11.ttsVoice, gdb11.ttsVolume = "male_calm", "mid"
+		local okPrev, infoPrev = V11.preview("圣光之锤")
+		ok(okPrev == true and V11.state().previewing == true, "11.5: 试听入口可播放并进入试听态" ..
+			(okPrev and "" or (": " .. tostring(infoPrev))))
+		t12 = t12 + 2.4
+		V11.previewTick()
+		ok(V11.state().previewing == true, "11.5: 试听 2.4s 时仍在播(未提前截断)")
+		t12 = t12 + 0.2
+		V11.previewTick()
+		ok(V11.state().previewing == false, "11.5: 试听超过 2.5s 自动停止")
+		ok(V11.preview("圣光之锤") == true, "11.5: 可再次试听")
+		--[离线桩的 Hide 不自动触发 OnHide(真实客户端会), 这里按客户端时序手动触发一次]
+		local onHideCfg = ui11.config:GetScript("OnHide")
+		ui11.config:Hide()
+		if onHideCfg then onHideCfg() end
+		ok(onHideCfg ~= nil, "11.5: 设置面板挂了 OnHide(关闭即停试听)回调")
+		ok(V11.state().previewing == false, "11.5: 设置面板关闭 → 试听立即停")
+		ui11.config:Show()
+		GetTime = realTime12
+		_G.PlaySoundFile = realPlay12
+
+		-- 语音出口: 四条子命令都能跑, 输出含关键字段, 且不弹 UI
+		if slashFn then
+			local function runVoice(sub)
+				local out = {}
+				local rp = print
+				print = function(...) out[#out + 1] = table.concat({ ... }, " ") end
+				local okc, e = pcall(slashFn, sub)
+				print = rp
+				return okc, table.concat(out, "\n"), e
+			end
+			_G.InCombatLockdown = function() return true end
+			local panelWas = _G.HuaGuDuoPanel:IsShown()
+			local okSt, outSt = runVoice("voice status")
+			ok(okSt and outSt:find("音色=", 1, true) ~= nil and outSt:find("预设无效=", 1, true) ~= nil,
+				"11.5: /hgd voice status 输出音色/统计")
+			local okLs, outLs = runVoice("voice list")
+			ok(okLs and outLs:find("预设解析", 1, true) ~= nil and outLs:find("male_calm", 1, true) ~= nil,
+				"11.5: /hgd voice list 输出音色分组与预设解析结果")
+			local okTt, outTt = runVoice("tts test")
+			ok(okTt and outTt:find("试听", 1, true) ~= nil, "11.5: /hgd tts test 别名可用并给出试听结果")
+			local okStop, outStop = runVoice("voice stop")
+			ok(okStop and outStop:find("已停止", 1, true) ~= nil, "11.5: /hgd voice stop 停止队列与试听")
+			local okBadCmd, outBad = runVoice("voice nope")
+			ok(okBadCmd and outBad:find("用法", 1, true) ~= nil, "11.5: 未知子命令给出用法")
+			ok(_G.HuaGuDuoPanel:IsShown() == panelWas, "11.5: 语音命令不打开/关闭面板(战斗中也无 UI 弹出)")
+			_G.InCombatLockdown = function() return false end
+		end
+	end
 end
 
 print(string.format("结果: %d 通过, %d 失败", pass, fail))

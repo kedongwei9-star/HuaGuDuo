@@ -790,7 +790,7 @@ for (const fi of fileInfo) {
 
 // 6) Global namespace leaks: bare global writes that are not part of the
 // addon's documented namespace and not known API names.
-const LEAK_ALLOW = /^(HuaGuDuo|HuaGuDuoDB|HGD_|LibStub$|LibCustomGlow$|[A-Z][A-Z0-9_]+$)/;
+const LEAK_ALLOW = /^(HuaGuDuo|HuaGuDuoDB|HGD_|LibStub$|[A-Z][A-Z0-9_]+$)/;
 for (const [name, defs] of definedGlobals) {
   if (LEAK_ALLOW.test(name)) continue;
   if (knownGlobals.has(name)) continue;

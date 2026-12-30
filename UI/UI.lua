@@ -49,19 +49,6 @@ local loadTimeDB = db
 -- 2) 语义变过的标量字段重置: throttleInterval旧版残留0.1/0.05会让新版推荐被节流卡顿, 强制回0
 -- 3) 用户自定义保留: enabled/keybind/scale/显示开关/位置/lockPos/poolSize等不受影响
 -- /hgd import导入旧版设置串后也会调用本函数, 保证导入配置同样经过迁移]
-local CONFIG_VERSION = 30
-function HuaGuDuo.migrateConfig(d)
-if type(d) ~= "table" then return false end
-d.meta = d.meta or {}
-if d.meta.cfgVersion == CONFIG_VERSION then return false end
-d.decisionFlags = {}
-d.burstFlags = {}
-d.healFlags = {}
-d.throttleInterval = 0
-d.envReport = nil
-d.meta.cfgVersion = CONFIG_VERSION
-return true
-end
 --[2026-10-13 迁移时序修正: SavedVariables在VARIABLES_LOADED事件才回填进HuaGuDuoDB,
 -- 若在UI.lua加载期(回填前)执行迁移, 重置字段会被存档旧值覆盖回去, 迁移失效.
 -- 迁移延后到PLAYER_LOGIN(晚于VARIABLES_LOADED, 回填已完成)执行一次.
@@ -105,30 +92,212 @@ local SETTINGS = {
 	sideMin = 0.5, sideMax = 1.0,
 	posLimit = 4096,
 	panelMaxW = 420, panelMaxH = 220,
-	--[字段白名单(唯一来源): 类型 + 取值范围. 导出与导入共用, 避免"能导出却导入不了"的漂移]
-	fields = {
-		enabled = "bool", keybind = "str", keybind2 = "str", keybindCycle = "str",
-		scale = "num", showCD = "bool", dimCooldown = "bool", showIcon = "bool",
-		hudFade = "bool", lockPos = "bool", autoRacial = "bool", autoTrinket = "bool",
-		autoPotion = "bool", disableAOE = "bool", hideHud = "bool",
-		hudSideScale = "num", hudDensity = "enum", hudAutoAdapt = "bool",
-		ttsEnabled = "bool", ttsVoice = "enum", ttsVolume = "enum", ttsScope = "enum",
-		hudCorner = "corner", x = "num", y = "num",
-	},
-	bounds = {
-		scale = { 0.5, 3.0 },
-		hudSideScale = { 0.5, 1.0 },
-		x = { -4096, 4096 },
-		y = { -4096, 4096 },
-	},
-	--[枚举字段的合法值(与 applyDefaults 的回落表同口径)]
-	enum = {
-		hudDensity = { minimal = true, standard = true, assist = true },
-		ttsVoice = { female_calm = true, female_bright = true, male_calm = true },
-		ttsVolume = { low = true, mid = true, high = true },
-		ttsScope = { current = true, next = true, both = true },
-	},
+	--[哨兵: 该键的"默认状态"就是不存在(清掉), 用于 keybind2/keybindCycle]
+	unset = {},
 }
+--[2026-12-30 总览修复(设置键单一来源): 逐键注册表是"恢复默认 / 导出 / 导入 / 迁移 / 控件映射"的
+-- 唯一清单. 此前这四处各抄一份:
+--   · 恢复默认 19 项, 导出 26 项 → enabled/autoRacial/autoTrinket/autoPotion/disableAOE/hudCorner/x/y
+--     这 8 个键"能导出但不能恢复默认";
+--   · 迁移另有一份写死的重置键(decisionFlags/burstFlags/healFlags/throttleInterval/envReport);
+--   · 控件与页签是手工建的, 没有"键→页面/控件"的对照, 漏了也没人发现.
+-- 字段口径:
+--   key    存档键名
+--   kind   bool / str / num / enum / corner / map / legacy
+--   def    默认值(仅标量); SETTINGS.unset = 默认删除该键; map 类型不写默认值(只保证是表)
+--   group  setting=用户设置(参与 reset/export/import 三方); spec=按专精表; internal=内部/调试;
+--          legacy=已删功能残键(只在 applyDefaults 清理, 幂等)
+--   page   设置页(1 基本 / 2 显示 / 3 输出 / 4 治疗; 0=无页面控件, 由拖动/命令写入)
+--   ctl    UI.ctl 里的控件键(buildConfig 末尾回填; 无控件则不给该字段)
+--   dep    依赖键: 只有依赖键为"真"时该键才有意义(覆盖守卫按此断言, 本轮不改视觉)
+--   enum   合法值列表(enum 类型); min/max 数值边界(num 类型)
+--   export / reset / imp  三类清单的开关(缺省: group=="setting" 时均为 true)
+-- 清单与源码/存档的一致性由 tools/ui_smoke.lua §11 与 tools/apl_data_audit_test.lua 断言]
+SETTINGS.keys = {
+	-- 基本页
+	{ key = "enabled", kind = "bool", def = true, group = "setting", page = 1, ctl = "enableCb" },
+	{ key = "keybind", kind = "str", def = "F8", group = "setting", page = 1, ctl = "bindBtn" },
+	{ key = "keybind2", kind = "str", def = SETTINGS.unset, group = "setting", page = 1, ctl = "bindBtn2" },
+	{ key = "keybindCycle", kind = "str", def = SETTINGS.unset, group = "setting", page = 1, ctl = "bindBtn3" },
+	-- 显示页
+	--[P0-02: 主面板缩放 0.5~3.0, 导入串超界值/旧存档脏值在此限幅]
+	{ key = "scale", kind = "num", def = 1.0, min = 0.5, max = 3.0, group = "setting", page = 2, ctl = "scaleSlider" },
+	{ key = "showCD", kind = "bool", def = true, group = "setting", page = 2, ctl = "showCb" },
+	{ key = "dimCooldown", kind = "bool", def = true, group = "setting", page = 2, ctl = "dimCb" },
+	{ key = "showIcon", kind = "bool", def = true, group = "setting", page = 2, ctl = "showIconCb" },
+	--[hudFade: 非战斗且鼠标不在信息带上时整条淡出到 0, 进战/移入淡入到 1; 只 SetAlpha 不 Hide]
+	{ key = "hudFade", kind = "bool", def = true, group = "setting", page = 2, ctl = "fadeCb" },
+	--[hideHud: 只隐藏信息带显示; 推荐计算/按键/模式切换/朗读照常跑]
+	{ key = "hideHud", kind = "bool", def = false, group = "setting", page = 2, ctl = "hideHudCb" },
+	--[3槽HUD: 两侧槽相对中心槽缩放, 0.5~1.0]
+	{ key = "hudSideScale", kind = "num", def = 0.75, min = 0.5, max = 1.0, group = "setting", page = 2,
+		ctl = "sideSlider", dep = "showIcon" },
+	--[信息密度三档: 只决定"显示哪些模块", 不参与推荐/施法判定]
+	{ key = "hudDensity", kind = "enum", def = "minimal", enum = { "minimal", "standard", "assist" },
+		group = "setting", page = 2, ctl = "hudDensityBtn", dep = "showIcon" },
+	--[场景自动适配: 关闭后仅保留"不显示过期信息"硬规则]
+	{ key = "hudAutoAdapt", kind = "bool", def = true, group = "setting", page = 2,
+		ctl = "hudAutoAdaptCb", dep = "showIcon" },
+	--[技能朗读: 默认关闭; 音色/音量/范围的合法值与默认值取自音频索引, 见 initRegistry]
+	{ key = "ttsEnabled", kind = "bool", def = false, group = "setting", page = 2, ctl = "ttsEnabledCb" },
+	-- ttsVoice/ttsVolume 的 def 与 enum 在下面按音频索引(Data/VoiceIndex.lua)回填, 不另抄一份
+	{ key = "ttsVoice", kind = "enum", group = "setting", page = 2, ctl = "ttsVoiceBtn", dep = "ttsEnabled" },
+	{ key = "ttsVolume", kind = "enum", group = "setting", page = 2, ctl = "ttsVolumeBtn", dep = "ttsEnabled" },
+	{ key = "ttsScope", kind = "enum", def = "both", group = "setting", page = 2, ctl = "ttsScopeBtn",
+		dep = "ttsEnabled" },
+	--[治疗一键驱散: 默认关闭; P0-04 安全隔离 → 导入串不写回(imp=false), 只能设置页手动开]
+	{ key = "dispelEnabled", kind = "bool", def = false, group = "setting", page = 2, ctl = "dispelCb",
+		imp = false },
+	-- 角标贴角/信息带位置: 由拖动写入(无页面控件), 但属于用户设置, 必须能导出/导入/恢复默认
+	--[角标贴角: 默认左上(右下与 ElvUI 小地图热区重叠); 已有合法角名不强制改写]
+	{ key = "hudCorner", kind = "corner", def = "TOPLEFT", group = "setting", page = 0, ctl = "badge" },
+	--[x/y: 信息带位置偏移, ±4096 限幅(防导入串把信息带丢到屏幕外)]
+	{ key = "x", kind = "num", def = -200, min = -4096, max = 4096, group = "setting", page = 0, ctl = "panel" },
+	{ key = "y", kind = "num", def = 100, min = -4096, max = 4096, group = "setting", page = 0, ctl = "panel" },
+	-- 输出页
+	{ key = "lockPos", kind = "bool", def = false, group = "setting", page = 1, ctl = "lockCb" },
+	{ key = "autoRacial", kind = "bool", def = true, group = "setting", page = 3, ctl = "autoRacialCb" },
+	{ key = "autoTrinket", kind = "bool", def = true, group = "setting", page = 3, ctl = "autoTrinketCb" },
+	{ key = "autoPotion", kind = "bool", def = true, group = "setting", page = 3, ctl = "autoPotionCb" },
+	{ key = "disableAOE", kind = "bool", def = false, group = "setting", page = 3, ctl = "aoeCb" },
+	-- 按专精表(不导出; 恢复默认清空)
+	{ key = "hideAutoAttack", kind = "map", group = "spec", page = 2, ctl = "hideAutoCb", reset = true },
+	-- 内部/调试/按专精调参: 登记在册(禁止再散写), 不参与设置串
+	{ key = "autoBurst", kind = "bool", def = true, group = "internal", page = 3 },
+	{ key = "useDirectDispatch", kind = "bool", def = true, group = "internal", page = 2, ctl = "ddCb" },
+	{ key = "targetMode", kind = "enum", def = "smart", enum = { "smart", "single", "aoe" },
+		group = "internal", page = 1 },
+	{ key = "poolSize", kind = "num", def = 500, group = "internal", page = 0 },
+	{ key = "throttleInterval", kind = "num", def = 0, group = "internal", page = 0, migrate = true },
+	{ key = "idleEvalFloor", kind = "num", group = "internal", page = 0 },
+	{ key = "cfgScale", kind = "num", group = "internal", page = 0 },
+	{ key = "cfgX", kind = "num", group = "internal", page = 0 },
+	{ key = "cfgY", kind = "num", group = "internal", page = 0 },
+	{ key = "maxFightLogs", kind = "num", def = 10, group = "internal", page = 0 },
+	{ key = "selectedAPL", kind = "str", group = "internal", page = 1 },
+	{ key = "pestilenceTargets", kind = "num", group = "internal", page = 3 },
+	{ key = "swlBossNames", kind = "bool", group = "internal", page = 3 },
+	{ key = "swiftmendHealthDiff", kind = "num", group = "internal", page = 4 },
+	{ key = "healThreshold_tank", kind = "num", def = 40000, min = 0, max = 100000, group = "internal", page = 4 },
+	{ key = "healThreshold_shield", kind = "num", def = 85, min = 0, max = 100, group = "internal", page = 4 },
+	{ key = "healThreshold_flash", kind = "num", def = 50, min = 0, max = 100, group = "internal", page = 4 },
+	{ key = "healThreshold_pom", kind = "num", def = 50, min = 0, max = 100, group = "internal", page = 4 },
+	{ key = "healThreshold_penance", kind = "num", def = 50, min = 0, max = 100, group = "internal", page = 4 },
+	{ key = "debugMT", kind = "bool", group = "internal", page = 0 },
+	{ key = "debugPower", kind = "bool", group = "internal", page = 0 },
+	{ key = "noQueueMM", kind = "bool", group = "internal", page = 0 },
+	{ key = "noRuneGate", kind = "bool", group = "internal", page = 0 },
+	{ key = "sounds", kind = "map", group = "internal", page = 1, ctl = "sndCb" },
+	{ key = "config", kind = "map", group = "internal", page = 1, ctl = "mechCb" },
+	{ key = "burstPolicy", kind = "map", group = "internal", page = 3 },
+	{ key = "decisionFlags", kind = "map", group = "internal", page = 3, migrate = true },
+	{ key = "burstFlags", kind = "map", group = "internal", page = 3, migrate = true },
+	{ key = "healFlags", kind = "map", group = "internal", page = 4, migrate = true },
+	{ key = "castOff", kind = "map", group = "spec", page = 3 },
+	{ key = "tankCfg", kind = "map", group = "spec", page = 4 },
+	{ key = "customAPL", kind = "map", group = "internal", page = 3 },
+	{ key = "profiles", kind = "map", group = "internal", page = 0 },
+	{ key = "activeProfile", kind = "str", group = "internal", page = 0 },
+	{ key = "raidCD", kind = "map", group = "internal", page = 0 },
+	{ key = "fightLogs", kind = "map", group = "internal", page = 0 },
+	{ key = "importedAPLs", kind = "map", group = "internal", page = 1 },
+	{ key = "envReport", kind = "str", group = "internal", page = 0, migrate = true },
+	{ key = "meta", kind = "map", group = "internal", page = 0 },
+	-- 已删功能的存档残键: 只在 applyDefaults 里一次性清掉(幂等), 不写默认值
+	{ key = "alpha", kind = "legacy" },
+	{ key = "showName", kind = "legacy" },
+	{ key = "showBorder", kind = "legacy" },
+	{ key = "skin", kind = "legacy" },
+	{ key = "skinCustom", kind = "legacy" },
+	{ key = "hud", kind = "legacy" },
+	{ key = "loopMode", kind = "legacy" },
+	{ key = "sequences", kind = "legacy" },
+	{ key = "indexMode", kind = "legacy" },
+	{ key = "useGlovesAuto", kind = "legacy" },
+	{ key = "traceDump", kind = "legacy" },
+	{ key = "traceMeta", kind = "legacy" },
+}
+--[音色/音量 ID、显示名、默认值取 Data/VoiceIndex.lua(生成物): 运行期只认这一份;
+-- 索引缺失时朗读不可用(设置页会显式提示), 不做静默回落]
+--[用挂到 SETTINGS 上的函数做派生: 内部局部变量不占主 chunk 的 200 local 配额]
+SETTINGS.initRegistry = function(S)
+	local vidx = _G.HuaGuDuo and HuaGuDuo.VoiceIndex or nil
+	local vorder, vlabel, volorder, vollabel = {}, {}, {}, {}
+	if type(vidx) == "table" then
+		if type(vidx.voices) == "table" then
+			for i = 1, #vidx.voices do
+				local v = vidx.voices[i]
+				if type(v) == "table" and type(v.key) == "string" and v.key ~= "" then
+					vorder[#vorder + 1] = v.key
+					vlabel[v.key] = v.label or v.key
+				end
+			end
+		end
+		if type(vidx.volumes) == "table" then
+			for i = 1, #vidx.volumes do
+				local v = vidx.volumes[i]
+				if type(v) == "table" and type(v.key) == "string" and v.key ~= "" then
+					volorder[#volorder + 1] = v.key
+					vollabel[v.key] = v.label or v.key
+				end
+			end
+		end
+	end
+	S.voiceOrder, S.voiceLabel = vorder, vlabel
+	S.volumeOrder, S.volumeLabel = volorder, vollabel
+	-- scope 是 UI/播放行为自带的三档(音频索引里没有对应目录), 全仓只在这里定义一次
+	S.scopeOrder = { "current", "next", "both" }
+	S.scopeLabel = { current = "当前", next = "下一个", both = "两者" }
+	S.voiceDefault = vorder[1] or "female_calm"
+	-- 由注册表派生导入/导出/默认值校验用的索引表(不再手写第二份)
+	S.fields, S.enum, S.bounds, S.imp = {}, {}, {}, {}
+	for _, e in ipairs(S.keys) do
+		if e.key == "ttsVoice" then
+			e.enum, e.def = vorder, S.voiceDefault
+		elseif e.key == "ttsVolume" then
+			e.enum = volorder
+			e.def = (vollabel.mid and "mid") or volorder[1] or "mid"
+		elseif e.key == "ttsScope" then
+			e.enum = S.scopeOrder
+		end
+		S.fields[e.key] = e.kind
+		if e.enum then
+			local set = {}
+			for _, v in ipairs(e.enum) do set[v] = true end
+			S.enum[e.key] = set
+		end
+		if e.min and e.max then S.bounds[e.key] = { e.min, e.max } end
+		if e.group == "setting" then
+			if e.export == nil then e.export = true end
+			if e.reset == nil then e.reset = true end
+			if e.imp == nil then e.imp = true end
+			S.imp[e.key] = e.imp
+		end
+	end
+end
+SETTINGS.initRegistry(SETTINGS)
+SETTINGS.initRegistry = nil
+local CONFIG_VERSION = 30
+--[2026-12-30 总览修复(设置键单一来源): 迁移要重置的键不再另抄一份, 由注册表的 migrate 标记驱动.
+-- 注册表里 migrate=true 的条目: map 类型清成空表, 标量清成 nil(缺省值由 applyDefaults 重新补)]
+function HuaGuDuo.migrateConfig(d)
+if type(d) ~= "table" then return false end
+if type(d.meta) ~= "table" then d.meta = {} end
+if d.meta.cfgVersion == CONFIG_VERSION then return false end
+for _, e in ipairs(SETTINGS.keys) do
+	if e.migrate then
+		if e.kind == "map" then
+			d[e.key] = {}
+		elseif e.def ~= nil and e.def ~= SETTINGS.unset then
+			d[e.key] = e.def
+		else
+			d[e.key] = nil
+		end
+	end
+end
+d.meta.cfgVersion = CONFIG_VERSION
+return true
+end
 local function clampNum(v, minV, maxV, def)
 	v = tonumber(v)
 	if not v or v ~= v then return def end
@@ -141,86 +310,48 @@ local function applyDefaults(t)
 -- 因 Lua 的 and/or 取值规则落到 `or true`, 用户关掉开关后 /reload 又被重置为开(enabled/showCD/
 -- dimCooldown/autoBurst/autoRacial/autoTrinket/autoPotion/showIcon 全中).
 -- 统一改为"仅在缺省(nil)时补默认值", 显式 false 原样保留; 各键默认值与修复前完全一致]
-if t.enabled == nil then t.enabled = true end
-t.keybind = t.keybind or "F8"
+--[2026-12-30 总览修复(设置键单一来源): 标量默认值/限幅/枚举回落改为遍历 SETTINGS.keys,
+-- 与"恢复默认/导出/导入"共用同一份注册表. 口径与逐行写法完全一致:
+--   bool/str: 仅缺省补默认; num: clampNum 限幅(缺省用默认); enum/corner: 非法值回落默认;
+--   legacy: 直接清成 nil(幂等清理已删功能的残键); map: 只保证是表, 子默认值仍在下面逐项补齐]
+for _, e in ipairs(SETTINGS.keys) do
+	local k, kind, def = e.key, e.kind, e.def
+	if kind == "legacy" then
+		t[k] = nil
+	elseif kind == "map" then
+		if type(t[k]) ~= "table" then t[k] = {} end
+	elseif def ~= nil and kind ~= "unset" then
+		if def ~= SETTINGS.unset then
+			if kind == "num" then
+				if e.min and e.max then
+					t[k] = clampNum(t[k], e.min, e.max, def)
+				else
+					local n = tonumber(t[k])
+					if not n or n ~= n then t[k] = def end
+				end
+			elseif kind == "enum" then
+				local hit = false
+				for _, v in ipairs(e.enum or {}) do
+					if t[k] == v then hit = true break end
+				end
+				if not hit then t[k] = def end
+			elseif kind == "corner" then
+				if not HUD_CORNERS[t[k]] then t[k] = def end
+			elseif t[k] == nil then
+				t[k] = def
+			end
+		end
+	end
+end
 if t.keybind == "ALT-1" then t.keybind = "F8" end
---[2026-12-30 P0-02: 缩放既要挡住导入串的超界值(scale=50 → 5700×2500 px),
--- 也要兜住旧存档里已落盘的历史脏值; 缺省仍是 1.0]
-t.scale = clampNum(t.scale, SETTINGS.scaleMin, SETTINGS.scaleMax, 1.0)
---[2026-12-29 M6 UI取舍: 「资源条轨道」透明度设置项随跑马灯/血条/蓝条一并删除,
--- 旧存档残留 alpha 键在此一次性清理(幂等), 不影响其它显示设置]
-t.alpha = nil
-if t.showCD == nil then t.showCD = true end
---[2026-11-13 安全按钮直投: 默认开启; 关闭后回退旧GAP派发, 供真机A/B回归]
-t.useDirectDispatch = t.useDirectDispatch ~= false
---[2026-12-29 HUD最小化(用户取舍): 装饰性开关 showName(技能名称)/showBorder(边框)随装饰元素删除,
--- 旧存档残留键在此一次清理(幂等); 功能性开关(showCD/dimCooldown/showIcon/enabled 等)保持不变]
-t.showName = nil
-t.showBorder = nil
-if t.dimCooldown == nil then t.dimCooldown = true end
-if t.autoBurst == nil then t.autoBurst = true end
-if t.autoRacial == nil then t.autoRacial = true end
-if t.autoTrinket == nil then t.autoTrinket = true end
-if t.autoPotion == nil then t.autoPotion = true end
-t.poolSize = t.poolSize or 500
---[2026-10-08 v0.2 性能优化: throttleInterval默认改为0，每帧更新保证提示零延迟]
-if t.throttleInterval == nil then t.throttleInterval = 0 end
-if t.showIcon == nil then t.showIcon = true end
---[2026-12-29 HUD渐隐(用户新增): 非战斗且鼠标不在 HUD/角标上时整条 HUD 平滑淡出到 0,
--- 鼠标移入或进战平滑淡入到 1; 默认开启. 旧存档缺该键按 true 处理(仅缺省补默认, 显式 false 保留)]
-if t.hudFade == nil then t.hudFade = true end
---[2026-12-29 hideHud(用户新增): 默认 false. 开启后只隐藏信息带显示(Hide, 不占视觉),
--- 推荐计算/按键施放/模式切换/朗读全部继续跑; 角标仍按 hover 规则可点开菜单.
--- 记录口径: 隐藏只影响信息带显示, 不影响任何推荐逻辑]
-if t.hideHud == nil then t.hideHud = false end
---[2026-12-29 3槽HUD: 两侧槽相对中心槽的缩放, 默认 0.75, 合法区间 0.5~1.0;
--- 旧存档缺键补默认, 越界值在读取时钳制(见 UI.hudSideScale)]
-if t.hudSideScale == nil then t.hudSideScale = 0.75 end
---[2026-12-30 M6 阶段1(方案 §7): 信息密度三档(极简/标准/辅助), 默认极简; 非法值回落极简.
--- 密度只决定"显示哪些模块的组合", 不参与任何推荐/施法判定]
-if t.hudDensity ~= "minimal" and t.hudDensity ~= "standard" and t.hudDensity ~= "assist" then
-t.hudDensity = "minimal"
-end
---[2026-12-30 M6 阶段1(方案 §6): 场景自动适配开关, 默认开; 缺省补 true, 显式 false 保留.
--- 关闭后只保留规范 §4.2 的"不显示过期信息"硬规则(非战斗/无有效目标不显示过期内容)]
-if t.hudAutoAdapt == nil then t.hudAutoAdapt = true end
---[2026-12-29 技能朗读(打包音频): 默认关闭; 音色/音量/范围三键缺省补默认, 非法值回落默认]
-if t.ttsEnabled == nil then t.ttsEnabled = false end
-if t.ttsVoice ~= "female_calm" and t.ttsVoice ~= "female_bright" and t.ttsVoice ~= "male_calm" then
-t.ttsVoice = "female_calm"
-end
-if t.ttsVolume ~= "low" and t.ttsVolume ~= "mid" and t.ttsVolume ~= "high" then t.ttsVolume = "mid" end
-if t.ttsScope ~= "current" and t.ttsScope ~= "next" and t.ttsScope ~= "both" then t.ttsScope = "both" end
---[2026-12-30 M6 治疗一键驱散: 默认 false. 关闭时本模块对 APL/推荐/按键/HUD 零改动;
--- 只有治疗专精 + 开启时才把驱散作为最高优先级动作插入(不改 APL 数据文件)]
-if t.dispelEnabled == nil then t.dispelEnabled = false end
---[2026-12-30 P0-02: HUD 位置偏移同样限幅(±4096), 防止导入串把信息带丢到屏幕外找不回来]
-t.x = clampNum(t.x, -SETTINGS.posLimit, SETTINGS.posLimit, -200)
-t.y = clampNum(t.y, -SETTINGS.posLimit, SETTINGS.posLimit, 100)
---[2026-12-29 HUD最小化: 角标贴屏幕四角之一; 拖动松手吸附最近角落并写回本键, 旧存档无此键时补默认]
---[2026-12-30 修复(c029de1 泰坦实测): 默认角从右下改为左上 —— 右下与 ElvUI 小地图热区重叠,
--- 悬停/点击会被小地图吃掉. 已有存档里的合法角名(含 TOPRIGHT)不强制改写, 只在非法/缺失时回落左上]
-if not HUD_CORNERS[t.hudCorner] then t.hudCorner = "TOPLEFT" end
-t.burstFlags = t.burstFlags or {}
-t.healFlags = t.healFlags or {}
-t.decisionFlags = t.decisionFlags or {}
---[2026-11-12 彻底移除序列模式: 清理历史存档中的相关字段]
-t.loopMode = nil
-t.sequences = nil
-t.indexMode = nil
---[2026-12-29 M6 UI取舍: 旧存档 HUD 模块开关表(db.hud.modules)里可能留着已删除模块
--- (资源条/血条/蓝条/跑马灯等早期注册过的 id); 现产品没有任何模块注册, 整表清理, 幂等.
--- HudModules 侧按需惰性重建, 因此清表不影响其它功能]
-t.hud = nil
---[2026-11-12 清理: 手套附魔开关统一由 decisionFlags.useGlovesAuto 承载;
--- 旧存档的顶层 useGlovesAuto 迁移一次后删除, Engine/Executor 只读一个入口]
+--[2026-11-13 安全按钮直投: 默认开启; 关闭后回退旧GAP派发, 供真机A/B回归(值由注册表补齐, 这里只做镜像)]
 if t.useDirectDispatch ~= nil then
-local ex = _G.HuaGuDuo and _G.HuaGuDuo.Executor
-if ex then ex.useDirectDispatch = t.useDirectDispatch end
+	local ex = _G.HuaGuDuo and _G.HuaGuDuo.Executor
+	if ex then ex.useDirectDispatch = t.useDirectDispatch end
 end
 if t.useGlovesAuto ~= nil then
-if t.decisionFlags.useGlovesAuto == nil then t.decisionFlags.useGlovesAuto = t.useGlovesAuto end
-t.useGlovesAuto = nil
+	if t.decisionFlags.useGlovesAuto == nil then t.decisionFlags.useGlovesAuto = t.useGlovesAuto end
+	t.useGlovesAuto = nil
 end
 --[2026-11-03 爆发策略默认值: 默认"智能窗口+全部条件", 等待超时自动降级, 兼顾收益与不漏爆发]
 t.burstPolicy = t.burstPolicy or {}
@@ -236,47 +367,28 @@ if bp.stagger == nil then bp.stagger = true end
 if bp.staggerGap == nil then bp.staggerGap = 2 end
 if bp.hasteGuard == nil then bp.hasteGuard = true end
 if bp.hasteKeep == nil then bp.hasteKeep = 5 end
-t.lockPos = t.lockPos or false
---[2026-10-21 4.2新增配置字段默认值: 目标模式/皮肤/档案/音效/团队CD/时间轴/战斗日志]
-t.targetMode = t.targetMode or "smart"
---[2026-12-29 主题/皮肤下架(用户决定): 只保留默认外观, 旧存档里的 skin/skinCustom 键一次性清理
--- (幂等); 不写回默认值, 避免"还有皮肤设置"的假象]
-t.skin = nil
-t.skinCustom = nil
-t.profiles = t.profiles or {}
-t.activeProfile = t.activeProfile or nil
-t.sounds = t.sounds or {}
+--[2026-12-30 总览修复: lockPos/targetMode/profiles/sounds/customAPL/castOff/hideAutoAttack/
+-- fightLogs/maxFightLogs 的表与默认值已由上方注册表循环补齐(map 类型只保证是表),
+-- 这里只保留"表内子项"的默认值, 不再出现第二份逐键默认值]
 --[2026-10-21 4.2回归修复: 提示音新增主开关且默认关闭——原实现无任何开关且默认全开, 目标≤35%的斩杀期
 -- 每次推荐切换(1.5s节流)都响一次, 长时间BOSS战持续提示音; 关闭后行为与4.1完全一致]
 t.sounds.enabled = t.sounds.enabled or false
---[2026-10-21 T3新增: 自定义规则表(按"CLASS:SPEC"存), 默认空表=不介入推荐]
-t.customAPL = t.customAPL or {}
---[2026-10-31 技能级自动释放开关: castOff[specKey][spellID]=true 表示该技能不自动释放;
--- 表默认空(缺失key=全部允许), 存档按"CLASS:SPEC"分专精保存, 切换专精互不影响]
-t.castOff = t.castOff or {}
---[2026-11-04 隐藏普攻兜底: hideAutoAttack[specKey]=true 时APL回落6603不切换图标(保持上一技能显示),
--- 仅影响显示层, 施放载荷不变; 猎人系默认开启, 其余专精默认关闭, 输出页复选框可按专精改]
-t.hideAutoAttack = t.hideAutoAttack or {}
 t.sounds.burst = t.sounds.burst or "IG_MAINMENU_OPTION_CHECKBOX_ON"
 t.sounds.execute = t.sounds.execute or "IG_MAINMENU_OPTION_CHECKBOX_ON"
 t.sounds.overflow = t.sounds.overflow or "IG_MAINMENU_OPTION_CHECKBOX_ON"
-t.raidCD = t.raidCD or { enabled = false, x = 0, y = 0, rows = 8, filter = {} }
-t.fightLogs = t.fightLogs or {}
-t.maxFightLogs = t.maxFightLogs or 10
+t.raidCD = t.raidCD or {}
+if t.raidCD.enabled == nil then t.raidCD.enabled = false end
+if t.raidCD.x == nil then t.raidCD.x = 0 end
+if t.raidCD.y == nil then t.raidCD.y = 0 end
+if t.raidCD.rows == nil then t.raidCD.rows = 8 end
+if type(t.raidCD.filter) ~= "table" then t.raidCD.filter = {} end
 --[2026-11-01 默认打开位置固定屏幕中间: 旧存档里残留的cfgX/cfgY会把设置面板开在偏移位置,
 -- 首次升级清一次(meta.cfgCentered标记), 之后用户拖动仍照旧记忆]
-t.meta = t.meta or {}
 if not t.meta.cfgCentered then
 t.cfgX = 0
 t.cfgY = 0
 t.meta.cfgCentered = true
 end
---[2026-11-29 存档瘦身(重新应用): HGD_Trace 模块已从插件移除(toc 无 HGD_Trace.lua),
--- 代码里所有 HuaGuDuo.Trace 引用均为 if 守卫(HuaGuDuo.Trace=nil 时整段跳过), 但旧存档残留
--- traceDump(实测可达 7.5 万行/约 1MB)/traceMeta 死数据, 无人写入也无人清理. 加载期一次性置 nil,
--- 登出序列化即瘦身; 幂等. fightLogs 是活功能(maxFightLogs)不在此清理]
-if t.traceDump ~= nil then t.traceDump = nil end
-if t.traceMeta ~= nil then t.traceMeta = nil end
 return t
 end
 --[2026-12-29 M6 回归入口: 默认值补齐/存档清理是"每次加载与重载都会跑"的纯函数,
@@ -2245,6 +2357,10 @@ end
 end)
 
 cfg:Hide()
+--[2026-12-30 总览修复(语音出口): 设置面板关闭即停试听(只停试听, 不影响推荐朗读队列)]
+cfg:HookScript("OnHide", function()
+if HuaGuDuo.Voice and HuaGuDuo.Voice.stopPreview then HuaGuDuo.Voice.stopPreview() end
+end)
 
 --[2026-10-12 v2.3 引擎页移除: 循环参数滑条并入显示页]
 --[2026-11-29 精简: 页签4个(基本/显示/输出/治疗), 档案/工具/说明已移除入口]
@@ -2342,7 +2458,11 @@ tabDiv:SetTexture(WHITE)
 tabDiv:SetVertexColor(cv(C.line))
 UI.paintDefault(function() tabDiv:SetVertexColor(cv(C.line)) end)
 
-for i = 1, 7 do
+--[2026-12-30 总览修复(showPage 错位): 原先建 7 个页帧, 公开页 1..4 经 PAGE_MAP={1,2,4,5} 映射到
+-- 内部帧, 3/6/7 三个"档案/工具/说明"空帧仍随面板创建(纯残留, 无任何控件). 现只建 4 帧,
+-- 公开页号与内部帧下标一一对应(PAGE_MAP 恒等), 旧入口 /hgd + UI.showPage(1..4) 行为不变]
+local PAGE_MAP = { 1, 2, 3, 4 }
+for i = 1, 4 do
 local pg = CreateFrame("Frame", nil, cfg)
 pg:SetPoint("TOPLEFT", cfg, "TOPLEFT", 0, PAGE_Y)
 pg:SetSize(CFG_W, 200)
@@ -2358,8 +2478,8 @@ local lastContentH = {}
 local function unifyPanelHeight()
 local h = 0
 for i = 1, 2 do if (TXC.PAGE_FULL_H[i] or 0) > h then h = TXC.PAGE_FULL_H[i] end end
-local dpsH = math.max((-PAGE_Y) + 160 + 24, (-PAGE_Y) + (lastContentH[4] or 0) + 24)
-local healH = math.max((-PAGE_Y) + 84 + 24, (-PAGE_Y) + (lastContentH[5] or 0) + 24)
+local dpsH = math.max((-PAGE_Y) + 160 + 24, (-PAGE_Y) + (lastContentH[3] or 0) + 24)
+local healH = math.max((-PAGE_Y) + 84 + 24, (-PAGE_Y) + (lastContentH[4] or 0) + 24)
 --[2026-11-29 精简: 移除档案/工具/说明页, 面板高度只按基本/显示/输出/治疗四页计算]
 if dpsH > h then h = dpsH end
 if healH > h then h = healH end
@@ -2368,12 +2488,14 @@ h = h + 140
 cfg:SetSize(CFG_W, h)
 end
 
-local PAGE_MAP = { 1, 2, 4, 5 } --[2026-11-29 精简: 去掉档案(3)/工具(7)/说明(6)的映射]
 showPage = function(i)
+--[2026-12-30 总览修复: 页号归一到公开页 1..4; 非法/旧的内部页号按 PAGE_MAP 兜底到基本页]
+i = tonumber(i) or 1
+if i < 1 or i > 4 then i = PAGE_MAP[i] or 1 end
 activePage = i
 --[2026-10-31 切页/关面板时收起"技能自动释放"列表浮层, 防浮层残留盖住其它页签]
 if UI.hideSpellPop then UI.hideSpellPop() end
-for k = 1, 7 do pages[k]:SetShown(false) end
+for k = 1, 4 do pages[k]:SetShown(false) end
 pages[PAGE_MAP[i]]:SetShown(true)
 paintTabs()
 if i == 3 then
@@ -2699,7 +2821,7 @@ b.text = t
 return b
 end
 
-local pageBasic, pageShow, pageDPS, pageHeal = pages[1], pages[2], pages[4], pages[5]
+local pageBasic, pageShow, pageDPS, pageHeal = pages[1], pages[2], pages[3], pages[4]
 
 
 local y = -8
@@ -3348,19 +3470,27 @@ ttsHead:SetPoint("TOPLEFT", pageShow, "TOPLEFT", COL1, y)
 ttsHead:SetText("技能朗读(随包音频)")
 ttsHead:SetTextColor(cv(C.textAccent))
 UI.paintDefault(function() ttsHead:SetTextColor(cv(C.textAccent)) end)
-local TTS_VOICE_LABEL = { female_calm = "女声沉稳", female_bright = "女声明亮", male_calm = "男声沉稳" }
-local TTS_VOICE_ORDER = { "female_calm", "female_bright", "male_calm" }
-local TTS_VOL_LABEL = { low = "低", mid = "中", high = "高" }
-local TTS_VOL_ORDER = { "low", "mid", "high" }
-local TTS_SCOPE_LABEL = { current = "当前", next = "下一个", both = "两者" }
-local TTS_SCOPE_ORDER = { "current", "next", "both" }
+--[2026-12-30 总览修复(音色元数据单一来源): 音色/音量的 ID、名称、默认值只在
+-- Data/VoiceIndex.lua(生成物)里维护一份, 由 SETTINGS 在加载期派生; 朗读范围三档在
+-- UI/Voice.lua(scoping 的行为实现方)里唯一定义. 这里只引用, 不另抄字面量表]
+local TTS_VOICE_LABEL = SETTINGS.voiceLabel
+local TTS_VOICE_ORDER = SETTINGS.voiceOrder
+local TTS_VOL_LABEL = SETTINGS.volumeLabel
+local TTS_VOL_ORDER = SETTINGS.volumeOrder
+local TTS_SCOPE_LABEL = (HuaGuDuo.Voice and HuaGuDuo.Voice.scopeLabel) or SETTINGS.scopeLabel
+local TTS_SCOPE_ORDER = (HuaGuDuo.Voice and HuaGuDuo.Voice.scopeOrder) or SETTINGS.scopeOrder
+--[朗读索引缺失(音频未随包)时显式提示一次, 不做静默回落]
+if #TTS_VOICE_ORDER == 0 or #TTS_VOL_ORDER == 0 then
+print("花咕朵[朗读] 音频索引不可用(Data/VoiceIndex.lua 未加载或为空): 朗读设置不会生效")
+end
 local function ttsRefresh()
-if UI._ttsVoiceBtn then UI._ttsVoiceBtn.text:SetText("音色: " .. (TTS_VOICE_LABEL[db.ttsVoice] or "女声沉稳")) end
-if UI._ttsVolumeBtn then UI._ttsVolumeBtn.text:SetText("音量: " .. (TTS_VOL_LABEL[db.ttsVolume] or "中")) end
-if UI._ttsScopeBtn then UI._ttsScopeBtn.text:SetText("朗读: " .. (TTS_SCOPE_LABEL[db.ttsScope] or "两者")) end
+if UI._ttsVoiceBtn then UI._ttsVoiceBtn.text:SetText("音色: " .. (TTS_VOICE_LABEL[db.ttsVoice] or tostring(db.ttsVoice))) end
+if UI._ttsVolumeBtn then UI._ttsVolumeBtn.text:SetText("音量: " .. (TTS_VOL_LABEL[db.ttsVolume] or tostring(db.ttsVolume))) end
+if UI._ttsScopeBtn then UI._ttsScopeBtn.text:SetText("朗读: " .. (TTS_SCOPE_LABEL[db.ttsScope] or tostring(db.ttsScope))) end
 end
 UI.ttsRefresh = ttsRefresh
 local function cycleList(order, cur)
+if type(order) ~= "table" or #order == 0 then return cur end
 local idx = 1
 for i, k in ipairs(order) do if k == cur then idx = i break end end
 return order[idx % #order + 1]
@@ -3370,7 +3500,7 @@ UI._ttsEnabledCb = makeCheck(pageShow, COL1, y, "开启朗读", function()
 return db.ttsEnabled == true
 end, function(v) db.ttsEnabled = v and true or false end,
 "推荐变化时朗读技能名(默认关闭); 只在换推荐时读, 最短间隔 0.5 秒, 不打断施法/不产生 taint")
-UI._ttsVoiceBtn = makeFlatButton(pageShow, "音色: " .. (TTS_VOICE_LABEL[db.ttsVoice] or "女声沉稳"), 128, 20)
+UI._ttsVoiceBtn = makeFlatButton(pageShow, "音色: " .. (TTS_VOICE_LABEL[db.ttsVoice] or tostring(db.ttsVoice)), 128, 20)
 UI._ttsVoiceBtn:SetPoint("LEFT", pageShow, "TOPLEFT", COL2, y)
 makeTip(UI._ttsVoiceBtn, "朗读音色(点击循环): 女声沉稳 / 女声明亮 / 男声沉稳; 三档音色各一份离线合成音频")
 UI._ttsVoiceBtn:SetScript("OnClick", function()
@@ -3378,14 +3508,14 @@ db.ttsVoice = cycleList(TTS_VOICE_ORDER, db.ttsVoice)
 ttsRefresh()
 end)
 y = y - 28
-UI._ttsVolumeBtn = makeFlatButton(pageShow, "音量: " .. (TTS_VOL_LABEL[db.ttsVolume] or "中"), 96, 20)
+UI._ttsVolumeBtn = makeFlatButton(pageShow, "音量: " .. (TTS_VOL_LABEL[db.ttsVolume] or tostring(db.ttsVolume)), 96, 20)
 UI._ttsVolumeBtn:SetPoint("LEFT", pageShow, "TOPLEFT", COL1, y)
 makeTip(UI._ttsVolumeBtn, "朗读音量(点击循环): 低/中/高. 本客户端没有逐次播放音量 API, 三档为预生成的三个增益文件, 切换即换目录")
 UI._ttsVolumeBtn:SetScript("OnClick", function()
 db.ttsVolume = cycleList(TTS_VOL_ORDER, db.ttsVolume)
 ttsRefresh()
 end)
-UI._ttsScopeBtn = makeFlatButton(pageShow, "朗读: " .. (TTS_SCOPE_LABEL[db.ttsScope] or "两者"), 128, 20)
+UI._ttsScopeBtn = makeFlatButton(pageShow, "朗读: " .. (TTS_SCOPE_LABEL[db.ttsScope] or tostring(db.ttsScope)), 128, 20)
 UI._ttsScopeBtn:SetPoint("LEFT", pageShow, "TOPLEFT", COL2, y)
 makeTip(UI._ttsScopeBtn, "朗读范围(点击循环): 当前推荐 / 下一个推荐 / 两者(先读当前, 间隔 ~0.9s 再读下一个)")
 UI._ttsScopeBtn:SetScript("OnClick", function()
@@ -3437,39 +3567,60 @@ UI.dispelHint = dispelHint
 y = y - 32
 local resetBtn = makeFlatButton(pageShow, "恢复默认设置", 180, 24)
 resetBtn:SetPoint("LEFT", pageShow, "TOPLEFT", COL1, y)
-makeTip(resetBtn, "将主面板大小/两侧槽大小/冷却转圈/冷却暗化/技能带显示/隐藏信息带/非战斗渐隐/信息密度/场景自动适配/朗读/一键驱散/锁定/隐藏普攻兜底/键位 恢复默认并即时生效")
-resetBtn:SetScript("OnClick", function()
-db.scale = 1.0
-db.showCD = true
-db.dimCooldown = true; db.showIcon = true; db.hudFade = true
-db.hideHud = false; db.hudSideScale = 0.75
-db.hudDensity = "minimal"; db.hudAutoAdapt = true
-db.ttsEnabled = false; db.ttsVoice = "female_calm"; db.ttsVolume = "mid"; db.ttsScope = "both"
-db.dispelEnabled = false
+makeTip(resetBtn, "把设置注册表里所有用户设置键(含主面板大小/两侧槽/冷却/渐隐/信息密度/朗读/驱散/键位/自动种族饰品药水/禁用AOE/贴角/信息带位置)恢复默认并即时生效")
+--[2026-12-30 总览修复: 恢复默认改为遍历 SETTINGS.keys(与 /hgd export 同一键集),
+-- 不再手抄一份"恢复默认清单" —— 原清单漏了 enabled/autoRacial/autoTrinket/autoPotion/
+-- disableAOE/hudCorner/x/y 共 8 个键, 出现"能导出却不能恢复默认"]
+UI.resetSettings = function()
+for _, e in ipairs(SETTINGS.keys) do
+if e.reset then
+if e.kind == "map" then
+db[e.key] = {}
+elseif e.def == nil or e.def == SETTINGS.unset then
+db[e.key] = nil
+else
+db[e.key] = e.def
+end
+end
+end
+-- 运行层重放: 缩放/位置/贴角/键位/启用/信息带/HUD 调度/驱散
+applyBrandScale(db.scale or 1)
+panel:ClearAllPoints()
+panel:SetPoint("CENTER", UIParent, "CENTER", db.x or 0, db.y or 0)
+if UI.applyBadgeCorner then UI.applyBadgeCorner() end
+if UI.updateModeBadge then UI.updateModeBadge() end
+if Executor and Executor.setKeybind then Executor.setKeybind(db.keybind or "F8") end
+if Executor and Executor.setKeybind2 then Executor.setKeybind2(db.keybind2) end
+if Executor and Executor.setKeybindCycle then Executor.setKeybindCycle(db.keybindCycle) end
+if Executor and Executor.setEnabled then Executor.setEnabled(db.enabled ~= false) end
 if HuaGuDuo.Dispel and HuaGuDuo.Dispel.Sync then HuaGuDuo.Dispel.Sync() end
---[2026-11-04 隐藏普攻兜底也属于显示设置: 清空按专精覆盖, 回到随兜底行性质的默认值]
-db.hideAutoAttack = {}
-db.lockPos = false; db.keybind = "F8"; db.keybind2 = nil; db.keybindCycle = nil
-applyBrandScale(1)
-scaleSlider:SetValue(1.0)
-showCb:SetChecked(true)
-dimCb:SetChecked(true); showIconCb:SetChecked(true); lockCb:SetChecked(false)
-if fadeCb then fadeCb:SetChecked(true) end
-if hideHudCb then hideHudCb:SetChecked(false) end
-if sideSlider then sideSlider:SetValue(0.75) end
-if UI._ttsEnabledCb then UI._ttsEnabledCb:SetChecked(false) end
-if UI._dispelCb then UI._dispelCb:SetChecked(false) end
+applyHudVisibility()
+if HuaGuDuo.HudManager then HuaGuDuo.HudManager.refresh(true) end
+-- 控件回填(与 syncUI 同口径, 只覆盖本页/本键相关的控件)
+if scaleSlider then scaleSlider:SetValue(db.scale or 1) end
+if showCb then showCb:SetChecked(db.showCD ~= false) end
+if dimCb then dimCb:SetChecked(db.dimCooldown ~= false) end
+if showIconCb then showIconCb:SetChecked(db.showIcon ~= false) end
+if lockCb then lockCb:SetChecked(db.lockPos == true) end
+if fadeCb then fadeCb:SetChecked(db.hudFade ~= false) end
+if hideHudCb then hideHudCb:SetChecked(db.hideHud == true) end
+if sideSlider then sideSlider:SetValue(hudSideScale()) end
+if enableCb then enableCb:SetChecked(db.enabled ~= false) end
+if aoeCb then aoeCb:SetChecked(db.disableAOE == true) end
+if autoRacialCb then autoRacialCb:SetChecked(db.autoRacial ~= false) end
+if autoTrinketCb then autoTrinketCb:SetChecked(db.autoTrinket ~= false) end
+if autoPotionCb then autoPotionCb:SetChecked(db.autoPotion ~= false) end
+if hideAutoCb then hideAutoCb:SetChecked(hideAutoAttackOn()) end
+if UI._ttsEnabledCb then UI._ttsEnabledCb:SetChecked(db.ttsEnabled == true) end
+if UI._dispelCb then UI._dispelCb:SetChecked(db.dispelEnabled == true) end
 if UI.ttsRefresh then UI.ttsRefresh() end
 if UI.hudDensityRefresh then UI.hudDensityRefresh() end
-if HuaGuDuo.HudManager then HuaGuDuo.HudManager.refresh(true) end
-if hideAutoCb then hideAutoCb:SetChecked(hideAutoAttackOn()) end
-bindBtn.text:SetText("按键绑定1: F8")
-bindBtn2.text:SetText("按键绑定2: 未设置")
-bindBtn3.text:SetText("切换APL: 未设置")
-if Executor and Executor.setKeybind then Executor.setKeybind("F8") end
-if Executor and Executor.setKeybind2 then Executor.setKeybind2(nil) end
-if Executor and Executor.setKeybindCycle then Executor.setKeybindCycle(nil) end
-applyHudVisibility()
+if bindBtn and bindBtn.text then bindBtn.text:SetText("按键绑定1: " .. tostring(db.keybind or "F8")) end
+if bindBtn2 and bindBtn2.text then bindBtn2.text:SetText("按键绑定2: " .. tostring(db.keybind2 or "未设置")) end
+if bindBtn3 and bindBtn3.text then bindBtn3.text:SetText("切换APL: " .. tostring(db.keybindCycle or "未设置")) end
+end
+resetBtn:SetScript("OnClick", function()
+UI.resetSettings()
 print("花咕朵: 已恢复默认显示/交互设置")
 end)
 
@@ -4637,8 +4788,8 @@ rebuildSpellPop()
 syncDecision()
 syncBurst()
 local contentH = (-y)
-pages[4]:SetSize(CFG_W, contentH + 8)
-lastContentH[4] = contentH
+pages[3]:SetSize(CFG_W, contentH + 8)
+lastContentH[3] = contentH
 unifyPanelHeight()
 end
 
@@ -4812,8 +4963,8 @@ end
 
 syncHeal()
 local contentH = (-y)
-pages[5]:SetSize(CFG_W, contentH + 8)
-lastContentH[5] = contentH
+pages[4]:SetSize(CFG_W, contentH + 8)
+lastContentH[4] = contentH
 unifyPanelHeight()
 end
 relayoutBurst()
@@ -4900,6 +5051,23 @@ end
 UI.syncFooter(activePage)
 
 --[2026-10-21 D05: 构建完成后回填UI导出(config/showPage), 与原加载期导出一致]
+--[2026-12-30 总览修复(控件注册表): 设置键→页面/控件的对照表. 键在注册表里登记了 ctl 名字,
+-- 这里把真控件回填到 UI.ctl, 离线冒烟据此断言"控件数正确 / 无遗漏 / 依赖条件存在"]
+UI.ctl = {
+	enableCb = enableCb, bindBtn = bindBtn, bindBtn2 = bindBtn2, bindBtn3 = bindBtn3,
+	scaleSlider = scaleSlider, showCb = showCb, dimCb = dimCb, showIconCb = showIconCb,
+	fadeCb = fadeCb, hideHudCb = hideHudCb, sideSlider = sideSlider, lockCb = lockCb,
+	hudDensityBtn = UI._hudDensityBtn, hudAutoAdaptCb = UI._hudAutoAdaptCb,
+	ttsEnabledCb = UI._ttsEnabledCb, ttsVoiceBtn = UI._ttsVoiceBtn,
+	ttsVolumeBtn = UI._ttsVolumeBtn, ttsScopeBtn = UI._ttsScopeBtn, dispelCb = UI._dispelCb,
+	autoRacialCb = autoRacialCb, autoTrinketCb = autoTrinketCb, autoPotionCb = autoPotionCb,
+	aoeCb = aoeCb, hideAutoCb = hideAutoCb, ddCb = ddCb,
+	sndCb = UI._sndCb, mechCb = UI._mechCb,
+	-- 非控件键(拖动/取数入口), 供覆盖守卫核对该键确有落点
+	panel = panel, badge = badge,
+}
+UI.pages = pages
+UI.pageMap = PAGE_MAP
 UI.config = cfg
 UI.showPage = showPage
 end
@@ -4941,6 +5109,8 @@ print("花咕朵: /hgd shadow start [WA区域名] 影子双跑 /hgd shadow stop|
 --[2026-11-29 精简: timeline/raidcd/profile/apply/report/rules 后端模块未随插件发布, 相关命令已下架]
 --[2026-10-21 4.2回归修复: 提示音默认关闭, 命令开关与基本页勾选框均可切换]
 print("花咕朵: /hgd sound [on|off] 推荐提示音(斩杀/爆发/资源溢出, 默认关闭)")
+--[2026-12-30 总览修复(语音出口): 朗读状态/预设/试听(≤2.5s)/停止, /hgd tts 为同义别名]
+print("花咕朵: /hgd voice status|list|test [音色] [技能名]|stop 技能朗读(/hgd tts 同义)")
 --[2026-11-12 彻底移除序列模式: /hgd loop 命令已下架]
 --[2026-11-06 事件触发索引(惩戒骑试点)已于2026-11-12移除: 惩戒骑放弃固定循环, 始终走APL优先级]
 --[2026-10-08 v2.0 调试工具: 一键环境采集, 输出到文件]
@@ -5319,11 +5489,14 @@ elseif msg == "export" then
 
 --[2026-12-30 P0-02: 串首带版本字段(导入侧据此拒绝"未来版本"的串), 并补齐 hudCorner/x/y,
 -- 换角色后贴角与信息带位置也能还原; dispelEnabled 仍导出(便于核对), 但导入侧按 P0-04 安全隔离拒绝]
+--[2026-12-30 总览修复: 导出键集改为遍历 SETTINGS.keys(group=="setting" 且 export~=false),
+-- 与"恢复默认/导入白名单"同源; 键集合不再由本处手抄]
 local parts = { "ver=" .. SETTINGS.version }
-local scalars = { "enabled","keybind","keybind2","keybindCycle","scale","showCD","dimCooldown","showIcon","hudFade","lockPos","autoRacial","autoTrinket","autoPotion","disableAOE","hideHud","hudSideScale","hudDensity","hudAutoAdapt","ttsEnabled","ttsVoice","ttsVolume","ttsScope","hudCorner","x","y","dispelEnabled" }
-for _, k in ipairs(scalars) do
-local v = db[k]
-if v ~= nil then parts[#parts+1] = k .. "=" .. tostring(v) end
+for _, e in ipairs(SETTINGS.keys) do
+if e.group == "setting" and e.export ~= false then
+local v = db[e.key]
+if v ~= nil then parts[#parts+1] = e.key .. "=" .. tostring(v) end
+end
 end
 print("花咕朵[导出] 复制以下设置串, 换角色后执行: /hgd import <串>")
 print("花咕朵[导出] " .. table.concat(parts, " "))
@@ -5359,10 +5532,14 @@ local k, raw = incoming[i].key, incoming[i].raw
 local kind = SETTINGS.fields[k]
 if k == "ver" then
 -- 版本字段只用于校验, 不落存档
-elseif k == "dispelEnabled" then
+elseif SETTINGS.imp[k] == false then
+--[P0-04 安全隔离: 一键驱散只能由用户在设置页手动开启(注册表 imp=false 唯一来源)]
 reject(k .. "=" .. raw, "安全隔离, 请在设置页手动开启")
 elseif not kind then
 reject(k, "不在白名单")
+elseif kind == "legacy" or kind == "map" then
+--[2026-12-30 总览修复: 已删功能残键(legacy)与非标量表(map)不接受导入串写入]
+reject(k, "已废弃/非标量键, 不接受导入")
 elseif kind == "bool" then
 if raw == "true" then accepted[k] = true
 elseif raw == "false" then accepted[k] = false
@@ -5848,6 +6025,69 @@ else
 print("花咕朵[sound] 用法: /hgd sound on|off")
 end
 end
+--[2026-12-30 总览修复(语音出口): /hgd voice status|list|test [音色] [技能名]|stop, /hgd tts 为同一入口别名.
+-- 只读 Voice.state()/catalog, 只调 PlaySoundFile/StopSound(非受保护), 不弹任何 UI;
+-- 试听最长 2.5s(Voice.PREVIEW_MAX), 设置面板关闭时立即停]
+elseif msg == "voice" or msg:match("^voice%s") or msg == "tts" or msg:match("^tts%s") then
+local V = HuaGuDuo.Voice
+if not V then
+print("花咕朵[语音] 朗读模块未加载(检查 TOC 是否登记 UI\\Voice.lua)")
+else
+local sub, rest = rawMsg:match("^%S+%s*(%S*)%s*(.-)$")
+sub = (sub or ""):lower()
+if sub == "" or sub == "status" then
+local st = V.state()
+print(string.format("花咕朵[语音] 开关=%s 音色=%s(%s) 音量=%s(%s) 范围=%s(%s)",
+st.enabled and "开" or "关",
+tostring(st.voice), tostring(st.catalog.voiceLabel[st.voice] or "?"),
+tostring(st.volume), tostring(st.catalog.volumeLabel[st.volume] or "?"),
+tostring(st.scope), tostring(V.scopeLabel[st.scope] or "?")))
+print(string.format("   索引=%s 技能名=%d 音频文件=%s 队列=%d 节流=%.1fs 试听上限=%.1fs 试听中=%s",
+st.available and "可用" or "不可用", st.names or 0, tostring(st.indexed or 0),
+st.queued or 0, st.throttle or 0, st.previewMax or 0, st.previewing and "是" or "否"))
+local sc = st.stats or {}
+print(string.format("   统计: 播放=%s 缺音频=%s 节流=%s 跳过=%s 预设无效=%s 试听=%s",
+tostring(sc.played or 0), tostring(sc.missing or 0), tostring(sc.throttled or 0),
+tostring(sc.skipped or 0), tostring(sc.badPreset or 0), tostring(sc.preview or 0)))
+print("   最近: 播放=" .. tostring(sc.lastPlayed) .. " 缺音频=" .. tostring(sc.lastMissing)
+.. " 预设=" .. tostring(sc.lastBadPreset or "-"))
+elseif sub == "list" then
+local st = V.state()
+print("花咕朵[语音] 音色(索引唯一来源 Data/VoiceIndex.lua):")
+for _, vk in ipairs(st.voices) do
+local tag = (vk == st.voice) and " ← 当前" or ""
+print(string.format("   %s %s 分组=%s 目录=%s%s", vk, tostring(st.catalog.voiceLabel[vk] or "?"),
+tostring(st.catalog.voiceGroup[vk] or "?"), tostring(st.catalog.voicePrefix[vk] or "?"), tag))
+end
+print("   音量档: " .. table.concat(st.volumes, " / ") .. "  当前=" .. tostring(st.volume))
+print("   朗读范围: " .. table.concat(st.scopes, " / ") .. "  当前=" .. tostring(st.scope))
+local okP, miss = V.verifyPresets()
+print(string.format("   预设解析: %s(音色×音量=%d 组)", okP and "全部可解析" or "有缺失",
+#st.voices * #st.volumes))
+if not okP then print("   缺失预设: " .. table.concat(miss, ", ")) end
+print("   用法: /hgd voice status|list|test [音色] [技能名]|stop  (/hgd tts 同义)")
+elseif sub == "test" then
+local varg, name = rest:match("^%s*(%S*)%s*(.-)$")
+if varg == "" then varg = nil end
+name = name and name:gsub("^%s+", ""):gsub("%s+$", "")
+if name == "" then name = nil end
+local okT, info = V.preview(name, varg)
+if okT then
+local st2 = V.state()
+print(string.format("花咕朵[语音] 试听: %s 音色=%s 音量=%s 上限%.1fs(面板关闭即停)",
+tostring(name or V.sample()), tostring(varg or st2.voice),
+tostring(st2.volume), V.PREVIEW_MAX or 0))
+else
+print("花咕朵[语音] 试听未播放: " .. tostring(info))
+print("   用法: /hgd voice test [音色] [技能名]   (音色见 /hgd voice list)")
+end
+elseif sub == "stop" then
+V.stopAll()
+print("花咕朵[语音] 已停止: 队列已清空, 试听已停")
+else
+print("花咕朵[语音] 用法: /hgd voice status|list|test [音色] [技能名]|stop  (/hgd tts 同义)")
+end
+end
 else
 print("花咕朵: 所有功能在配置面板, 输入 /hgd 打开")
 end
@@ -5982,6 +6222,47 @@ cfg:Show()
 showPage(activePage)
 end
 
+
+--[2026-12-30 总览修复: 设置键注册表的只读审计口(离线冒烟/实体核对用).
+-- 返回四组清单 + 控件覆盖 + 依赖实况, 供断言"reset 与 export 键集一致 / 旧键无遗漏 /
+-- 控件数正确 / 依赖条件存在"; 不写存档、不改控件]
+function UI.settingsAudit()
+local out = {
+	total = #SETTINGS.keys,
+	setting = 0, internal = 0, spec = 0, legacy = 0,
+	exportKeys = {}, resetKeys = {}, importKeys = {}, migrateKeys = {},
+	withCtl = {}, missingCtl = {}, controls = 0, deps = {},
+}
+local function on(k)
+	if k == nil then return false end
+	local v = db[k]
+	return v ~= false
+end
+for _, e in ipairs(SETTINGS.keys) do
+	if e.group == "setting" then out.setting = out.setting + 1
+	elseif e.group == "internal" then out.internal = out.internal + 1
+	elseif e.group == "spec" then out.spec = out.spec + 1
+	elseif e.group == "legacy" then out.legacy = out.legacy + 1 end
+	if e.export then out.exportKeys[#out.exportKeys + 1] = e.key end
+	if e.reset then out.resetKeys[#out.resetKeys + 1] = e.key end
+	if e.group == "setting" and e.imp ~= false then out.importKeys[#out.importKeys + 1] = e.key end
+	if e.migrate then out.migrateKeys[#out.migrateKeys + 1] = e.key end
+	if e.ctl then
+		if UI.ctl and UI.ctl[e.ctl] then
+			out.withCtl[#out.withCtl + 1] = e.key
+			out.controls = out.controls + 1
+		else
+			out.missingCtl[#out.missingCtl + 1] = e.key .. "→" .. tostring(e.ctl)
+		end
+	end
+	if e.dep then
+		out.deps[#out.deps + 1] = { key = e.key, dep = e.dep, active = on(e.dep) }
+	end
+end
+return out
+end
+--[设置键注册表本体: 只读引用(冒烟/文档核对用; 运行期不通过它写存档)]
+UI.SETTINGS = SETTINGS
 
 UI.db = db
 --[2026-11-29 applyRuntimeConfig 已移除: 原为档案/短码载入后推送运行层的统一入口, 档案/短码功能下架后无调用者]

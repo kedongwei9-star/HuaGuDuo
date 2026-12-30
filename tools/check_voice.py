@@ -19,8 +19,12 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 INDEX = os.path.join(ROOT, 'Data', 'VoiceIndex.lua')
 VOICE_DIR = os.path.join(ROOT, 'Media', 'Voice')
-VOICES = ['female_calm', 'female_bright', 'male_calm']
-VOLUMES = ['low', 'mid', 'high']
+# [2026-12-30 总览修复] 音色/音量的 key 只在 tools/gen_voice.py 定义一次(生成器),
+# 运行期只在 Data/VoiceIndex.lua(生成物) 里; 本脚本从这两处读, 不再手抄第三份
+VOICE_META = re.compile(r'\{ key = "([^"]+)", label = "([^"]*)", group = "([^"]*)", prefix = "([^"]+)" \}')
+VOLUME_META = re.compile(r'\{ key = "([^"]+)", label = "([^"]*)", prefix = "([^"]+)" \}')
+VOICES = []
+VOLUMES = []
 MAX_BYTES = 8 * 1024 * 1024
 
 PAIR = re.compile(r'\["((?:[^"\\]|\\.)*)"\]\s*=\s*"([0-9a-f]{10})"')
@@ -44,8 +48,37 @@ def main():
     if not pairs:
         print('索引里没有任何 名字→哈希 条目')
         return 1
+    # [2026-12-30 总览修复] 预设(音色×音量)元数据只认索引里那一份, 并和生成器定义对拍:
+    #   索引 voices/volumes 的 key/名称/分组/文件前缀 → 决定 Media/Voice 下的实际目录;
+    #   缺元数据/与生成器不一致 = 显式失败(不再靠"默认 female_calm"兜底)
+    vm = VOICE_META.findall(text)
+    lm = VOLUME_META.findall(text)
+    if not vm or not lm:
+        print('索引缺少 voices/volumes 元数据(key/label/group/prefix)')
+        return 1
+    gv0 = load_extractor()
+    gen_voices = [(k, lb) for k, lb, _args in gv0.VOICES]
+    gen_vols = [(k, lb) for k, lb, _gain in gv0.VOLUMES]
+    if [(k, lb) for k, lb, _g, _p in vm] != gen_voices:
+        problems.append('索引音色与 tools/gen_voice.py 不一致: 索引 %s / 生成器 %s'
+                        % ([k for k, *_ in vm], [k for k, _ in gen_voices]))
+    if [(k, lb) for k, lb, _p in lm] != gen_vols:
+        problems.append('索引音量档与 tools/gen_voice.py 不一致: 索引 %s / 生成器 %s'
+                        % ([k for k, *_ in lm], [k for k, _ in gen_vols]))
+    for k, _lb, g, p in vm:
+        if not g:
+            problems.append('音色 %s 缺少分组(group)' % k)
+        if p != k:
+            problems.append('音色 %s 的文件前缀(%s)与约定(目录名=key)不一致' % (k, p))
+    for k, _lb, p in lm:
+        if p != k:
+            problems.append('音量档 %s 的文件前缀(%s)与约定(目录名=key)不一致' % (k, p))
+    VOICES[:] = [p for _k, _lb, _g, p in vm]
+    VOLUMES[:] = [p for _k, _lb, p in lm]
+
     problems = []
     total, count = 0, 0
+
     on_disk = set()
     names = set()
     for name, h in pairs:
@@ -92,6 +125,17 @@ def main():
 
     if total > MAX_BYTES:
         problems.append('音频总量 %.2fMB 超红线 8MB' % (total / 1048576.0))
+    # 6) 全预设解析: 每个 音色×音量 目录都必须真实存在且条数与索引一致(缺目录=该预设整体不可用)
+    need = len(pairs)
+    for v in VOICES:
+        for vol in VOLUMES:
+            d = os.path.join(VOICE_DIR, v, vol)
+            if not os.path.isdir(d):
+                problems.append('预设目录缺失: Media/Voice/%s/%s' % (v, vol))
+                continue
+            got = len([f for f in os.listdir(d) if f.endswith('.mp3')])
+            if got != need:
+                problems.append('预设 %s/%s 音频 %d 个, 应为 %d 个' % (v, vol, got, need))
     print('索引技能名 %d 个 | 可推荐技能名 %d 个 | 期望文件 %d | 实际存在 %d | 音频 %.2f MB（红线 8MB）'
           % (len(pairs), len(expect), len(pairs) * len(VOICES) * len(VOLUMES), count, total / 1048576.0))
     for v in VOICES:
