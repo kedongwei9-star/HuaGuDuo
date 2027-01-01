@@ -3951,6 +3951,26 @@ do
 		ok(HL16.partyStats().cells == cells16 and HM16.stats.regions == regions16,
 			"16.8h: 单元格只 Ensure 一次(粘住 " .. cells16 .. " 格; 区域数 "
 			.. regions16 .. "→" .. HM16.stats.regions .. ")")
+		-- 16.9 /hgd hudstats 必须报出当前职责与来源(简报 P1 验收第 6 条: 实机排查口径)
+		do
+			local out19, n19 = {}, 0
+			local realPrint19 = print
+			print = function(...)
+				n19 = n19 + 1
+				local parts = {}
+				for i = 1, select("#", ...) do parts[i] = tostring(select(i, ...)) end
+				out19[n19] = table.concat(parts, " ")
+			end
+			local okH19, errH19 = pcall(slashFn or function() end, "hudstats")
+			print = realPrint19
+			local txt19 = table.concat(out19, "\n")
+			ok(okH19 and txt19:find("职责=healer", 1, true) ~= nil
+				and txt19:find("来源=override", 1, true) ~= nil,
+				"16.9: /hgd hudstats 输出当前职责与来源(期望 职责=healer / 来源=override)"
+				.. (okH19 and "" or ("(" .. tostring(errH19) .. ")")))
+			ok(txt19:find("槽位=core,party,resource", 1, true) ~= nil,
+				"16.9b: hudstats 报出当前模板槽位(core,party,resource)")
+		end
 		-- 单人: 不注册
 		_G.GetNumGroupMembers = function() return 0 end
 		HD16.reset(); HD16.sampleNow()
