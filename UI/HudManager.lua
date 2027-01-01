@@ -39,6 +39,26 @@ HudManager.DENSITIES = DENSITIES
 HudManager.DENSITY_LABEL = DENSITY_LABEL
 HudManager.LIMIT = LIMIT
 
+--[2027-01-02 P0 分组限额: 总限额(LIMIT)之外再按"信息组"限一次, 防止同一类信息
+-- (队伍/资源/辅助)互相挤爆, 也防止新增成组模块把核心推荐挤出信息带。
+-- core 组只登记期望上限(3), 不做组内过滤 —— 信息带/施法条是当前决策必需信息,
+-- 组限额不得挤掉核心; temp 模块(临时提示)照旧完全不参与限额, 与总限额口径一致。
+-- 值按密度分表, 便于以后按密度单独调(现在三档同值)]
+local GROUP_LIMIT_BASE = { core = 3, resource = 1, party = 2, aux = 1 }
+local GROUP_LIMIT = {}
+for i = 1, #DENSITIES do
+local t = {}
+for k, v in pairs(GROUP_LIMIT_BASE) do t[k] = v end
+GROUP_LIMIT[DENSITIES[i]] = t
+end
+HudManager.GROUP_LIMIT = GROUP_LIMIT
+--[组限额查询: core 组与未登记的组返回 nil(=不做组内过滤, 只受总限额)]
+local function groupCap(d, g)
+if g == "core" then return nil end
+local t = GROUP_LIMIT[d]
+return t and t[g] or nil
+end
+
 --[动态场景采样周期: 只有"战斗中且信息带可见"才跑, 其余时刻采样帧自停(不高频 OnUpdate)]
 local SAMPLE_INTERVAL = 0.5
 --[临时提示最后 0.3s 淡出, 不做弹跳/闪烁]
@@ -153,6 +173,9 @@ id = id,
 priority = tonumber(def.priority) or P2,
 densities = normalizeDensityList(def.densities),
 category = def.category or "misc",
+--[2027-01-02 P0: 分组限额用的组名; 注册方可用 displayGroup 显式指定,
+-- 否则沿用 category(旧注册不写 displayGroup 也不会掉到 misc)]
+group = def.displayGroup or def.category or "misc",
 desc = def.desc,
 Ensure = def.Ensure, Show = def.Show, Hide = def.Hide,
 Layout = def.Layout, Refresh = def.Refresh,
@@ -487,12 +510,23 @@ return true
 end
 for i = #activeIds, 1, -1 do activeIds[i] = nil end
 local used = 0
+--[2027-01-02 P0: 分组占用(只算常驻模块; temp 不计, 与总限额口径一致)]
+local usedGroup = {}
 for i = 1, #order do
 local m = order[i]
 local active = m.densities[d] and true or false
 if active then active = condOk(m, m.cond, sc, ctx, "条件") end
 if active and auto then active = condOk(m, m.autoCond, sc, ctx, "场景") end
-if active and not m.temp and used >= (LIMIT[d] or 3) then active = false end
+if active and not m.temp then
+--[先看总限额, 再看组限额: 总限额满即止, 组限额满则该组后续模块不再进(先到先得, 同级按注册序)]
+if used >= (LIMIT[d] or 3) then
+active = false
+else
+local g = m.group or "misc"
+local cap = groupCap(d, g)
+if cap and (usedGroup[g] or 0) >= cap then active = false end
+end
+end
 if active then
 if m.Ensure and not m.ensured then m.ensured = safeCall(m, "Ensure", m.Ensure, ctx) end
 if not m.shown then
@@ -505,7 +539,11 @@ safeCall(m, "Refresh", m.Refresh, ctx)
 end
 if m.shown then
 activeIds[#activeIds + 1] = m.id
-if not m.temp then used = used + 1 end
+if not m.temp then
+used = used + 1
+local g = m.group or "misc"
+usedGroup[g] = (usedGroup[g] or 0) + 1
+end
 end
 elseif m.shown then
 safeCall(m, "Hide", m.Hide, ctx)
@@ -570,6 +608,8 @@ end
 -- ============================================================
 HudManager.register("hud.aux", {
 priority = P2, category = "status", desc = "关键状态一行(队伍规模/多目标/移动/危险)",
+--[2027-01-02 P0: 显式归到 aux 组(组限额 aux=1, 与 P2 辅助信息的定位一致)]
+displayGroup = "aux",
 densities = { "standard", "assist" },
 Ensure = function() ensureAux() end,
 cond = function() return hudShown and host ~= nil end,
@@ -620,6 +660,28 @@ Hide = function() if tempLine then tempLine:Hide() end end,
 --[数据层变化 → 调度层重算(去抖后才会回调, 不构成高频刷新)]
 HudData.onChange(function() HudManager.refresh(false) end)
 
+--[2027-01-02 P0: 各组当前占用/限额, 固定顺序与固定格式(core=2/3 resource=1/1 ...),
+-- 供 /hgd hudstats 阅读与离线断言正则解析; 数据来自活跃模块列表, 不另存一份计数]
+local GROUP_ORDER = { "core", "resource", "party", "aux" }
+local function groupReport()
+local counts = {}
+for i = 1, #activeIds do
+local m = modules[activeIds[i]]
+if m and not m.temp then
+local g = m.group or "misc"
+counts[g] = (counts[g] or 0) + 1
+end
+end
+local capT = GROUP_LIMIT[density()] or {}
+local parts = {}
+for i = 1, #GROUP_ORDER do
+local g = GROUP_ORDER[i]
+parts[#parts + 1] = string.format("%s=%d/%d", g, counts[g] or 0, capT[g] or 0)
+end
+if counts.misc then parts[#parts + 1] = string.format("misc=%d/-", counts.misc) end
+return table.concat(parts, " ") .. "(临时提示不计)"
+end
+
 --[诊断汇总: /hgd hudstats 直接打印; 冒烟读同一个函数做断言]
 function HudManager.report()
 local sc = HudData.sceneRef or {}
@@ -642,6 +704,7 @@ for i = 1, #activeIds do ids[i] = activeIds[i] end
 lines[#lines + 1] = string.format("   活跃模块=%d [%s] 注册=%d Frame=%d 文本区域=%d 采样帧=%s 限额=%d",
 #ids, table.concat(ids, ", "), #order, stats.frames, stats.regions,
 HudManager.tickerActive() and "运行" or "停止", LIMIT[density()] or 3)
+lines[#lines + 1] = "   分组=" .. groupReport()
 lines[#lines + 1] = string.format("   接口: InCombatLockdown=%s 组队人数=%s 移动=%s 多目标=%s 生命=%s 首领战=%s",
 cap(caps.InCombatLockdown), cap(caps.GetNumGroupMembers or caps.GetNumPartyMembers),
 cap(caps.GetUnitSpeed or caps.engineIsMoving), cap(caps.engineAOECount),

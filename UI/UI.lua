@@ -1858,6 +1858,8 @@ HM.attach(panel)
 -- 信息带(核心推荐, P1): 基础可见性 = 总开关 & 技能带 & !hideHud(由 applyHudVisibility 送入)
 HM.register("hud.band", {
 priority = 1, category = "recommend", desc = "横向信息带(已释放/当前/将释放)",
+--[2027-01-02 P0: 核心推荐归 core 组(组限额不挤掉核心)]
+displayGroup = "core",
 densities = { "minimal", "standard", "assist" },
 cond = function() return HuaGuDuo.HudManager.hudShown() end,
 Show = function() if not panel:IsShown() then panel:Show() end end,
@@ -1866,6 +1868,8 @@ Hide = function() if panel:IsShown() then panel:Hide() end end,
 -- 职业资源(符文/连击点, P1): 只在职业确有资源时显示; 连击点依赖有效目标, 无目标不显示
 HM.register("hud.resource", {
 priority = 1, category = "resource", desc = "职业资源(符文/连击点)",
+--[2027-01-02 P0: 职业资源单独成组(resource 组限额 1, 不与队伍/辅助抢名额)]
+displayGroup = "resource",
 densities = { "minimal", "standard", "assist" },
 cond = function() return HuaGuDuo.HudManager.hudShown() and (isDK or isComboClass) end,
 autoCond = function(sc)
@@ -1886,6 +1890,8 @@ end,
 -- 施法条(P1): 自身读条/引导状态属当前决策必需信息, 各密度都保留; 关闭时不读 CastInfo
 HM.register("hud.cast", {
 priority = 1, category = "state", desc = "施法条(读条/引导进度)",
+--[2027-01-02 P0: 施法条与信息带同属 core(决策必需信息, 组限额不挤掉)]
+displayGroup = "core",
 densities = { "minimal", "standard", "assist" },
 cond = function() return HuaGuDuo.HudManager.hudShown() end,
 Show = function() castOn = true end,
