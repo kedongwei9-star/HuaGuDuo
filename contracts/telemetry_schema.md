@@ -2,13 +2,13 @@
 
 | 项目 | 内容 |
 | --- | --- |
-| 契约版本 | t1.0 |
+| 契约版本 | t1.2 |
 | 状态 | 生效 |
 | 适用版本 | HuaGuDuo 4.9.0+，Interface 38002 |
 | Owner | 系统架构师（@architect） |
 | 实现方 | 数据采集工程师（@telemetry） |
 | 消费方 | 数据分析师（@analyst）、QA、引擎/UI 工程师（只读） |
-| 最后更新 | 2026-12-07 |
+| 最后更新 | 2027-01-02 |
 
 ## 0. 目标与边界
 
@@ -124,6 +124,17 @@
 5. **配置**：只采集 `hudModulesOff` 这类枚举；不采集完整存档、键位、宏文本。
 6. **导出**：导出前再次过滤，字符串字段长度上限 64，非白名单字段丢弃。
 
+### 5.1 反馈文本包（`HGD-FB`）的脱敏口径
+
+`Core/Feedback.lua` 产出的反馈文本**不使用** `charKey`，走"零标识"口径，比本节更严：
+
+1. 只写 token `player`/`target`，不写姓名、服务器、公会、队友、频道、坐标、GUID。
+2. 录制开始时取一次 `UnitName("player")`/`UnitName("target")`/`GetRealmName()`，**仅用于剔除**：
+   文本里出现的字面值在序列化时替换为 `<me>`/`<target>`/`<realm>`，原始值不入缓冲。
+3. 服务器名按**形态对齐**剔除：`UnitName` 第二返回值、`GetRealmName()`、`GetNormalizedRealmName()`
+   的原始值与去空格值都进剔除集（长串优先），覆盖"客户端给 `Area52`、导入方案名写 `Area 52`"的错配。
+4. 头部 `specname=` 取自 `HuaGuDuo.APL.Name`，同样过上述剔除后截断 60 字符；空值写 `-`。
+
 ## 6. 本地存储与导出
 
 ```text
@@ -142,6 +153,20 @@ HuaGuDuoDB.telemetryExport = "<NDJSON 字符串>"  -- 仅在用户显式导出�
 - 导出：`/hgd telemetry export` 生成 NDJSON 到 `HuaGuDuoDB.telemetryExport`，沿用 `envReport` 的「退出游戏后取文件」方式。
 - 清理：`/hgd telemetry clear` 清空 `events` 与 `dropped`，保留 `salt`。
 - 性能：序列化单次 ≤ 2ms；事件对象复用池，避免每点击建表。
+
+### 6.1 反馈文本包导出（`HuaGuDuoDB.feedbackExport`）
+
+| 项 | 口径 |
+| --- | --- |
+| 格式 | 首行 `HGD-FB v=1` 头 + 单行一条 `k=v` 事件 + 末行 `X` 汇总（字段见 `Core/Feedback.lua` 头注释与 DESIGN §2） |
+| 预算 | 全文 ≤ **48000** 字符（120 s 真实强度实测 32943）；超预算时整行丢头、只保留**最近**窗口 |
+| 窗口标记 | 头部 `truncated=0/1` + `kept_from=<窗口起点秒>`（未截断为 `0.0`）；`X` 行同口径 `truncated=` |
+| 分段 | 按 **4000** 字符在 `\n` 边界切段，拼回等于原文（预览"上一段/下一段"不丢内容）；48000 字符按行边界实际切出 13 段 |
+| 截断方式 | **只按整行**丢头：整行放不下就丢该行，再补 `X` 汇总；任何情况下不出现半行/半个字段（不得用字节 `sub`） |
+| 计数源 | 头部 `n`/`drop` 与预览面板、`/hgd fb status` 同源（`result.n`/`result.drop`），面板与文本头必须相等 |
+| 内部字段 | `result/status` 额外暴露 `keptFrom`（窗口起点秒）与 `keptSecs`（= `dur - keptFrom`，**1 位小数**），供面板提示"仅保留最近 X 秒" |
+| 落盘 | 常规零写盘；仅当预览窗不可用时写 `HuaGuDuoDB.feedbackExport`（单一字符串，头部 `clip=file`），沿用本契约 §6 的"退出游戏后取文件"口径 |
+| 清理 | `/hgd fb clear` 清空内存结果与 `db.feedbackExport` |
 
 ## 7. 调用时序
 
@@ -175,3 +200,5 @@ HuaGuDuoDB.telemetryExport = "<NDJSON 字符串>"  -- 仅在用户显式导出�
 | 版本 | 日期 | 变更 | 作者 |
 | --- | --- | --- | --- |
 | t1.0 | 2026-12-07 | 首版，冻结事件、字段、结果判定与脱敏口径 | 系统架构师 |
+| t1.1 | 2027-01-02 | 增补 §5.1「反馈文本包（HGD-FB）零标识脱敏」与 §6.1「反馈文本包导出」：预算 48000 字符、尾部窗口 `truncated`/`kept_from`、4000 字符分段、服务器名原始+去空格双形态剔除 | 开发工程师 |
+| t1.2 | 2027-01-02 | §6.1 补登记 `keptFrom`/`keptSecs`（1 位小数）内部字段、"只按整行截断"约束、`n`/`drop` 单一计数源、48000 满文本按行边界切 13 段 | 开发工程师 |

@@ -196,6 +196,9 @@ SETTINGS.keys = {
 	{ key = "cfgX", kind = "num", group = "internal", page = 0 },
 	{ key = "cfgY", kind = "num", group = "internal", page = 0 },
 	{ key = "maxFightLogs", kind = "num", def = 10, group = "internal", page = 0 },
+--[2027-01-02 实机反馈: 仅当预览窗/EditBox 都不可用时, 采集全文落到这个字段(退出游戏后取文件).
+-- 只做兜底, 不参与导出/导入/恢复默认, 也不进设置串]
+{ key = "feedbackExport", kind = "str", group = "internal", page = 0 },
 	{ key = "selectedAPL", kind = "str", group = "internal", page = 1 },
 	{ key = "pestilenceTargets", kind = "num", group = "internal", page = 3 },
 	{ key = "swlBossNames", kind = "bool", group = "internal", page = 3 },
@@ -1516,6 +1519,11 @@ end },
 { "设置", function()
 local u = HuaGuDuo.UI
 if u and u.openSettings then u.openSettings() elseif u and u.openConfig then u.openConfig() end
+end },
+--[2027-01-02 实机反馈: 第六项"实机采集…"打开采集/预览窗(只读, 不施法不选目标)]
+{ "实机采集…", function()
+local FB = HuaGuDuo.Feedback
+if FB and FB.open then FB.open() end
 end },
 }
 local function buildBadgeMenu()
@@ -5205,6 +5213,82 @@ function UI.settingsExportString()
 	return table.concat(parts, " ")
 end
 
+--[2027-01-02 实机反馈(feat/feedback-snapshot): /hgd fb|feedback 与设置页按钮/角标菜单同源,
+-- 全部走 Core/Feedback 的同一对 start/stop, 不另立状态机; 本函数只打印, 不复制全文。
+-- 文案铁律: 任何分支都不打印"已复制"(没有回读手段), 只报通道并提示 Ctrl+C。
+-- 注意: 主 chunk 已接近 Lua5.1 的 200 个局部变量上限, 这里挂 UI 表, 不新增顶层 local]
+function UI.feedbackCommand(rawMsg)
+	local FB = HuaGuDuo.Feedback
+	if not FB then
+		print("花咕朵[采集] 采集模块未加载（检查 TOC 是否登记 Core\\Feedback.lua）")
+		return
+	end
+	local sub = tostring(rawMsg or ""):match("^%S+%s*(.-)%s*$") or ""
+	local low = sub:lower()
+	if low == "feedback" then
+		low = ""
+	elseif low:sub(1, 9) == "feedback " then
+		low = low:sub(10)
+	end
+	local stage, rest = low:match("^(%S*)%s*(.-)$")
+	stage = stage or ""
+	rest = rest or ""
+	if stage == "" then
+		-- 不带参数 = 开/停切换（与面板主按钮同源）
+		if FB.isRecording() then
+			FB.stopAndPreview("user_stop")
+			print("花咕朵[采集] 已停止并打开预览（选中文本后按 Ctrl+C）")
+		else
+			local ok, why = FB.start()
+			if ok then
+				print("花咕朵[采集] 开始采集（再输入 /hgd fb 停止并复制）")
+			else
+				print("花咕朵[采集] 无法开始: " .. tostring(why))
+			end
+		end
+	elseif stage == "start" then
+		local ok, why = FB.start()
+		print(ok and "花咕朵[采集] 开始采集" or ("花咕朵[采集] 无法开始: " .. tostring(why)))
+	elseif stage == "stop" then
+		local ok = FB.stopAndPreview("user_stop")
+		print(ok and "花咕朵[采集] 已停止并打开预览（选中文本后按 Ctrl+C）"
+			or "花咕朵[采集] 当前没有在采集")
+	elseif stage == "copy" then
+		local i = tonumber(rest)
+		local ch, seg = FB.copySegment(i or FB.segmentIndex())
+		if not ch or not seg then
+			print("花咕朵[采集] 暂无可复制的结果（先 /hgd fb start，再 /hgd fb stop）")
+		elseif ch == "api" then
+			print(string.format("花咕朵[采集] 第 %d/%d 段已调用剪贴板接口（未回读校验）；若未生效请按 Ctrl+C",
+				FB.segmentIndex(), FB.segmentCount()))
+		else
+			print(string.format("花咕朵[采集] 第 %d/%d 段已选中，请按 Ctrl+C",
+				FB.segmentIndex(), FB.segmentCount()))
+		end
+	elseif stage == "preview" then
+		FB.setSegment(tonumber(rest) or FB.segmentIndex())
+		if not FB.text() then
+			print("花咕朵[采集] 暂无可预览的结果")
+		elseif not FB.open() then
+			print("花咕朵[采集] 预览窗不可用，已落文件通道（见 HuaGuDuoDB.feedbackExport）")
+		end
+	elseif stage == "status" then
+		local st = FB.status()
+		print(string.format("花咕朵[采集] %s · 事件=%d 丢弃=%d 通道=%s 段=%d/%d 字符=%d 推荐通道=%s",
+			st.active and "采集中" or "未采集", tonumber(st.n) or 0, tonumber(st.drop) or 0,
+			tostring(st.clip), tonumber(st.segments) or 0, tonumber(st.segIndex) or 1,
+			tonumber(st.chars) or 0, tostring(st.rec)))
+		if st.active then
+			print(string.format("   已录制 %.1fs；停止用 /hgd fb stop", tonumber(st.secs) or 0))
+		end
+	elseif stage == "clear" then
+		FB.clear()
+		print("花咕朵[采集] 已清空采集缓冲与结果")
+	else
+		print("花咕朵[采集] 用法: /hgd fb [start|stop|copy [段号]|preview [段号]|status|clear]")
+	end
+end
+
 SLASH_HUAGUDUO1 = "/hgd"
 SLASH_HUAGUDUO2 = "/ly"
 SlashCmdList["HUAGUDUO"] = function(msg)
@@ -5243,6 +5327,8 @@ print("花咕朵: /hgd profile [export|import <串>|apply|cancel] HUD 配置档(
 print("花咕朵: /hgd dispel 一键驱散状态(开关/本端驱散法术/动作行/当前选择)")
 --[M7 载具战: 状态与三档切换]
 print("花咕朵: /hgd vehicle [autoOff|keep|custom] 载具战状态与切档(只提示, 不代打)")
+--[2027-01-02 实机反馈: 一键采集当前专精现场并预览复制(只读; 选中文本后自行 Ctrl+C)]
+print("花咕朵: /hgd fb [start|stop|copy [段号]|preview [段号]|status|clear] 实机采集推荐/施放/光环并预览复制")
 --[2026-12-30 施法条诊断: 面板显隐/alpha/调度开关/CastInfo 元组/填充宽度, 排查"看不到填充"]
 print("花咕朵: /hgd cast 施法条状态(面板/开关/读条元组/填充宽度)")
 print("花咕朵: /hgd debugcast <技能名> <秒>|stop 施法条只读预览(不触发施法)")
@@ -6245,6 +6331,9 @@ else
 print("花咕朵[sound] 用法: /hgd sound on|off")
 end
 end
+--[2027-01-02 实机反馈(feat/feedback-snapshot): /hgd fb 与 /hgd feedback 同源, 分支放在兜底 else 之前]
+elseif msg == "fb" or msg:match("^fb%s") or msg == "feedback" or msg:match("^feedback%s") then
+UI.feedbackCommand(rawMsg)
 else
 print("花咕朵: 所有功能在配置面板, 输入 /hgd 打开")
 end

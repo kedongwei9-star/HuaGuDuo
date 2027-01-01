@@ -39,7 +39,10 @@ HuaGuDuo.Compat = Compat
 --          只增函数, 既有接口口径不变
 -- v5 (M7 载具战): 新增 VehicleSupport/InVehicle(载具检测三级级联); 只增函数,
 --          既有接口口径不变(业务只读"在不在载具里", 不关心用的是哪条 API)
-Compat.VERSION = 5
+-- v6 (2027-01-02 实机反馈): 新增 Caps.ClipboardApi / ClipboardWrite / AddonVersion;
+--          只增函数与能力位, 既有接口口径不变(ClipboardWrite 只报通道, 不承诺已写入)
+-- v7 (2027-01-02 复验 N-3): 新增 CombatLogEvent(新旧端 CLEU 取参归一); 只增函数
+Compat.VERSION = 7
 
 -- ============================================================
 -- §0 原始 API 快照
@@ -78,6 +81,8 @@ local rawUnitHasVehicleUI = UnitHasVehicleUI
 local rawUnitInVehicle = UnitInVehicle
 local rawUnitUsingVehicle = UnitUsingVehicle
 local rawCombatLogGetCurrentEventInfo = CombatLogGetCurrentEventInfo
+--[2027-01-02 实机反馈: 版本号双路(新端 C_AddOns / 旧端全局), 旧端没有命名空间时读这里]
+local rawGetAddOnMetadata = GetAddOnMetadata
 
 -- ============================================================
 -- §1 客户端版本识别
@@ -177,6 +182,12 @@ local Caps = {
 	--[M7 载具: 三条载具判定 API 任一条存在即算"本端能检测载具".
 	-- 经典旧世/燃烧远征的内核没有载具系统, 该位为 false → Core/Vehicle 整模块不激活(不报错、不注册事件)]
 	VehicleAPI = UnitHasVehicleUI ~= nil or UnitInVehicle ~= nil or UnitUsingVehicle ~= nil,
+	--[2027-01-02 实机反馈: 四端均无可核实的"写剪贴板"官方接口(仓库原本零引用), 这里只做存在性探测,
+	-- 供采集功能在头部老实标注 clip=api|editbox; 探测不到就一律走 EditBox+Ctrl+C, 不假设有 API。
+	-- 注意: 该位只是"加载期快照", 真正写入时 Compat.ClipboardWrite 会再按调用期探测一次]
+	ClipboardApi = (C_Clipboard and C_Clipboard.SetText) ~= nil
+		or rawget(_G, "SetClipboardText") ~= nil
+		or rawget(_G, "CopyToClipboard") ~= nil,
 }
 Compat.Caps = Caps
 
@@ -1034,6 +1045,53 @@ function Compat.MakeBackdrop(frame, opts)
 	end)
 	if ok then return built end
 	return nil
+end
+
+-- ============================================================
+-- §8b 剪贴板与插件版本（2027-01-02 实机反馈）
+-- 剪贴板: 四端都没有"可核实"的写剪贴板接口, 因此只按存在性探测调用, 返回值只描述"通道",
+-- 不承诺"已写入"(调用成功 ≠ 用户剪贴板真被改写, 无回读手段)。调用方据返回值决定文案:
+--   "api"     → 已调用候选接口(仍需用户自行验证), 不得据此打印"已复制";
+--   "editbox" → 无接口/调用失败, 走 EditBox 选中 + 用户按 Ctrl+C。
+-- 版本号: Vanilla/TBC 无 C_AddOns, 回落全局 GetAddOnMetadata; 都取不到写 unknown(不猜)。
+-- ============================================================
+function Compat.ClipboardWrite(text)
+	if type(text) ~= "string" or text == "" then return nil end
+	local cands = {}
+	local ns = rawget(_G, "C_Clipboard")
+	if type(ns) == "table" and type(ns.SetText) == "function" then cands[#cands + 1] = ns.SetText end
+	local g1 = rawget(_G, "SetClipboardText")
+	if type(g1) == "function" then cands[#cands + 1] = g1 end
+	local g2 = rawget(_G, "CopyToClipboard")
+	if type(g2) == "function" then cands[#cands + 1] = g2 end
+	for i = 1, #cands do
+		local ok, res = pcall(cands[i], text)
+		if ok and res ~= false then return "api" end
+	end
+	return "editbox"
+end
+
+--[2027-01-02 实机反馈: 战斗日志取参归一.
+-- 3.3.5/经典端 COMBAT_LOG_EVENT_UNFILTERED 直接把参数递给事件回调(回调已剥掉 event 与时间戳,
+-- 所以第1个变参是 subEvent, 第3个是 sourceGUID, 第11个是 spellID); 现代端事件不带参,
+-- 必须调 CombatLogGetCurrentEventInfo() 且下标整体后移一位(2/4/12)。这里只回三个采集需要的字段]
+function Compat.CombatLogEvent(...)
+	local sub, src, spellId = select(1, ...), select(3, ...), select(11, ...)
+	if type(sub) ~= "string" and rawCombatLogGetCurrentEventInfo then
+		local ok, _ts, a2, _hc, a4, _sn, _sf, _srf, _dg, _dn, _df, _drf, a12 =
+			pcall(rawCombatLogGetCurrentEventInfo)
+		if ok then sub, src, spellId = a2, a4, a12 end
+	end
+	return sub, src, spellId
+end
+
+function Compat.AddonVersion(name)
+	local f = (C_AddOns and C_AddOns.GetAddOnMetadata) or rawGetAddOnMetadata
+	if f then
+		local ok, v = pcall(f, name or "HuaGuDuo", "Version")
+		if ok and type(v) == "string" and v ~= "" then return v end
+	end
+	return "unknown"
 end
 
 -- ============================================================
