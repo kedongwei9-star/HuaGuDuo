@@ -2220,8 +2220,10 @@ if SET11 and ui11 then
 	ok(#missExport == 0, "11.1: 同上 8 个键也都在导出键集里")
 
 	-- 源码扫描: 所有 db./gdb./HuaGuoDB. 键必须在注册表里(旧键无遗漏), 反之亦然(无死键)
-	local scanFiles = { "UI/UI.lua", "UI/HudManager.lua", "Core/Executor.lua",
-		"Core/Engine.lua", "Core/Dispel.lua", "Core/HudData.lua", "Core/AuraQuery.lua", "Data/BurstPolicy.lua" }
+	--[2027-01-02 P1: 新增两个运行文件必须纳入 db 键扫描, 否则新文件里的 db. 键不受 11.1 覆盖]
+	local scanFiles = { "UI/UI.lua", "UI/HudManager.lua", "UI/HudLayout.lua", "Core/Executor.lua",
+		"Core/Engine.lua", "Core/Dispel.lua", "Core/HudData.lua", "Core/AuraQuery.lua",
+		"Data/BurstPolicy.lua", "Data/SpecRole.lua" }
 	local used, scanned = {}, 0
 	for _, rel in ipairs(scanFiles) do
 		local body = readRepo(rel)
@@ -3468,6 +3470,519 @@ do
 		HD15.clearDynamic()
 		HD15.sampleNow()
 		HM15.refresh(true)
+	end
+end
+
+-- ============================================================
+-- §16 Adaptive HUD P1：四职责布局（Data/SpecRole + UI/HudLayout）
+--   依据 IMPLEMENTATION-BRIEF.md「P1」一节（简报行号基于 0224f92，按函数名/小节名定位；
+--   简报里的 P0 小节 "§14" 已被载具占用、P0 落到 §15，这里顺延为 §16）。
+--   断言口径: 只读 SpecRole/HudLayout 的公开读取口 + 现算 APL 池键集 + P0 活 frame 几何;
+--            不校验像素/观感(那属实机验收), 但"classic 与 P0 逐项一致"必须是可测量的,
+--            并且带负向对照(改 idle 表/换模板必须翻红), 否则断言就是恒真装饰。
+-- ============================================================
+do
+	local SR16 = _G.HuaGuDuo and _G.HuaGuDuo.SpecRole
+	local HL16 = _G.HuaGuDuo and _G.HuaGuDuo.HudLayout
+	local ui16 = _G.HuaGuDuo and _G.HuaGuDuo.UI
+	local HM16 = _G.HuaGuDuo and _G.HuaGuDuo.HudManager
+	local HD16 = _G.HuaGuDuo and _G.HuaGuDuo.HudData
+	local gdb16 = _G.HuaGuDuoDB
+	ok(type(SR16) == "table" and type(SR16.byKey) == "table",
+		"16.0: Data/SpecRole.lua 已加载并导出 byKey(专精职责声明表)")
+	ok(type(HL16) == "table" and type(HL16.template) == "function" and type(HL16.apply) == "function",
+		"16.0b: UI/HudLayout.lua 已加载并导出 template()/apply()")
+	if not (type(SR16) == "table" and type(SR16.byKey) == "table"
+		and type(HL16) == "table" and type(HL16.template) == "function"
+		and type(HL16.apply) == "function" and ui16 and HM16 and HD16 and gdb16) then
+		ok(false, "16.0c: SpecRole/HudLayout/UI/HudManager/HudData 任一缺失, §16 后续断言无法执行")
+	else
+		local ROLE_ORDER16 = { "healer", "tank", "ranged", "melee" }
+		local ROLE_SET16 = { healer = true, tank = true, ranged = true, melee = true }
+		local FLAVORS16 = { "TITAN", "MOP", "TBC", "VANILLA" }
+
+		-- 16.1 34 键完整性: 四端 APL 池现算键集(30/34/27/20), byKey 必须覆盖并集且恰为 34
+		--[池文件清单从兜底 TOC 现算, 不手抄文件名; 键名从 APL 文件的 key = "CLASS:SPEC" 现算]
+		local POOLS16 = { { pool = "titan", n = 30 }, { pool = "mop", n = 34 },
+			{ pool = "tbc", n = 27 }, { pool = "vanilla", n = 20 } }
+		local tocBody16 = readRepo("HuaGuDuo.toc") or ""
+		local function poolKeys16(pool)
+			local set, order, files = {}, {}, 0
+			for rel in tocBody16:gmatch("[^\r\n]+") do
+				local hit = rel:match("^(APL\\" .. pool .. "\\[^%s]-%.lua)$")
+				if hit then
+					files = files + 1
+					local body = readRepo((hit:gsub("\\", "/"))) or ""
+					for k in body:gmatch('key%s*=%s*"([A-Z]+:[A-Z]+)"') do
+						if not set[k] then set[k] = true order[#order + 1] = k end
+					end
+				end
+			end
+			return set, order, files
+		end
+		local union16, unionOrder16 = {}, {}
+		local poolBad16 = {}
+		for _, p in ipairs(POOLS16) do
+			local set, order, files = poolKeys16(p.pool)
+			if #order ~= p.n then
+				poolBad16[#poolBad16 + 1] = string.format("%s=%d/期望%d(文件%d)", p.pool, #order, p.n, files)
+			end
+			for k in pairs(set) do
+				if not union16[k] then union16[k] = true unionOrder16[#unionOrder16 + 1] = k end
+			end
+		end
+		ok(#poolBad16 == 0, "16.1: 四端 APL 池键数与冻结口径一致(30/34/27/20)"
+			.. (#poolBad16 > 0 and ("(实际 " .. table.concat(poolBad16, ", ") .. ")") or ""))
+		table.sort(unionOrder16)
+		ok(#unionOrder16 == 34, "16.1b: 四端池键并集恰为 34 键(实际 " .. #unionOrder16 .. ")")
+
+		-- 覆盖计算抽成函数: 同一份逻辑既验真实表, 也用来做负向对照(少一个键必须翻红)
+		local function coverage16(byKey, unionList)
+			local miss = {}
+			for _, k in ipairs(unionList) do
+				if type(byKey[k]) ~= "table" then miss[#miss + 1] = k end
+			end
+			return miss
+		end
+		local miss16 = coverage16(SR16.byKey, unionOrder16)
+		ok(#miss16 == 0, "16.1c: SpecRole.byKey ⊇ 四端池键集(缺 " .. #miss16 .. " 个"
+			.. (#miss16 > 0 and (": " .. table.concat(miss16, ",")) or "") .. ")")
+		-- 负向对照: 从真实表的副本里删一个键, 同一函数必须报缺(证明断言不是恒真)
+		local copy16 = {}
+		for k, v in pairs(SR16.byKey) do copy16[k] = v end
+		copy16[unionOrder16[1]] = nil
+		local missNeg16 = coverage16(copy16, unionOrder16)
+		local byKeyN16 = 0
+		for _ in pairs(SR16.byKey) do byKeyN16 = byKeyN16 + 1 end
+		ok(#missNeg16 == 1, "16.1c 负向对照: 删掉 " .. unionOrder16[1] .. " 后覆盖率断言必须报缺 1 个(实际 "
+			.. #missNeg16 .. ")")
+		local extra16 = {}
+		for k in pairs(SR16.byKey) do
+			if not union16[k] then extra16[#extra16 + 1] = k end
+		end
+		table.sort(extra16)
+		ok(byKeyN16 == 34 and #extra16 == 0,
+			"16.1d: byKey 恰为 34 键(实际 " .. byKeyN16 .. ", 多出 "
+			.. (#extra16 > 0 and table.concat(extra16, ",") or "无") .. ")")
+
+		-- 16.2 条目字段: role/resource(按 flavor)/trackedAuras/confidence
+		local CONFS16 = { declared = true, inferred = true, unavailable = true }
+		local fieldBad16 = {}
+		for k, e in pairs(SR16.byKey) do
+			if not ROLE_SET16[e.role] then fieldBad16[#fieldBad16 + 1] = k .. ".role=" .. tostring(e.role) end
+			if type(e.resource) ~= "table" then fieldBad16[#fieldBad16 + 1] = k .. ".resource" end
+			if type(e.trackedAuras) ~= "table" then fieldBad16[#fieldBad16 + 1] = k .. ".trackedAuras" end
+			if not CONFS16[tostring(e.confidence)] then fieldBad16[#fieldBad16 + 1] = k .. ".confidence" end
+		end
+		ok(#fieldBad16 == 0, "16.2: 34 键条目均含合法 role/resource/trackedAuras/confidence"
+			.. (#fieldBad16 > 0 and ("(异常 " .. table.concat(fieldBad16, ",") .. ")") or ""))
+		local roleCount16 = {}
+		for _, e in pairs(SR16.byKey) do roleCount16[e.role] = (roleCount16[e.role] or 0) + 1 end
+		ok((roleCount16.healer or 0) == 6 and (roleCount16.tank or 0) == 5
+			and (roleCount16.ranged or 0) == 12 and (roleCount16.melee or 0) == 11,
+			string.format("16.2b: 四职责分布 healer=%d tank=%d ranged=%d melee=%d(期望 6/5/12/11)",
+				roleCount16.healer or 0, roleCount16.tank or 0,
+				roleCount16.ranged or 0, roleCount16.melee or 0))
+		-- 资源按 flavor: 每个键每端都要有取值; 且猎人端差异必须真实存在(MOP 集中值 vs 其余法力)
+		local resMiss16 = {}
+		for k in pairs(SR16.byKey) do
+			for _, fl in ipairs(FLAVORS16) do
+				local r = SR16.resourceFor and SR16.resourceFor(k, fl)
+				if type(r) ~= "string" or r == "" then resMiss16[#resMiss16 + 1] = k .. "/" .. fl end
+			end
+		end
+		ok(#resMiss16 == 0, "16.2c: 34 键 × 4 端都有资源声明(缺 " .. #resMiss16 .. " 项"
+			.. (#resMiss16 > 0 and (": " .. table.concat(resMiss16, ",")) or "") .. ")")
+		local hunterMop16 = SR16.resourceFor and SR16.resourceFor("HUNTER:MARKSMANSHIP", "MOP")
+		local hunterTitan16 = SR16.resourceFor and SR16.resourceFor("HUNTER:MARKSMANSHIP", "TITAN")
+		ok(hunterMop16 ~= nil and hunterTitan16 ~= nil and hunterMop16 ~= hunterTitan16,
+			"16.2d: 资源按 flavor 覆盖生效(猎人 MOP=" .. tostring(hunterMop16)
+			.. " / TITAN=" .. tostring(hunterTitan16) .. ")")
+		ok(SR16.byKey["DRUID:FERAL"] and SR16.byKey["DRUID:FERAL"].role == "melee",
+			"16.2e: DRUID:FERAL 默认 melee(猫/熊同 token, 不自动判定)")
+
+		-- 16.3 解析优先级: 玩家覆盖 > 静态表 > nil(通用), 非法覆盖值不生效
+		local specKey16 = (_G.HuaGuDuo.APL and _G.HuaGuDuo.APL.key) or "MAGE:FIRE"
+		local decl16 = SR16.byKey[specKey16] and SR16.byKey[specKey16].role or nil
+		local r0, src0 = SR16.resolve(specKey16)
+		ok(decl16 ~= nil and r0 == decl16 and src0 == "declared",
+			"16.3: 无覆盖时按声明表解析(" .. specKey16 .. " → " .. tostring(r0)
+			.. "/" .. tostring(src0) .. ", 期望 " .. tostring(decl16) .. "/declared)")
+		gdb16.hudRoleOverride = { [specKey16] = "tank" }
+		local r1, src1 = SR16.resolve(specKey16)
+		ok(r1 == "tank" and src1 == "override",
+			"16.3b: 玩家覆盖优先于声明表(→ " .. tostring(r1) .. "/" .. tostring(src1) .. ")")
+		gdb16.hudRoleOverride = { [specKey16] = "dps" }
+		local r2, src2 = SR16.resolve(specKey16)
+		ok(r2 == decl16 and src2 == "declared",
+			"16.3c: 非法覆盖值被忽略并回落声明表(→ " .. tostring(r2) .. "/" .. tostring(src2) .. ")")
+		gdb16.hudRoleOverride = { [specKey16] = "tank" }
+		local r3, src3 = SR16.resolve(specKey16)
+		gdb16.hudRoleOverride = {}
+		local r4, src4 = SR16.resolve(specKey16)
+		ok(r3 == "tank" and r4 == decl16,
+			"16.3d: 覆盖表增删即时生效(有覆盖=" .. tostring(r3) .. " 清空后=" .. tostring(r4) .. ")")
+		local r5, src5 = SR16.resolve("PRIEST:VOID")
+		ok(r5 == nil and src5 == "nil",
+			"16.3e: 未知专精键 → nil/nil(落通用布局, 不猜测职责; 实际 "
+			.. tostring(r5) .. "/" .. tostring(src5) .. ")")
+		local r6, src6, e6 = SR16.resolve("DRUID:FERAL")
+		gdb16.hudRoleOverride = { ["DRUID:FERAL"] = "tank" }
+		local r7 = SR16.resolve("DRUID:FERAL")
+		gdb16.hudRoleOverride = {}
+		ok(r6 == "melee" and src6 == "declared" and r7 == "tank" and e6 ~= nil,
+			"16.3f: DRUID:FERAL 默认 melee + 玩家可覆盖为 tank(实际 " .. tostring(r6)
+			.. "→" .. tostring(r7) .. ")")
+		-- 静态扫描: 声明表不得自行判定猫/熊(禁止 GetShapeshiftForm / 角色 API 推断)
+		local srBody16 = readRepo("Data/SpecRole.lua") or ""
+		local autoDetect16 = {}
+		for _, tok in ipairs({ "GetShapeshiftForm", "UnitGroupRolesAssigned", "GetSpecialization",
+			"UnitPowerType", "GetPrimaryTalentTree" }) do
+			if srBody16:find(tok, 1, true) then autoDetect16[#autoDetect16 + 1] = tok end
+		end
+		ok(#autoDetect16 == 0, "16.3g: SpecRole 不做自动职责判定(静态扫描命中 "
+			.. #autoDetect16 .. (#autoDetect16 > 0 and (": " .. table.concat(autoDetect16, ",")) or "") .. ")")
+
+		-- 16.4 四套模板槽位两两不同 + role=nil → generic
+		local T16 = {}
+		for _, role in ipairs(ROLE_ORDER16) do T16[role] = HL16.template(role) end
+		local shapeBad16 = {}
+		for _, role in ipairs(ROLE_ORDER16) do
+			local t = T16[role]
+			if type(t) ~= "table" or type(t.slots) ~= "table" or #t.slots == 0 or t.id ~= role then
+				shapeBad16[#shapeBad16 + 1] = role
+			end
+		end
+		ok(#shapeBad16 == 0, "16.4: 四套模板都能返回带槽位的表且 id 与职责同名"
+			.. (#shapeBad16 > 0 and ("(异常 " .. table.concat(shapeBad16, ",") .. ")") or ""))
+		local function slotSet16(t)
+			local s, order = {}, {}
+			if type(t) == "table" and type(t.slots) == "table" then
+				for i = 1, #t.slots do
+					local k = t.slots[i].key
+					if not s[k] then s[k] = true order[#order + 1] = k end
+				end
+			end
+			return s, order
+		end
+		local function sameSet16(a, b)
+			for k in pairs(a) do if not b[k] then return false end end
+			for k in pairs(b) do if not a[k] then return false end end
+			return true
+		end
+		local diffBad16 = {}
+		for i = 1, #ROLE_ORDER16 do
+			for j = i + 1, #ROLE_ORDER16 do
+				local sa = slotSet16(T16[ROLE_ORDER16[i]])
+				local sb = slotSet16(T16[ROLE_ORDER16[j]])
+				if sameSet16(sa, sb) then
+					diffBad16[#diffBad16 + 1] = ROLE_ORDER16[i] .. "=" .. ROLE_ORDER16[j]
+				end
+			end
+		end
+		ok(#diffBad16 == 0, "16.4b: 四套模板槽位集合两两不同(防『只换图标』; 相同对: "
+			.. (#diffBad16 > 0 and table.concat(diffBad16, ",") or "无") .. ")")
+		local gen16, genErr16 = HL16.template(nil)
+		local genU16 = HL16.template("dps")
+		local genOk16 = type(gen16) == "table" and gen16.id == "generic" and type(gen16.slots) == "table"
+		ok(genOk16 and type(genU16) == "table" and genU16.id == "generic",
+			"16.4c: role=nil / 未知职责 → generic 且不报错(id=" .. tostring(gen16 and gen16.id) .. ")")
+		local function hasSlotKey16(t, key)
+			local _, order = slotSet16(t)
+			for _, k in ipairs(order) do if k == key then return true end end
+			return false
+		end
+		local healerOk16 = hasSlotKey16(T16.healer, "core") and hasSlotKey16(T16.healer, "party")
+			and hasSlotKey16(T16.healer, "resource")
+		local tankOk16 = hasSlotKey16(T16.tank, "self") and hasSlotKey16(T16.tank, "target")
+			and hasSlotKey16(T16.tank, "defensive")
+		local rangedOk16 = hasSlotKey16(T16.ranged, "targetRow") and hasSlotKey16(T16.ranged, "secondary")
+		--[melee: resource 与 core 同组(不各自独立成列), secondary 上限 1]
+		local meleeResGroup16, meleeSec16 = nil, nil
+		for i = 1, #(T16.melee.slots or {}) do
+			local s = T16.melee.slots[i]
+			if s.key == "resource" then meleeResGroup16 = s.group end
+		end
+		meleeSec16 = T16.melee.secondaryMax
+		ok(healerOk16 and tankOk16 and rangedOk16,
+			"16.4d: 治疗含 party / 坦克含 self+target+defensive / 远程含 secondary+targetRow")
+		ok(meleeResGroup16 == "core" and meleeSec16 == 1
+			and T16.ranged.secondaryMax == 2 and T16.healer.secondaryMax == 0,
+			"16.4e: melee 的 resource 与 core 同组且 secondary 上限 1(实际 group="
+			.. tostring(meleeResGroup16) .. ", max=" .. tostring(meleeSec16) .. ")")
+
+		-- 16.5 classic 与 P0 逐项一致(槽位/尺寸/锚点), 且 classic 不建帧/不注册事件
+		--[参照值取 P0 活 frame(不是自证): 面板尺寸 + 三槽实际宽高]
+		local band16 = ui16.hudBand
+		local liveSlots16 = band16 and band16.slots or nil
+		local p0Ref16 = nil
+		local function snapshotP0_16()
+			local panel16 = _G.HuaGuDuoPanel
+			if not (panel16 and liveSlots16) then return nil end
+			local ref = { panel = { w = panel16:GetWidth(), h = panel16:GetHeight() }, slots = {} }
+			for i = 1, 3 do
+				local f = liveSlots16[i]
+				ref.slots[i] = {
+					w = f and f:GetWidth() or nil,
+					h = f and f:GetHeight() or nil,
+				}
+			end
+			return ref
+		end
+		local oldLayout16 = gdb16.hudRoleLayout
+		gdb16.hudRoleLayout = "classic"
+		ui16.layoutHud()
+		p0Ref16 = snapshotP0_16()
+		local framesBefore16 = HM16.stats.frames
+		local d0_16 = HL16.apply("classic")
+		local framesAfter16 = HM16.stats.frames
+		ok(type(d0_16) == "table" and d0_16.mode == "classic" and type(d0_16.slots) == "table"
+			and #d0_16.slots == 3,
+			"16.5: classic 模式输出 P0 三槽描述符(mode=" .. tostring(d0_16 and d0_16.mode)
+			.. ", 槽数=" .. tostring(d0_16 and d0_16.slots and #d0_16.slots) .. ")")
+		local dKeys16 = { "left", "center", "right" }
+		local keyBad16 = {}
+		for i = 1, 3 do
+			if not (d0_16 and d0_16.slots and d0_16.slots[i] and d0_16.slots[i].key == dKeys16[i]) then
+				keyBad16[#keyBad16 + 1] = i .. ":" .. tostring(d0_16 and d0_16.slots and d0_16.slots[i]
+					and d0_16.slots[i].key)
+			end
+		end
+		ok(#keyBad16 == 0, "16.5b: classic 槽位顺序固定 left/center/right(异常 "
+			.. (#keyBad16 > 0 and table.concat(keyBad16, ",") or "无") .. ")")
+		-- 与 P0 活 frame 逐项比对(面板尺寸 + 三槽宽高)
+		local function sameAsP0_16(desc, ref)
+			if type(desc) ~= "table" or desc.mode ~= "classic" then return false, "非 classic 描述符" end
+			if type(desc.slots) ~= "table" or #desc.slots ~= 3 then return false, "槽数不为 3" end
+			if type(ref) ~= "table" then return false, "无 P0 参照" end
+			local function eq(a, b)
+				a, b = tonumber(a), tonumber(b)
+				if a == nil or b == nil then return false end
+				return math.abs(a - b) < 0.01
+			end
+			if not (desc.panel and eq(desc.panel.w, ref.panel.w) and eq(desc.panel.h, ref.panel.h)) then
+				return false, string.format("面板 %sx%s ≠ P0 %sx%s",
+					tostring(desc.panel and desc.panel.w), tostring(desc.panel and desc.panel.h),
+					tostring(ref.panel.w), tostring(ref.panel.h))
+			end
+			for i = 1, 3 do
+				if not (eq(desc.slots[i].w, ref.slots[i].w) and eq(desc.slots[i].h, ref.slots[i].h)) then
+					return false, string.format("第%d槽 %sx%s ≠ P0 %sx%s", i,
+						tostring(desc.slots[i].w), tostring(desc.slots[i].h),
+						tostring(ref.slots[i].w), tostring(ref.slots[i].h))
+				end
+			end
+			-- 锚点口径: 中心锚面板中心, 两侧以中心槽左右边为基准各留 gap(与 P0 layoutResBars 同构)
+			local want = {
+				{ anchor = "RIGHT", to = "mid.LEFT", sign = -1 },
+				{ anchor = "CENTER", to = "panel.CENTER", sign = 0 },
+				{ anchor = "LEFT", to = "mid.RIGHT", sign = 1 },
+			}
+			for i = 1, 3 do
+				local s = desc.slots[i]
+				local w = want[i]
+				if s.anchor ~= w.anchor or s.to ~= w.to then
+					return false, string.format("第%d槽锚点 %s/%s ≠ %s/%s", i,
+						tostring(s.anchor), tostring(s.to), w.anchor, w.to)
+				end
+				local gap = tonumber(desc.gap) or 0
+				local off = tonumber(s.offset) or 0
+				if w.sign == 0 then
+					if math.abs(off) > 0.01 then return false, "中心槽偏移不为 0" end
+				elseif math.abs(off - w.sign * gap) > 0.01 then
+					return false, string.format("第%d槽偏移 %s ≠ %s", i, tostring(off), tostring(w.sign * gap))
+				end
+			end
+			return true
+		end
+		local same16, why16 = sameAsP0_16(d0_16, p0Ref16)
+		ok(same16, "16.5c: classic 布局与 P0 逐项一致(槽位/尺寸/锚点)"
+			.. (same16 and "" or ("; " .. tostring(why16))))
+		-- 负向对照: 同一比较器喂 healer 模板必须判不一致(否则 16.5c 恒真)
+		local neg16, negWhy16 = sameAsP0_16(T16.healer, p0Ref16)
+		ok(neg16 == false, "16.5c 负向对照: healer 模板不得通过 classic 一致性比较(判定: "
+			.. tostring(neg16) .. "; " .. tostring(negWhy16) .. ")")
+		ok(framesAfter16 == framesBefore16,
+			"16.5d: classic 不新建 Frame(前 " .. framesBefore16 .. " / 后 " .. framesAfter16 .. ")")
+		local pstat0_16 = HL16.partyStats and HL16.partyStats() or {}
+		ok(pstat0_16.registered ~= true and HL16.partyOn and HL16.partyOn() == false,
+			"16.5e: classic 不注册 UNIT_HEALTH、不启用队伍列")
+		local d1_16 = HL16.apply("classic")
+		local function canon16(d)
+			if type(d) ~= "table" or type(d.slots) ~= "table" then return "<nil>" end
+			local parts = { tostring(d.mode), tostring(d.panel and d.panel.w), tostring(d.panel and d.panel.h) }
+			for i = 1, #d.slots do
+				local s = d.slots[i]
+				parts[#parts + 1] = table.concat({ tostring(s.key), tostring(s.anchor), tostring(s.to),
+					tostring(s.w), tostring(s.h), tostring(s.offset) }, ":")
+			end
+			return table.concat(parts, "|")
+		end
+		ok(canon16(d0_16) == canon16(d1_16), "16.5f: classic 反复应用结果幂等(尺寸漂移会翻红)")
+
+		-- 16.6 注册表三处一致: SETTINGS.keys / applyDefaults / 导出与恢复键集
+		local keyE16 = nil
+		for _, e in ipairs(ui16.SETTINGS.keys) do
+			if e.key == "hudRoleLayout" then keyE16 = e end
+		end
+		ok(keyE16 ~= nil and keyE16.kind == "enum" and keyE16.def == "classic"
+			and keyE16.group == "setting" and keyE16.spage == 3,
+			"16.6: hudRoleLayout 已登记(enum/默认 classic/group=setting/spage=3; 实际 "
+			.. tostring(keyE16 and keyE16.def) .. "/" .. tostring(keyE16 and keyE16.group)
+			.. "/" .. tostring(keyE16 and keyE16.spage) .. ")")
+		local enumOk16 = false
+		if keyE16 and type(keyE16.enum) == "table" then
+			local seen16 = {}
+			for _, v in ipairs(keyE16.enum) do seen16[v] = true end
+			enumOk16 = seen16.classic == true and seen16.auto == true and #keyE16.enum == 2
+		end
+		ok(enumOk16, "16.6b: hudRoleLayout 枚举恰为 classic/auto(默认 classic 即 P0 行为)")
+		local ovE16 = nil
+		for _, e in ipairs(ui16.SETTINGS.keys) do
+			if e.key == "hudRoleOverride" then ovE16 = e end
+		end
+		ok(ovE16 ~= nil and ovE16.kind == "map" and ovE16.group == "spec"
+			and ovE16.export ~= true and ovE16.reset ~= true,
+			"16.6c: hudRoleOverride 属按专精表(map/spec, 不进设置串、不参与恢复默认)")
+		local fresh16 = {}
+		ui16.applyDefaults(fresh16)
+		ok(fresh16.hudRoleLayout == "classic" and type(fresh16.hudRoleOverride) == "table",
+			"16.6d: applyDefaults 补齐默认值(hudRoleLayout=" .. tostring(fresh16.hudRoleLayout)
+			.. ", hudRoleOverride=" .. type(fresh16.hudRoleOverride) .. ")")
+		local exp16, rst16, expHasOv16 = {}, {}, false
+		for _, e in ipairs(ui16.SETTINGS.keys) do
+			if e.export then
+				exp16[e.key] = true
+				if e.key == "hudRoleOverride" then expHasOv16 = true end
+			end
+			if e.reset then rst16[e.key] = true end
+		end
+		ok(exp16.hudRoleLayout == true and expHasOv16 == false,
+			"16.6e: 导出键集含 hudRoleLayout 且不含 hudRoleOverride(实际 "
+			.. tostring(exp16.hudRoleLayout) .. "/" .. tostring(expHasOv16) .. ")")
+		ok(rst16.hudRoleLayout == true and rst16.hudRoleOverride ~= true,
+			"16.6f: 恢复默认键集含 hudRoleLayout 且不含 hudRoleOverride")
+		local expStr16 = ui16.settingsExportString and ui16.settingsExportString() or ""
+		ok(expStr16:find("hudRoleLayout=classic", 1, true) ~= nil
+			and expStr16:find("hudRoleOverride", 1, true) == nil,
+			"16.6g: 设置串含 hudRoleLayout=classic、不含 hudRoleOverride")
+
+		-- 16.7 新文件与 TOC: 5 TOC 各登记一次; 新文件不含客户端探测标识
+		local tocNames16 = { "HuaGuDuo.toc", "HuaGuDuo_Vanilla.toc", "HuaGuDuo_TBC.toc",
+			"HuaGuDuo_Wrath.toc", "HuaGuDuo_Mists.toc" }
+		local tocMiss16, tocDup16 = {}, {}
+		for _, tn in ipairs(tocNames16) do
+			local body = readRepo(tn) or ""
+			for _, line in ipairs({ "Data\\SpecRole.lua", "UI\\HudLayout.lua" }) do
+				local n = 0
+				for l in body:gmatch("[^\r\n]+") do
+					if l:gsub("%s+$", "") == line then n = n + 1 end
+				end
+				if n == 0 then tocMiss16[#tocMiss16 + 1] = tn .. ":" .. line end
+				if n > 1 then tocDup16[#tocDup16 + 1] = tn .. ":" .. line .. "x" .. n end
+			end
+		end
+		ok(#tocMiss16 == 0 and #tocDup16 == 0,
+			"16.7: 5 个 TOC 各登记 Data\\SpecRole.lua 与 UI\\HudLayout.lua 恰好一次(缺失 "
+			.. #tocMiss16 .. " / 重复 " .. #tocDup16 .. ")")
+		local discBad16 = {}
+		for _, rel in ipairs({ "Data/SpecRole.lua", "UI/HudLayout.lua" }) do
+			local body = readRepo(rel) or ""
+			for _, tok in ipairs({ "C_", "GetBuildInfo", "WOW_PROJECT_ID" }) do
+				if body:find(tok, 1, true) then discBad16[#discBad16 + 1] = rel .. ":" .. tok end
+			end
+		end
+		ok(#discBad16 == 0, "16.7b: 两个新文件不含 C_*/GetBuildInfo/WOW_PROJECT_ID"
+			.. (#discBad16 > 0 and ("(命中 " .. table.concat(discBad16, ",") .. ")") or ""))
+
+		-- 16.8 治疗队伍列: 仅"队伍/团队 + HUD 可见 + auto + healer"注册 UNIT_HEALTH,
+		--      0.2s 合并, 单元格只 Ensure 一次(性能热点按简报口径)
+		local realTime16 = GetTime
+		local now16 = 6000
+		GetTime = function() return now16 end
+		local prevDensity16, prevHide16 = gdb16.hudDensity, gdb16.hideHud
+		gdb16.enabled, gdb16.showIcon, gdb16.hideHud = true, true, false
+		gdb16.hudDensity = "assist"
+		_G.InCombatLockdown = function() return true end
+		_G.UnitExists = function(u) return u == "player" or u == "target" end
+		_G.UnitCanAttack = function() return true end
+		_G.UnitIsDead = function() return false end
+		_G.GetNumGroupMembers = function() return 5 end
+		_G.UnitHealth = function(u) return (u == "player") and 9000 or 5000 end
+		_G.UnitHealthMax = function() return 10000 end
+		gdb16.hudRoleOverride = { [specKey16] = "healer" }
+		gdb16.hudRoleLayout = "auto"
+		HD16.reset(); HD16.sampleNow()
+		HL16.apply("auto")
+		HM16.refresh(true)
+		local st16 = HL16.state and HL16.state() or {}
+		local pst16 = HL16.partyStats and HL16.partyStats() or {}
+		ok(st16.role == "healer" and st16.source == "override",
+			"16.8: auto 模式按覆盖解析出 healer(实际 " .. tostring(st16.role)
+			.. "/" .. tostring(st16.source) .. ")")
+		ok(HL16.partyOn and HL16.partyOn() == true and pst16.registered == true,
+			"16.8b: 小队 5 人 + HUD 可见 → 启用队伍列并注册 UNIT_HEALTH")
+		ok(HM16.modules["hud.party"] ~= nil and HM16.modules["hud.party"].shown == true,
+			"16.8c: 队伍列以 hud.party 模块参与调度(密度/分组限额/隐藏不空转同一套)")
+		ok(pst16.cells == 5, "16.8d: 小队 5 人 → 5 个单元格(实际 " .. tostring(pst16.cells) .. ")")
+		local basePaint16 = pst16.paints or 0
+		now16 = now16 + 0.25
+		fireEvent("UNIT_HEALTH", "player")
+		local afterPaint16 = (HL16.partyStats and HL16.partyStats().paints) or basePaint16
+		ok(afterPaint16 == basePaint16 + 1,
+			"16.8e: 过了 0.2s 窗口后一次事件触发一次重绘(" .. basePaint16 .. "→" .. afterPaint16 .. ")")
+		fireEvent("UNIT_HEALTH", "party1")
+		fireEvent("UNIT_HEALTH", "player")
+		fireEvent("UNIT_HEALTH", "party2")
+		local afterPaint216 = (HL16.partyStats and HL16.partyStats().paints) or afterPaint16
+		ok(afterPaint216 == afterPaint16,
+			"16.8f: 同一 0.2s 窗口内多次事件被合并(不逐事件重绘; " .. afterPaint16
+			.. "→" .. afterPaint216 .. ")")
+		ok((HL16.partyStats().skipped or 0) >= 2,
+			"16.8g: 合并计数可见(skipped=" .. tostring(HL16.partyStats().skipped) .. ")")
+		local cells16 = HL16.partyStats().cells
+		local regions16 = HM16.stats.regions
+		for _ = 1, 5 do HM16.refresh(true) end
+		ok(HL16.partyStats().cells == cells16 and HM16.stats.regions == regions16,
+			"16.8h: 单元格只 Ensure 一次(粘住 " .. cells16 .. " 格; 区域数 "
+			.. regions16 .. "→" .. HM16.stats.regions .. ")")
+		-- 单人: 不注册
+		_G.GetNumGroupMembers = function() return 0 end
+		HD16.reset(); HD16.sampleNow()
+		HL16.apply("auto"); HM16.refresh(true)
+		ok(HL16.partyStats().registered == false and HL16.partyOn() == false,
+			"16.8i: 单人(无队伍)时不注册 UNIT_HEALTH、不显示队伍列")
+		-- 团队: 上限分档(团队 10 格)
+		_G.GetNumGroupMembers = function() return 25 end
+		HD16.reset(); HD16.sampleNow()
+		HL16.apply("auto"); HM16.refresh(true)
+		local raidCells16 = (HL16.partyStats and HL16.partyStats().cells) or 0
+		ok(raidCells16 <= 10 and HL16.partyStats().registered == true,
+			"16.8j: 团队按上限分档(25 人 → 实际 " .. raidCells16 .. " 格 ≤10)")
+		-- HUD 隐藏: 注销
+		gdb16.hideHud = true
+		if ui16.applyHudVisibility then ui16.applyHudVisibility() end
+		HM16.refresh(true)
+		ok(HL16.partyStats().registered == false,
+			"16.8k: HUD 隐藏时注销 UNIT_HEALTH(隐藏不空转)")
+		-- 恢复输入条件后切回 classic: 列与事件一并退出
+		gdb16.hideHud = false
+		gdb16.hudRoleLayout = "classic"
+		if ui16.applyHudVisibility then ui16.applyHudVisibility() end
+		HL16.apply("classic"); HM16.refresh(true)
+		ok(HL16.partyOn() == false and HL16.partyStats().registered == false,
+			"16.8l: 切回 classic 立即停用队伍列与事件(配置级回退)")
+
+		-- 收尾复位: 后续若新增小节, 从这里拿到的是默认档
+		gdb16.hudRoleLayout = oldLayout16 or "classic"
+		gdb16.hudRoleOverride = {}
+		gdb16.hudDensity = prevDensity16 or "minimal"
+		gdb16.hideHud = prevHide16 == true
+		_G.GetNumGroupMembers = function() return 0 end
+		_G.InCombatLockdown = function() return false end
+		HL16.apply(gdb16.hudRoleLayout)
+		GetTime = realTime16
+		HM16.refresh(true)
 	end
 end
 
