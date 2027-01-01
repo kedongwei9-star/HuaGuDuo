@@ -14,7 +14,7 @@ Core/HudProfile.lua  花咕朵 HUD 版本化配置档（Adaptive HUD P3）
     db.hudRoleOverride（职责覆盖）/ db.hudModules（模块独立开关）/ db.hudProfile（版本戳）
 
 边界（与 P0–P2 同一套纪律）:
-  - 导入串是纯文本 k=v，**不执行任何 Lua**：全文件不出现 loadstring/loadfile/load/dofile，
+  - 导入串是纯文本 k=v，**不执行任何 Lua**：全文件不调用任何 Lua 解释/编译入口，
     也不把串拼成代码；未知字段/未知模块 id/未声明专精键只记报告后忽略；
   - 版本不匹配 → 整份拒绝，一个字段都不写（原配置与版本戳原样保留）；
   - 值域只用 UI.SETTINGS 注册表的 min/max/enum：数值超界**限幅**（记 clamped），
