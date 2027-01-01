@@ -458,7 +458,11 @@ UI 主图标刷新(同拍或下一拍)
 | ranged | `core + secondary + resource + targetRow`、`secondaryMax=2` |
 | melee | `core` 与 `resource` **同组** + `secondary`、`secondaryMax=1` |
 | `p0Template([geom])` | P0 三槽描述符：`left/center/right`，中心锚面板中心、两侧以中心槽左右边为基准各留 `gap`，尺寸取 `UI.lua` 的 `hudMetrics`（**几何唯一来源**，不在本文件复制常量） |
-| `apply(mode[, geom])` | `classic`（默认）→ 只回 P0 描述符，**不建 Frame、不注册事件**；`auto` → 解析职责并落 `state`，`geom` 由 `UI.layoutHud` 传入 |
+| `apply(mode[, geom])` | `classic`（默认）→ 只回 P0 描述符，**不建 Frame、不注册事件**，并恢复三槽显示/隐藏目标行；`auto` → 解析职责、落 `state`，几何仍由 `UI.layoutHud` 传入 |
+| `roleGeom(role, metrics)` | 纯计算：面板尺寸 + 各元素锚点/尺寸，全部由 P0 的 `slot/side/gap/pad/scale` 派生（不写死像素） |
+| `layoutRole()` / `reapply()` | 把 `roleGeom` 的结果落到**已有 frame**（三槽/资源带/施法条/GCD 圈/待机字/安全按钮/目标行/队伍列）：只改锚点、尺寸、显隐；`reapply` 在 classic 直接返回 |
+| `restoreClassic()` | 切回 classic 时恢复三槽显示、清空并隐藏目标行（auto 专属元素不留残留） |
+| `targetRow()` | ranged/tank 的目标状态行（`名字 + 生命%`）；无目标/读不到血量就隐藏，不编造 |
 | `state()` | `{ mode, role, source, key, templateId, party }`（只读审计口） |
 | `partyOn()` | 队伍列应可见 = `auto` + `role=healer` + `hudShown` + 信息带已挂载 + `groupKind ∈ party/raid` |
 | `report()` | `/hgd hudstats` 追加两行：`职责=… 来源=override|declared|nil 布局=… 模板=… 槽位=…`、队伍列状态 |
@@ -505,3 +509,25 @@ UI 主图标刷新(同拍或下一拍)
   5 TOC 各登记一次、新文件无探测标识、队伍列只在队伍且可见时订阅事件 + 0.2s 合并 + 单元格只 Ensure 一次。
 - 回退：① 配置级 `hudRoleLayout="classic"` 立即回到 P0 行为（不需改代码）；② 代码级
   `Data/SpecRole.lua` + `UI/HudLayout.lua` 可单独 revert（不被其它模块依赖，UI.lua 侧只有一个 `if` 调用点）。
+
+### 12.7 auto 模式的实际布局（2027-01-02 补完：从"声明"到"摆位"）
+
+> §12.2 的模板若只停在"槽位清单"，auto 下仍是 P0 的一套 3 槽 = 四职责没生效。
+> 本节把四套布局的**实际几何**也纳入契约（离线可断言：`ui_smoke §17`）。
+
+| 职责 | 面板 | 核心槽 | 资源带 | 施法条 | 目标行 | 队伍列 | 次级槽 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| healer | 宽 = 槽 + 队伍列 + 3×留白 | 贴左，1.0 槽 | 核心正上方 | 核心正下方 | 无 | **面板内右侧竖列** | 不显示 |
+| tank | 窄 = 1.2 槽 + 2×留白 | 贴底，**1.2 槽** | 核心正上方 | 核心正下方 | **贴顶** | 无 | 不显示 |
+| ranged | 宽 = 信息带宽 | 居中（下移让出目标行/资源） | 目标行其下 | 贴底 | **贴顶** | 无 | 左右各 1（0.75 侧） |
+| melee | 槽 + 2 侧 + 3×间距 | 居中偏左 | **紧贴核心右侧（同组相邻）** | 核心正下方 | 无 | 无 | 只右侧 1 |
+| generic | 宽 = 信息带宽 | 居中 | 贴顶 | 贴底 | 无 | 无 | 不显示 |
+
+- **稳定槽位**：所有锚点都是绝对锚点（不是流式排布），模块显隐/临时提示出现不会推动槽位（§17.6）；
+  切职责时不用到的侧槽一律 `ClearAllPoints + Hide`，目标行清文本后隐藏（§17.3 无残留）。
+- **classic 恒等**：`reapply` 在 classic 直接返回，锚点/尺寸仍由 `layoutResBars` 原路径给出；
+  `apply("classic")` 只负责把"被 auto 改过的显隐"恢复（三槽 Show、目标行 Hide），
+  面板与三槽尺寸回到 P0（§17.5），与 §16.5 的"逐项一致"并存。
+- **Frame 计数**：目标行与队伍列都是 Ensure 一次复用，连续 refresh 不增长（§17.7）；
+  不新增任何 `OnUpdate`（§17.8）。
+- **受保护帧**：安全按钮只在非战斗时重锚（战斗中沿用上一次锚点），避免 taint。
