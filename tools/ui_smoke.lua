@@ -4287,5 +4287,347 @@ do
 	end
 end
 
+-- ============================================================
+-- §18 Adaptive HUD P2：动态状态 S0–S4（实施计划 §5.3）
+--   口径: 只读 HudData.state/stateRef、HudManager.stateOf/active、HudPanels 的行文本;
+--   每个状态都用"构造场景 → 断言活跃模块集合"验证, 并带负向可翻红的点:
+--     ① S3 只突出触发模块(把 S3 放开成全部模块 → 18.4 必须翻红);
+--     ② S4 不显示陈旧值(能力缺失时保留上一次文本 → 18.5b/18.14 必须翻红)。
+--   另覆盖: 换目标/脱战后动态量归零、无新增常驻 OnUpdate、单模块异常只计数、
+--           trackedAuras 未声明不显示(且每条声明都能在 Data/BurstPolicy.lua 找到依据)。
+-- ============================================================
+do
+	local HD18 = _G.HuaGuDuo and _G.HuaGuDuo.HudData
+	local HM18 = _G.HuaGuDuo and _G.HuaGuDuo.HudManager
+	local HP18 = _G.HuaGuDuo and _G.HuaGuDuo.HudPanels
+	local SR18 = _G.HuaGuDuo and _G.HuaGuDuo.SpecRole
+	local HL18 = _G.HuaGuDuo and _G.HuaGuDuo.HudLayout
+	local ui18 = _G.HuaGuDuo and _G.HuaGuDuo.UI
+	local gdb18 = _G.HuaGuDuoDB
+	ok(type(HP18) == "table" and type(HP18.targetRow) == "function"
+		and type(HP18.targetText) == "function" and type(HP18.auraText) == "function",
+		"18.0: UI/HudPanels.lua 已加载并导出目标状态行/追踪光环行")
+	ok(type(HD18) == "table" and type(HD18.state) == "function" and type(HD18.stateRef) == "table"
+		and type(HM18) == "table" and type(HM18.stateOf) == "function",
+		"18.0b: HudData 导出 state/stateRef, HudManager 导出 stateOf(状态机可断言)")
+	if not (type(HP18) == "table" and type(HP18.targetRow) == "function"
+		and type(HD18) == "table" and type(HD18.state) == "function"
+		and type(HM18) == "table" and type(HM18.stateOf) == "function"
+		and type(SR18) == "table" and ui18 and gdb18) then
+		ok(false, "18.0c: HudPanels/HudData/HudManager/SpecRole/UI 任一缺失, §18 无法执行")
+	else
+		local E18 = _G.HuaGuDuo.Engine
+		local realGetTime18 = GetTime
+		local prev18 = {
+			role = gdb18.hudRoleLayout, ov = gdb18.hudRoleOverride, den = gdb18.hudDensity,
+			auto = gdb18.hudAutoAdapt, hide = gdb18.hideHud, key = _G.HuaGuDuo.APL and _G.HuaGuDuo.APL.key,
+			group = _G.GetNumGroupMembers,
+		}
+		local real18 = {
+			aoe = E18.getAOECount, hp = E18.targetHpPct,
+			ict = _G.InCombatLockdown, uac = _G.UnitAffectingCombat,
+			exists = _G.UnitExists, canAttack = _G.UnitCanAttack, dead = _G.UnitIsDead,
+			hpU = _G.UnitHealth, hpM = _G.UnitHealthMax, powU = _G.UnitPower, powM = _G.UnitPowerMax,
+			name = _G.UnitName, conn = _G.UnitIsConnected, buff = _G.HGD_getBuff,
+			caps = HD18.capabilities,
+		}
+		gdb18.enabled, gdb18.showIcon, gdb18.hideHud = true, true, false
+		gdb18.hudDensity, gdb18.hudAutoAdapt = "standard", true
+		gdb18.hudRoleLayout = "classic"
+		gdb18.hudRoleOverride = {}
+
+		--[场景构造: 只改桩 + 一次采样, 不直接写 sceneRef(断言的是真实读取链路)]
+		local function build(o)
+			o = o or {}
+			_G.InCombatLockdown = function() return o.combat == true end
+			_G.UnitAffectingCombat = function() return o.combat == true end
+			_G.UnitExists = function(u) return u == "player" or (o.target ~= false and u == "target") end
+			_G.UnitCanAttack = function() return true end
+			_G.UnitIsDead = function(u) return o.dead == true and u == "target" end
+			_G.UnitHealth = function(u) return o.targetHp or 6200 end
+			_G.UnitHealthMax = function() return 10000 end
+			_G.UnitPower = function() return o.power or 5000 end
+			_G.UnitPowerMax = function() return 10000 end
+			_G.UnitName = function(u) return (u == "target") and "训练假人" or "测试者" end
+			_G.UnitIsConnected = function() return true end
+			_G.GetNumGroupMembers = function() return o.group or 0 end
+			E18.getAOECount = function() return o.multi or 1 end
+			E18.targetHpPct = function() return o.selfHp or 80 end
+			_G.HGD_getBuff = o.buff or function() return 0, 0 end
+			if ui18.applyHudVisibility then ui18.applyHudVisibility() end
+			HD18.reset()
+			HD18.sampleNow()
+			HM18.refresh(true)
+			return HD18.stateRef.level
+		end
+		local function isActive(id)
+			for i = 1, #HM18.active do if HM18.active[i] == id then return true end end
+			return false
+		end
+		local function activeList()
+			local t = {}
+			for i = 1, #HM18.active do t[#t + 1] = HM18.active[i] end
+			table.sort(t)
+			return table.concat(t, ",")
+		end
+		local function panelSize()
+			local p = _G.HuaGuDuoPanel
+			if not p then return "-" end
+			return string.format("%.1fx%.1f", p:GetWidth(), p:GetHeight())
+		end
+
+		-- 18.1 S0 非战斗: 隐藏推荐与目标依赖, 保留常驻项
+		local lv0 = build({ combat = false })
+		ok(lv0 == 0 and HD18.stateRef.label == "S0", "18.1: 非战斗 → S0(实际 " .. tostring(lv0) .. "/"
+			.. tostring(HD18.stateRef.label) .. ")")
+		ok(not isActive("hud.band"), "18.1b: S0 隐藏推荐(hud.band 不在活跃集合; 实际 [" .. activeList() .. "])")
+		ok(isActive("hud.cast"), "18.1c: S0 保留常驻项(施法条仍显示)")
+		ok(not isActive("hud.aux") and not isActive("hud.target") and not isActive("hud.party"),
+			"18.1d: S0 目标依赖信息全隐藏(aux/target/party)")
+		ok(HM18.stateOf("hud.band") == "S0" and HM18.stateOf("hud.cast") == nil,
+			"18.1e: stateOf 报出被状态策略挡掉的模块(推荐=S0, 常驻项=nil 表示不受状态限制)")
+
+		-- 18.2 S1 普通战斗: 极简组合(推荐+常驻), 目标态/光环行不冒出来
+		local lv1 = build({ combat = true })
+		ok(lv1 == 1, "18.2: 战斗且无关注触发 → S1(实际 " .. tostring(lv1) .. ")")
+		ok(isActive("hud.band") and isActive("hud.cast"),
+			"18.2b: S1 显示推荐与常驻项(实际 [" .. activeList() .. "])")
+		ok(not isActive("hud.target") and not isActive("hud.aura"),
+			"18.2c: S1 不显示目标状态行/追踪光环行(只在 S2 突出)")
+		local sizeS1 = panelSize()
+
+		-- 18.3 S2 需关注: 只突出影响当前决策的资源/光环/目标态, 不放大整体
+		local lv2 = build({ combat = true, multi = 3 })
+		ok(lv2 == 2 and HD18.stateRef.code == "multi", "18.3: 战斗+多目标 → S2(" .. tostring(lv2)
+			.. "/" .. tostring(HD18.stateRef.code) .. ")")
+		ok(isActive("hud.target"), "18.3b: S2 突出目标状态行(实际 [" .. activeList() .. "])")
+		ok(isActive("hud.band"), "18.3c: S2 不隐藏推荐本体(只突出决策相关信息)")
+		ok(panelSize() == sizeS1, "18.3d: S2 不放大整体(面板尺寸 " .. panelSize() .. " == S1 " .. sizeS1 .. ")")
+
+		-- 18.4 S3 紧急: 只突出触发模块(负向注入点: 放开成全部模块 → 本条翻红)
+		local lv3 = build({ combat = true, selfHp = 20 })
+		ok(lv3 == 3 and HD18.stateRef.code == "hp", "18.4: 战斗+自身低血 → S3(" .. tostring(lv3)
+			.. "/" .. tostring(HD18.stateRef.code) .. ")")
+		ok(activeList() == "hud.temp", "18.4b: S3 只突出触发模块(活跃=[" .. activeList()
+			.. "]; 期望只有 hud.temp)")
+		ok(not isActive("hud.band") and not isActive("hud.cast") and not isActive("hud.target"),
+			"18.4c: S3 推荐/常驻/目标行全部让位(不并列突出)")
+
+		-- 18.5 S4 数据不可用: 隐藏该模块并标记, 不显示 0 值/陈旧值
+		build({ combat = true, multi = 3 })
+		local tr18 = HP18.targetRow()
+		local txt18 = HP18.targetText()
+		ok(tr18 ~= nil and type(txt18) == "string" and txt18:find("训练假人", 1, true) ~= nil,
+			"18.5: S2 下目标状态行有正文(" .. tostring(txt18) .. "; 若无正文则下面的陈旧值断言无意义)")
+		local capsReal = real18.caps()
+		local capsBad = {}
+		for k, v in pairs(capsReal) do capsBad[k] = v end
+		capsBad.UnitHealth, capsBad.UnitHealthMax = false, false
+		HD18.capabilities = function() return capsBad end
+		HM18.refresh(true)
+		local okCond18, why18 = HM18.effectiveCond("hud.target")
+		ok(HM18.stateOf("hud.target") == "S4", "18.5b: caps.UnitHealth=false → 目标行进入 S4(实际 "
+			.. tostring(HM18.stateOf("hud.target")) .. ")")
+		ok(okCond18 == false and why18 == "UnitHealth",
+			"18.5c: 对应模块生效条件=false 且原因=UnitHealth(实际 " .. tostring(okCond18) .. "/"
+			.. tostring(why18) .. ")")
+		ok(not isActive("hud.target"), "18.5d: S4 模块不再进活跃集合(实际 [" .. activeList() .. "])")
+		local stale18 = HP18.targetText()
+		ok(stale18 == nil or stale18 == "", "18.5e: S4 不显示陈旧值(当前文本 " .. tostring(stale18) .. ")")
+		ok(HP18.targetRow() == tr18, "18.5f: S4 只隐藏/清空, 不销毁重建行(Frame 计数不涨)")
+		HD18.capabilities = real18.caps
+		HM18.refresh(true)
+		ok(isActive("hud.target") and HM18.stateOf("hud.target") == nil,
+			"18.5g: 能力恢复后目标行回到正常显示(实际 [" .. activeList() .. "])")
+
+		-- 18.6 换目标/脱战后动态量归零
+		build({ combat = true, buff = function() return 999, 2 end })
+		local k18 = _G.HuaGuDuo.APL and _G.HuaGuDuo.APL.key
+		if k18 ~= "MAGE:FIRE" and _G.HuaGuDuo.APL then _G.HuaGuDuo.APL.key = "MAGE:FIRE" end
+		HD18.sampleNow()
+		ok(HD18.sceneRef.targetHpPct ~= nil and HD18.sceneRef.powerPct ~= nil,
+			"18.6: 战斗中有单位快照读数(目标生命=" .. tostring(HD18.sceneRef.targetHpPct)
+			.. " 自身资源=" .. tostring(HD18.sceneRef.powerPct) .. ")")
+		_G.UnitExists = function(u) return u == "player" end
+		HD18.sampleNow()
+		ok(HD18.sceneRef.targetHpPct == nil and HD18.sceneRef.targetConnected == nil
+			and HD18.sceneRef.multiCount == nil,
+			"18.6b: 换掉/丢掉目标后目标依赖动态量归零(不留上一目标残留)")
+		_G.InCombatLockdown = function() return false end
+		_G.UnitAffectingCombat = function() return false end
+		fireEvent("PLAYER_REGEN_ENABLED")
+		ok(HD18.sceneRef.powerPct == nil and HD18.sceneRef.targetHpPct == nil
+			and HD18.sceneRef.multi == false and HD18.sceneRef.danger == false,
+			"18.6c: 脱战后动态量全部归零")
+
+		-- 18.7 无新增常驻 OnUpdate: 隐藏/脱战时采样帧与合并帧都停
+		ok(HM18.tickerActive() == false, "18.7: S0(脱战)采样帧停止(不空转)")
+		ok(HD18.mergeActive() == false, "18.7b: 无待合并单位事件时合并帧隐藏(不是常驻 OnUpdate)")
+		ok(HP18.fadeActive() == false, "18.7c: 无待淡出条目时淡出帧隐藏")
+		local hpBody18 = readRepo("UI/HudPanels.lua") or ""
+		local upCount18 = 0
+		for _ in hpBody18:gmatch('SetScript%("OnUpdate"') do upCount18 = upCount18 + 1 end
+		ok(hpBody18 ~= "" and upCount18 <= 1,
+			"18.7d: HudPanels 的 OnUpdate 只有淡出帧一个(实际 " .. upCount18 .. "; 且用后自停)")
+		ok((readRepo("UI/HudPanels.lua") or ""):find('SetScript%("OnUpdate"') == nil
+			or HP18.fadeActive() == false, "18.7e: 淡出帧不常驻(空闲即隐藏)")
+		local hdBody18 = readRepo("Core/HudData.lua") or ""
+		local mergeCalls18 = 0
+		for _ in hdBody18:gmatch('SetScript%("OnUpdate"') do mergeCalls18 = mergeCalls18 + 1 end
+		ok(mergeCalls18 <= 1, "18.7f: HudData 只有一个合并帧 OnUpdate(与 P0 的 debounce 帧复用, 实际 "
+			.. mergeCalls18 .. ")")
+
+		-- 18.8 单模块抛异常: 只计数, 其它模块仍显示
+		local errBefore18 = HM18.stats.errors
+		local boomOnce18 = true
+		HM18.register("t18.boom", {
+			priority = 2, densities = { "minimal", "standard", "assist" },
+			Show = function()
+				if boomOnce18 then boomOnce18 = false error("t18 注入异常") end
+			end,
+			Hide = function() end,
+		})
+		build({ combat = true })
+		ok(HM18.stats.errors == errBefore18 + 1, "18.8: 单模块抛异常只计数(stats.errors "
+			.. errBefore18 .. "→" .. HM18.stats.errors .. ")")
+		ok(isActive("hud.band") and isActive("hud.cast"),
+			"18.8b: 其它模块仍正常显示(实际 [" .. activeList() .. "])")
+		ok(HM18.modules["t18.boom"].shown == false, "18.8c: 抛异常的模块自己被标为未显示(不假装成功)")
+		HM18.modules["t18.boom"].densities = {}
+
+		-- 18.9 trackedAuras 未声明 → 不显示(不猜)
+		local APL18 = _G.HuaGuDuo.APL
+		local savedKey18 = APL18 and APL18.key
+		if APL18 then APL18.key = "WARRIOR:PROTECTION" end
+		ok(SR18.trackedFor("WARRIOR:PROTECTION") == nil,
+			"18.9: 未声明 trackedAuras 的专精返回 nil(不编造)")
+		build({ combat = true, multi = 3, buff = function() return 999, 3 end })
+		ok(HD18.sceneRef.auraHits == nil and HD18.sceneRef.auraTracked == 0,
+			"18.9b: 未声明时不做光环扫描(auraHits=nil≠0, 不把'没扫'当成'没有')")
+		ok(not isActive("hud.aura"), "18.9c: 未声明即不显示追踪光环行(实际 [" .. activeList() .. "])")
+
+		-- 18.10 trackedAuras 有依据: 每条声明都能在 Data/BurstPolicy.lua 的 SELF_PROC 找到同名条目
+		if APL18 then APL18.key = "MAGE:FIRE" end
+		local fireList18 = SR18.trackedFor("MAGE:FIRE")
+		ok(type(fireList18) == "table" and #fireList18 > 0 and type(fireList18[1].name) == "string",
+			"18.10: MAGE:FIRE 声明了关键触发光环("
+			.. (type(fireList18) == "table" and tostring(fireList18[1] and fireList18[1].name) or "nil") .. ")")
+		local bpBody18 = readRepo("Data/BurstPolicy.lua") or ""
+		local procStart18 = bpBody18:find("local SELF_PROC = {", 1, true)
+		local procEnd18 = procStart18 and bpBody18:find("--急速类爆发标签", procStart18, true) or nil
+		local procBlock18 = (procStart18 and procEnd18) and bpBody18:sub(procStart18, procEnd18) or ""
+		local guessBad18 = {}
+		for _, key in ipairs(SR18.keys()) do
+			local list = SR18.trackedFor(key)
+			if list then
+				if procBlock18 == "" or procBlock18:find('["' .. key .. '"]', 1, true) == nil then
+					guessBad18[#guessBad18 + 1] = key .. ":声明表里没有该专精"
+				end
+				for i = 1, #list do
+					local nm = list[i].name
+					if procBlock18 == "" or procBlock18:find('"' .. nm .. '"', 1, true) == nil then
+						guessBad18[#guessBad18 + 1] = key .. "/" .. tostring(nm) .. ":仓库无依据"
+					end
+				end
+			end
+		end
+		ok(#guessBad18 == 0, "18.10b: trackedAuras 每条都有仓库依据(Data/BurstPolicy.lua SELF_PROC); 无依据 "
+			.. (#guessBad18 > 0 and table.concat(guessBad18, "; ") or "0 条"))
+
+		-- 18.11 S2 光环触发: 声明过的光环命中 → 进入 S2 并显示光环行
+		build({ combat = true, buff = function() return 999, 2 end })
+		local lvAura18 = HD18.stateRef.level
+		ok(lvAura18 == 2 and HD18.stateRef.code == "aura",
+			"18.11: 关键光环命中 → S2(" .. tostring(lvAura18) .. "/" .. tostring(HD18.stateRef.code) .. ")")
+		ok(isActive("hud.aura") and (HP18.auraText() or ""):find("法术连击", 1, true) ~= nil,
+			"18.11b: 光环行显示命中内容(" .. tostring(HP18.auraText()) .. ")")
+		build({ combat = true, buff = function() return 0, 0 end })
+		ok(not isActive("hud.aura") and (HP18.auraText() or "") == "",
+			"18.11c: 光环消失后行清空并退出活跃集合(不留旧文本)")
+
+		-- 18.12 稳定槽位: 状态切换不推动信息带槽位/面板尺寸
+		local function slotSig18()
+			local out = { panelSize() }
+			for i = 1, #band.slots do
+				out[#out + 1] = string.format("%sx%s", band.slots[i]:GetWidth(), band.slots[i]:GetHeight())
+			end
+			return table.concat(out, "|")
+		end
+		build({ combat = true })
+		local sigS1 = slotSig18()
+		build({ combat = true, multi = 3 })
+		local sigS2 = slotSig18()
+		build({ combat = true, selfHp = 20 })
+		local sigS3 = slotSig18()
+		build({ combat = false })
+		local sigS0 = slotSig18()
+		ok(sigS1 == sigS2 and sigS2 == sigS3 and sigS3 == sigS0,
+			"18.12: 状态切换不推动槽位(S1=" .. sigS1 .. " S0=" .. sigS0 .. ")")
+
+		-- 18.13 单位事件合并窗口: 0.15s 内多事件只提交一次, 且 HUD 隐藏时注销
+		build({ combat = true })
+		local T18 = 5000
+		GetTime = function() return T18 end
+		ok(HD18.unitEventsOn() == true, "18.13: HUD 可见时单位事件已注册")
+		local ev0, cm0 = HD18.unitStats.events, HD18.unitStats.commits
+		fireEvent("UNIT_HEALTH", "target")
+		fireEvent("UNIT_AURA", "player")
+		fireEvent("UNIT_POWER_UPDATE", "player")
+		fireEvent("UNIT_CONNECTION", "target")
+		ok(HD18.unitStats.events == ev0 + 4, "18.13b: 四个单位事件都被收下(实际 "
+			.. (HD18.unitStats.events - ev0) .. ")")
+		ok(HD18.unitStats.commits == cm0 and HD18.mergeActive() == true,
+			"18.13c: 窗口内不立即提交(合并帧在等窗口)")
+		fireEvent("UNIT_HEALTH", "party9")
+		ok(HD18.unitStats.events == ev0 + 4, "18.13d: 非 player/target 单位忽略(团队高频不放大成本)")
+		HD18.mergeTick(0.05)
+		ok(HD18.unitStats.commits == cm0, "18.13e: 窗口未到不提交")
+		HD18.mergeTick(0.2)
+		ok(HD18.unitStats.commits == cm0 + 1 and HD18.mergeActive() == false,
+			"18.13f: 窗口到点只提交一次(4 事件 → 1 次快照; 实际 " .. (HD18.unitStats.commits - cm0) .. ")")
+		gdb18.hideHud = true
+		ui18.applyHudVisibility()
+		HM18.refresh(true)
+		ok(HD18.unitEventsOn() == false, "18.13g: HUD 隐藏时注销单位事件(不空转)")
+		local evH = HD18.unitStats.events
+		fireEvent("UNIT_HEALTH", "target")
+		ok(HD18.unitStats.events == evH, "18.13h: 注销后事件不再进入 HUD 数据层")
+		gdb18.hideHud = false
+		ui18.applyHudVisibility()
+		HM18.refresh(true)
+
+		-- 18.14 S4 不得渲染 0 值(能力缺失时既不显示旧值也不显示 0%)
+		HD18.capabilities = function() return capsBad end
+		build({ combat = true, multi = 3 })
+		local txtS4 = HP18.targetText()
+		ok(txtS4 == nil or txtS4 == "", "18.14: S4 下目标行不渲染任何数值(当前 " .. tostring(txtS4) .. ")")
+		ok((HP18.targetText() or ""):find("0%", 1, true) == nil
+			and (HP18.targetText() or ""):find("%%", 1, true) == nil,
+			"18.14b: S4 下不出现 0%/编造百分比")
+		HD18.capabilities = real18.caps
+		HM18.refresh(true)
+
+		--[收尾: 全部桩与存档回到 §18 之前]
+		GetTime = realGetTime18
+		E18.getAOECount, E18.targetHpPct = real18.aoe, real18.hp
+		_G.InCombatLockdown, _G.UnitAffectingCombat = real18.ict, real18.uac
+		_G.UnitExists, _G.UnitCanAttack, _G.UnitIsDead = real18.exists, real18.canAttack, real18.dead
+		_G.UnitHealth, _G.UnitHealthMax = real18.hpU, real18.hpM
+		_G.UnitPower, _G.UnitPowerMax = real18.powU, real18.powM
+		_G.UnitName, _G.UnitIsConnected = real18.name, real18.conn
+		_G.HGD_getBuff = real18.buff
+		_G.GetNumGroupMembers = prev18.group or function() return 0 end
+		if APL18 then APL18.key = savedKey18 end
+		gdb18.hudRoleLayout = prev18.role or "classic"
+		gdb18.hudRoleOverride = prev18.ov or {}
+		gdb18.hudDensity = prev18.den or "minimal"
+		gdb18.hudAutoAdapt = prev18.auto ~= false
+		gdb18.hideHud = prev18.hide == true
+		if ui18.applyHudVisibility then ui18.applyHudVisibility() end
+		HD18.reset(); HD18.sampleNow()
+		HM18.refresh(true)
+	end
+end
+
 print(string.format("结果: %d 通过, %d 失败", pass, fail))
 os.exit(fail == 0 and 0 or 1)
