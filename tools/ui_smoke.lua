@@ -2625,9 +2625,10 @@ if S12 and SET11 and ui11 then
 
 	-- 12.15 P3-03: 两个面板重置范围口径可见且差异明确(不改经典行为)
 	--[2027-01-02 P1: 新增 hudRoleLayout(group=setting, spage=3) 后计数 +1(36→37 / 27→28);
-	-- 这两个数字仍是"注册表现算的硬编码对拍", 加键必须同步改, 否则 §12.15 立刻翻红]
+	-- 2027-01-02 P3: 新增 hudModules/hudProfile 两个 map(spage=3, 无 reset) → 新面板范围 +2(37→39),
+	-- 经典面板不变(28); 两者只在新面板"恢复全部默认"里清空, 因此也算进"两个面板的差异"清单]
 	local scope12 = S12.resetScope()
-	ok(scope12.count == 37 and scope12.classicCount == 28 and scope12.pins == true,
+	ok(scope12.count == 39 and scope12.classicCount == 28 and scope12.pins == true,
 		string.format("12.15: 重置范围 新面板 %d 键+置顶 / 经典 %d 键",
 			scope12.count, scope12.classicCount))
 	local cset12 = {}
@@ -2636,13 +2637,14 @@ if S12 and SET11 and ui11 then
 	for _, k in ipairs(scope12.keys) do if not cset12[k] then diff12[#diff12 + 1] = k end end
 	table.sort(diff12)
 	local wantDiff12 = { "debugMT", "debugPower", "healThreshold_flash", "healThreshold_penance",
-		"healThreshold_pom", "healThreshold_shield", "healThreshold_tank", "targetMode", "useDirectDispatch" }
+		"healThreshold_pom", "healThreshold_shield", "healThreshold_tank", "targetMode", "useDirectDispatch",
+		"hudModules", "hudProfile" }
 	table.sort(wantDiff12)
 	local diffSame12 = (#diff12 == #wantDiff12)
 	if diffSame12 then
 		for i = 1, #wantDiff12 do if diff12[i] ~= wantDiff12[i] then diffSame12 = false end end
 	end
-	ok(diffSame12, "12.15: 差异恰为 9 个可见键(治疗阈值/调试/直投/推荐模式)")
+	ok(diffSame12, "12.15: 差异恰为 11 个键(9 个可见键 + 2 个配置档 map)")
 	ok(S12.state().pins == 8, "12.15: 重置范围文案不影响置顶默认值")
 	--[12.15b: 四处口径说明缺任意一处都必须失败(源码级扫描, 删除说明即报警)]
 	local scopeSites = {
@@ -4759,6 +4761,299 @@ do
 		if ui18.applyHudVisibility then ui18.applyHudVisibility() end
 		HD18.reset(); HD18.sampleNow()
 		HM18.refresh(true)
+	end
+end
+
+-- ============================================================
+-- §19 Adaptive HUD P3：版本化配置档（实施计划 §5.4）
+--   口径: 只读 HudProfile 的 parse/preview/apply/capture/serialize 与 db 快照比对;
+--   要覆盖: 版本不符拒绝且保留原配置 / 未知字段忽略 / 值域限幅 / 导入串不执行 Lua /
+--           导出键集==恢复默认键集 / 空存档 applyDefaults 与注册表默认逐键一致 /
+--           预览与取消不改 db / 导出→导入往返一致 / 模块独立开关真的挡住调度层.
+--   负向可翻红点:
+--     ① 版本校验(apply 忽略 ver 不匹配 → 19.1/19.1b 翻红);
+--     ② 预览取消(preview 顺手写 db → 19.7b/19.7f 翻红).
+-- ============================================================
+do
+	local HP19 = _G.HuaGuDuo and _G.HuaGuDuo.HudProfile
+	local ui19 = _G.HuaGuDuo and _G.HuaGuDuo.UI
+	local HM19 = _G.HuaGuDuo and _G.HuaGuDuo.HudManager
+	local gdb19 = _G.HuaGuDuoDB
+	local has19 = type(HP19) == "table" and type(HP19.parse) == "function"
+		and type(HP19.preview) == "function" and type(HP19.apply) == "function"
+		and type(HP19.capture) == "function" and type(HP19.serialize) == "function"
+	ok(has19 and type(HP19.stage) == "function" and type(HP19.cancel) == "function"
+		and type(HP19.commit) == "function" and type(HP19.moduleOn) == "function",
+		"19.0: Core/HudProfile.lua 已加载并导出 parse/preview/apply/capture/serialize/stage/cancel/commit")
+	if not (has19 and type(HP19.stage) == "function" and ui19 and gdb19) then
+		ok(false, "19.0b: HudProfile/UI/db 任一缺失, §19 后续断言无法执行")
+	else
+		local function copyOne(t)
+			local o = {}
+			if type(t) == "table" then
+				for k, v in pairs(t) do
+					if type(v) == "table" then
+						local inner = {}
+						for k2, v2 in pairs(v) do inner[k2] = v2 end
+						o[k] = inner
+					else
+						o[k] = v
+					end
+				end
+			end
+			return o
+		end
+		local function deepEq(a, b)
+			if type(a) ~= type(b) then return false end
+			if type(a) ~= "table" then return a == b end
+			for k, v in pairs(a) do if not deepEq(v, b[k]) then return false end end
+			for k in pairs(b) do if a[k] == nil then return false end end
+			return true
+		end
+		local SC19 = { "hudDensity", "hudAutoAdapt", "hudRoleLayout", "scale", "hudSideScale", "hudAlpha" }
+		local function snap19()
+			local s = {
+				modules = copyOne(gdb19.hudModules), roles = copyOne(gdb19.hudRoleOverride),
+				stamp = copyOne(gdb19.hudProfile),
+			}
+			for _, k in ipairs(SC19) do s[k] = gdb19[k] end
+			return s
+		end
+		local function snapEq19(a, b, skipStamp)
+			for _, k in ipairs(SC19) do
+				if a[k] ~= b[k] then return false, k .. "(" .. tostring(a[k]) .. "→" .. tostring(b[k]) .. ")" end
+			end
+			if not deepEq(a.modules, b.modules) then return false, "hudModules" end
+			if not deepEq(a.roles, b.roles) then return false, "hudRoleOverride" end
+			if not skipStamp and not deepEq(a.stamp, b.stamp) then return false, "hudProfile" end
+			return true, nil
+		end
+		local function applyStr(s)
+			local p = HP19.parse(s)
+			if type(p) ~= "table" then return false, { reason = "parse" } end
+			return HP19.apply(p, gdb19)
+		end
+
+		-- 起点: HUD 可见 + classic 默认, 之后再逐项断言
+		gdb19.enabled, gdb19.showIcon, gdb19.hideHud = true, true, false
+		gdb19.hudDensity, gdb19.hudAutoAdapt, gdb19.hudRoleLayout = "minimal", true, "classic"
+		gdb19.scale, gdb19.hudSideScale, gdb19.hudAlpha = 1, 0.75, 1
+		gdb19.hudModules, gdb19.hudRoleOverride, gdb19.hudProfile = {}, {}, {}
+		if ui19.applyHudVisibility then ui19.applyHudVisibility() end
+		if HM19 and HM19.refresh then HM19.refresh(true) end
+
+		-- 19.1 版本不符: 整份拒绝, 原配置一字不动(含版本戳)
+		applyStr("HGDP1 ver=1 density=assist alpha=0.55")
+		local base1 = snap19()
+		local ok1, rep1 = applyStr("HGDP1 ver=99 density=minimal alpha=0.3")
+		ok(ok1 == false and rep1 and rep1.reason == "version",
+			"19.1: 版本不符整份拒绝(实际 ok=" .. tostring(ok1) .. ", reason="
+			.. tostring(rep1 and rep1.reason) .. ")")
+		local same1, why1 = snapEq19(snap19(), base1)
+		ok(same1, "19.1b: 版本不符后保留原配置(首个差异 " .. tostring(why1) .. ")")
+		local pv1 = HP19.preview("HGDP1 ver=99 density=minimal", gdb19)
+		ok(pv1.ok == false and pv1.reason == "version", "19.1c: 预览阶段就拒绝版本不符")
+		ok(HP19.VERSION ~= nil and ui19.CONFIG_VERSION == 30,
+			"19.1d: 配置档版本独立于 CONFIG_VERSION(未改 " .. tostring(ui19.CONFIG_VERSION) .. ")")
+
+		-- 19.2 未知字段安全忽略, 合法字段照常生效
+		local p2, rep2 = HP19.parse("HGDP1 ver=1 density=standard ghostField=1 "
+			.. "modules.hud.ghost=false roles.NOT_A_SPEC=tank specs.NOPE:X.modules.hud.aura=false")
+		ok(type(p2) == "table", "19.2: 含未知字段的串仍可解析(不报错)")
+		local ok2, repApp2 = HP19.apply(p2, gdb19)
+		ok(ok2 == true and gdb19.hudDensity == "standard",
+			"19.2b: 未知字段不影响合法字段(density=standard)")
+		ok(repApp2 and type(repApp2.ignored) == "table" and #repApp2.ignored >= 3,
+			"19.2c: 未知字段逐条记入应用报告(实际 "
+			.. tostring(repApp2 and repApp2.ignored and #repApp2.ignored) .. ")")
+		local gm19 = type(gdb19.hudModules) == "table" and gdb19.hudModules["*"] or {}
+		ok(type(gm19) == "table" and gm19["hud.ghost"] == nil, "19.2d: 未知模块 id 不写入存档")
+		ok(gdb19.hudRoleOverride["NOT_A_SPEC"] == nil, "19.2e: 非法专精键不写入职责覆盖")
+
+		-- 19.3 值域: 数值限幅(复用注册表 min/max) + 非法枚举不落盘
+		applyStr("HGDP1 ver=1 density=standard alpha=5 sideScale=0.01 scale=99")
+		ok(gdb19.hudAlpha == 1.0 and gdb19.hudSideScale == 0.5 and gdb19.scale == 3.0,
+			string.format("19.3: 超界值按注册表 min/max 限幅(alpha=%s side=%s scale=%s)",
+				tostring(gdb19.hudAlpha), tostring(gdb19.hudSideScale), tostring(gdb19.scale)))
+		ok(gdb19.hudDensity == "standard", "19.3b: 合法枚举照常生效")
+		local pv3 = HP19.preview("HGDP1 ver=1 alpha=5", gdb19)
+		ok(pv3.ok == true and type(pv3.clamped) == "table" and #pv3.clamped >= 1,
+			"19.3c: 预览报告标出被限幅的字段")
+		local keep3 = gdb19.hudDensity
+		local ok3 = applyStr("HGDP1 ver=1 density=impossible")
+		ok(ok3 == true and gdb19.hudDensity == keep3, "19.3d: 非法枚举值不落盘(保留原配置)")
+
+		-- 19.4 导入串是纯文本: 不执行任何 Lua
+		_G.__HGD_P3_PWNED = nil
+		local okEvil, p4 = pcall(HP19.parse,
+			"HGDP1 ver=1 density=minimal evil=os.exit(9) x=_G.__HGD_P3_PWNED=1 return os")
+		ok(okEvil and type(p4) == "table", "19.4: 含 Lua 片段的串按纯文本解析(不报错/不执行)")
+		ok(_G.__HGD_P3_PWNED == nil, "19.4b: 导入串不执行任何 Lua(标记仍为 nil)")
+		local okApply4 = pcall(HP19.apply, p4, gdb19)
+		ok(okApply4 and _G.__HGD_P3_PWNED == nil, "19.4c: 应用含 Lua 片段的串也不执行(仅合法字段生效)")
+		local bad4 = HP19.parse("return function() _G.__HGD_P3_PWNED=1 end")
+		ok(bad4 == nil, "19.4d: 非配置档格式(无 HGDP1 头)直接拒绝")
+		ok(_G.__HGD_P3_PWNED == nil, "19.4e: 拒绝路径同样不执行 Lua")
+
+		-- 19.5 导出键集 == 恢复默认键集; 配置档 map 不进平铺设置串
+		local function sameSet19(a, b)
+			if #a ~= #b then return false end
+			local m = {}
+			for _, k in ipairs(a) do m[k] = (m[k] or 0) + 1 end
+			for _, k in ipairs(b) do
+				if not m[k] or m[k] == 0 then return false end
+				m[k] = m[k] - 1
+			end
+			return true
+		end
+		local exportKeys19, resetKeys19 = {}, {}
+		for _, e in ipairs(SET11.keys) do
+			if e.export then exportKeys19[#exportKeys19 + 1] = e.key end
+			if e.reset and e.group == "setting" then resetKeys19[#resetKeys19 + 1] = e.key end
+		end
+		ok(sameSet19(exportKeys19, resetKeys19),
+			"19.5: 导出键集 == 恢复默认键集(" .. #exportKeys19 .. " 项)")
+		local flat19 = ui19.settingsExportString and ui19.settingsExportString() or ""
+		ok(not flat19:find("hudModules", 1, true) and not flat19:find("hudProfile", 1, true)
+			and not flat19:find("=table", 1, true),
+			"19.5b: 配置档 map 键不进平铺导出串(无 hudModules/hudProfile/=table)")
+
+		-- 19.6 空存档 applyDefaults 与注册表默认逐键一致 + 新键登记
+		local fresh19 = {}
+		ui19.applyDefaults(fresh19)
+		local bad19 = {}
+		for _, e in ipairs(SET11.keys) do
+			if e.group == "setting" and e.kind ~= "map" and e.def ~= SET11.unset and e.def ~= nil then
+				if fresh19[e.key] ~= e.def then bad19[#bad19 + 1] = e.key end
+			end
+		end
+		ok(#bad19 == 0, "19.6: 空存档 applyDefaults 与注册表默认逐键一致"
+			.. (#bad19 == 0 and "" or ("(不一致: " .. table.concat(bad19, ",") .. ")")))
+		ok(type(fresh19.hudModules) == "table" and type(fresh19.hudProfile) == "table",
+			"19.6b: 新增 map 键在空存档里被补成表")
+		ok(SET11.fields and SET11.fields.hudModules == "map" and SET11.fields.hudProfile == "map",
+			"19.6c: 新增键已登记注册表(kind=map)")
+		local sp19 = {}
+		for _, e in ipairs(SET11.keys) do sp19[e.key] = e.spage end
+		ok(sp19.hudModules == 3 and sp19.hudProfile == 3, "19.6d: 新增键落在 HUD 页(spage=3)")
+
+		-- 19.7 预览/取消不落盘; 只有 commit 才写入
+		applyStr("HGDP1 ver=1 density=minimal alpha=1")
+		gdb19.hudModules = {}
+		local base7 = snap19()
+		local pv7 = HP19.preview("HGDP1 ver=1 density=assist alpha=0.4 modules.hud.aura=false", gdb19)
+		ok(pv7.ok == true and type(pv7.changes) == "table" and #pv7.changes >= 3,
+			"19.7: 预览返回变更清单(实际 " .. tostring(pv7.changes and #pv7.changes) .. " 项)")
+		local same7, why7 = snapEq19(snap19(), base7)
+		ok(same7, "19.7b: 预览不改 db(首个差异 " .. tostring(why7) .. ")")
+		local st7 = HP19.stage("HGDP1 ver=1 density=assist", gdb19)
+		ok(type(st7) == "table" and st7.ok == true and HP19.pending() ~= nil,
+			"19.7c: stage 暂存预览(命令两步式)")
+		local same7b, why7b = snapEq19(snap19(), base7)
+		ok(same7b, "19.7d: 暂存仍不落盘(首个差异 " .. tostring(why7b) .. ")")
+		ok(HP19.cancel() == true and HP19.pending() == nil, "19.7e: cancel 清空暂存")
+		local same7c, why7c = snapEq19(snap19(), base7)
+		ok(same7c, "19.7f: 取消后 db 与预览前逐键一致(首个差异 " .. tostring(why7c) .. ")")
+		HP19.stage("HGDP1 ver=1 density=assist", gdb19)
+		local okc7 = HP19.commit(gdb19)
+		ok(okc7 == true and gdb19.hudDensity == "assist" and HP19.pending() == nil,
+			"19.7g: commit 才真正写入, 并清空暂存")
+
+		-- 19.8 导出 → 导入 往返一致(含按专精模块覆盖与职责覆盖)
+		applyStr("HGDP1 ver=1 density=standard alpha=0.8")
+		gdb19.hudModules = { ["*"] = { ["hud.aura"] = false }, ["MAGE:FIRE"] = { ["hud.cast"] = false } }
+		gdb19.hudRoleOverride = { ["DRUID:FERAL"] = "tank" }
+		local base8 = snap19()
+		local str8 = HP19.serialize(HP19.capture(gdb19))
+		ok(type(str8) == "string" and str8:match("^HGDP1 ") ~= nil,
+			"19.8: 导出串带格式头 HGDP1(" .. tostring(type(str8) == "string" and #str8 or -1) .. " 字节)")
+		ok(not str8:find("loadstring", 1, true) and not str8:find("function", 1, true),
+			"19.8b: 导出串是 k=v 纯文本(无 loadstring/function)")
+		applyStr("HGDP1 ver=1 density=minimal alpha=0.35")
+		gdb19.hudModules, gdb19.hudRoleOverride = {}, {}
+		local ok8 = applyStr(str8)
+		local same8, why8 = snapEq19(snap19(), base8, true)
+		ok(ok8 == true and same8, "19.8c: 导出→导入往返一致(首个差异 " .. tostring(why8) .. ")")
+		ok(gdb19.hudModules["MAGE:FIRE"] and gdb19.hudModules["MAGE:FIRE"]["hud.cast"] == false,
+			"19.8d: 按专精的模块覆盖随配置档往返")
+		ok(gdb19.hudRoleOverride["DRUID:FERAL"] == "tank", "19.8e: 职责覆盖随配置档往返")
+
+		-- 19.9 版本戳 + 模块独立开关真的挡住调度层
+		local ok9 = applyStr("HGDP1 ver=1 density=standard")
+		ok(ok9 == true and type(gdb19.hudProfile) == "table" and gdb19.hudProfile.version == HP19.VERSION,
+			"19.9: 应用后写入版本戳(db.hudProfile.version == " .. tostring(HP19.VERSION) .. ")")
+		if HM19 and type(HM19.register) == "function" then
+			local savedMods19 = gdb19.hudModules
+			HM19.register("t19.switch", {
+				priority = 1, category = "test", displayGroup = "aux", temp = true,
+				densities = { "minimal", "standard", "assist" },
+				Show = function() end, Hide = function() end,
+			})
+			local function active19(id)
+				for i = 1, #(HM19.active or {}) do if HM19.active[i] == id then return true end end
+				return false
+			end
+			gdb19.hudModules = { ["*"] = {} }
+			if HM19.refresh then HM19.refresh(true) end
+			local on19 = active19("t19.switch")
+			gdb19.hudModules = { ["*"] = { ["t19.switch"] = false } }
+			if HM19.refresh then HM19.refresh(true) end
+			local off19 = active19("t19.switch")
+			ok(on19 == true and off19 == false,
+				"19.9b: 模块独立开关让调度层不再显示该模块(开=" .. tostring(on19)
+				.. "/关=" .. tostring(off19) .. ")")
+			ok(HP19.moduleOn("t19.switch", gdb19) == false and HP19.moduleOn("hud.band", gdb19) == true,
+				"19.9c: moduleOn 只对显式关闭的模块返回 false")
+			local m19 = HM19.modules and HM19.modules["t19.switch"]
+			if m19 then m19.densities = {} end
+			gdb19.hudModules = savedMods19
+			if HM19.refresh then HM19.refresh(true) end
+		end
+
+		-- 19.10 面板与命令入口(源码级: 只追加, 不重排 PAGES)
+		local s6src = io.open(here .. "/UI/Settings6.lua", "rb")
+		local s6body = s6src and (s6src:read("*a") or "") or ""
+		if s6src then s6src:close() end
+		local wired19 = s6body:find("profileImport", 1, true) and s6body:find("profileExport", 1, true)
+			and s6body:find("addModuleBool", 1, true)
+		ok(wired19 ~= nil, "19.10: 设置面板已追加模块开关 + 配置档导入/导出入口")
+		ok(s6body:find("legacyPageMap = LEGACY_TO_NEW", 1, true) ~= nil
+			and s6body:find('{ id = 5, label = "高级与诊断"', 1, true) ~= nil,
+			"19.10b: PAGES/折叠结构未被重排(仍是五页)")
+		local uisrc19 = io.open(here .. "/UI/UI.lua", "rb")
+		local uibody19 = uisrc19 and (uisrc19:read("*a") or "") or ""
+		if uisrc19 then uisrc19:close() end
+		ok(uibody19:find('msg == "profile"', 1, true) ~= nil,
+			"19.10c: 命令入口加在既有 /hgd 体系里(/hgd profile)")
+		if slashFn then
+			local realPrint19 = print
+			local out19 = {}
+			print = function(...)
+				local t = {}
+				for i = 1, select("#", ...) do t[i] = tostring(select(i, ...)) end
+				out19[#out19 + 1] = table.concat(t, " ")
+			end
+			local baseCmd19 = snap19()
+			local okA = pcall(slashFn, "profile")
+			local okB = pcall(slashFn, "profile export")
+			local okC = pcall(slashFn, "profile import HGDP1 ver=1 density=assist")
+			local okD = pcall(slashFn, "profile cancel")
+			print = realPrint19
+			local txt19 = table.concat(out19, "\n")
+			ok(okA and okB and okC and okD and txt19:find("配置档", 1, true) ~= nil
+				and txt19:find("HGDP1", 1, true) ~= nil,
+				"19.10d: /hgd profile 子命令可执行且输出配置档串")
+			local sameCmd19, whyCmd19 = snapEq19(snap19(), baseCmd19)
+			ok(sameCmd19, "19.10e: 命令导入只预览(未 apply, db 不变; 首个差异 "
+				.. tostring(whyCmd19) .. ")")
+		end
+
+		-- 收尾: 恢复 §19 之前的 HUD 存档
+		gdb19.hudDensity, gdb19.hudAutoAdapt, gdb19.hudRoleLayout = "minimal", true, "classic"
+		gdb19.scale, gdb19.hudSideScale, gdb19.hudAlpha = 1, 0.75, 1
+		gdb19.hudModules, gdb19.hudRoleOverride, gdb19.hudProfile = {}, {}, {}
+		if ui19.applyHudVisibility then ui19.applyHudVisibility() end
+		if HM19 and HM19.refresh then HM19.refresh(true) end
 	end
 end
 
