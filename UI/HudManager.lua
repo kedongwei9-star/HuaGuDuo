@@ -562,6 +562,7 @@ local function stateAllowed(m, level)
 end
 HudManager.stateAllowed = stateAllowed
 
+
 --[状态档位(只读 HudData 的唯一真源); 调度层不自己算状态]
 local function levelNow()
 	local HD = HuaGuDuo.HudData
@@ -580,6 +581,23 @@ local function switchOff(id)
 	return ok and v == false
 end
 HudManager.switchOff = switchOff
+
+--[R1(D1 修复补漏): 推荐内容"能不能画"的唯一回答口, 供 UI 的 0.05s 显示循环(bandApply)查询.
+-- 为什么需要它: updateDisplay 每拍都直接调 bandApply, 不问状态的话会把 S0/S3 刚清掉的槽位
+-- 按 Executor 当前推荐重绘回来(实测 S0 稳态 50ms 后回填 [0.54,1.00,0.54]), 与"非战斗不显示推荐/
+-- 紧急时只突出触发模块"直接冲突. 这里只做只读判断(一次表查找 + 一次状态查询), 不改状态、不采样]
+--[P3 合流: 显式模块关闭是最高优先级 —— 它必须先于能力门/状态门/重绘门回答 false,
+-- 否则"用户在设置里关掉推荐信息带"会被重绘门按 Executor 推荐重新画回来]
+function HudManager.bandContentAllowed()
+	if switchOff("hud.band") then return false end
+	if suspended or not hudShown then return false end
+	local m = modules["hud.band"]
+	if not m then return true end
+	local level = levelNow()
+	if not stateAllowed(m, level) then return false end
+	if not (capsOk(m)) then return false end
+	return true
+end
 
 --[审计口: 当前状态下该模块被"状态策略/能力门"挡住的原因(S4 / S0..S3); 未被挡 = nil]
 function HudManager.stateOf(id)

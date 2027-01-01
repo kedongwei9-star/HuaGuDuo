@@ -236,8 +236,25 @@ local function newWidget(kind, name)
 			if k == "RegisterEvent" then
 				return function(self, ev) self._events = self._events or {} self._events[ev] = true return self end
 			end
+			--[2027-01-02 R1: 补 RegisterUnitEvent 桩, 让"主路径"也被离线覆盖(不再只测 RegisterEvent 回落).
+			-- 与客户端同语义: 只把指定单位的事件派发到该帧; 不带单位的事件按普通注册处理]
+			if k == "RegisterUnitEvent" then
+				return function(self, ev, ...)
+					self._events = self._events or {}
+					self._events[ev] = true
+					self._unitEvents = self._unitEvents or {}
+					local units = {}
+					for i = 1, select("#", ...) do units[i] = select(i, ...) end
+					self._unitEvents[ev] = units
+					return self
+				end
+			end
 			if k == "UnregisterEvent" then
-				return function(self, ev) if self._events then self._events[ev] = nil end return self end
+				return function(self, ev)
+					if self._events then self._events[ev] = nil end
+					if self._unitEvents then self._unitEvents[ev] = nil end
+					return self
+				end
 			end
 			if k == "UnregisterAllEvents" then
 				return function(self) self._events = {} return self end
@@ -575,8 +592,16 @@ print(string.format("  加载: 文件=%d 成功=%d 失败=%d 控件=%d", #toc, l
 -- 插件里有多个匿名驱动帧(migF/loadedF/varsF/hook...), 不能假设只有一个]
 local function fireEvent(event, ...)
 	local hits = 0
+	local arg1 = ...
 	for _, w in ipairs(ALL) do
-		if w._events and w._events[event] then
+		local allowUnit = true
+		if w._unitEvents and w._unitEvents[event] then
+			allowUnit = false
+			for _, u in ipairs(w._unitEvents[event]) do
+				if u == arg1 then allowUnit = true break end
+			end
+		end
+		if w._events and w._events[event] and allowUnit then
 			local fn = w._scripts and w._scripts.OnEvent
 			if fn then
 				hits = hits + 1
@@ -4625,7 +4650,8 @@ do
 		ok(HD18.unitStats.commits == cm0 and HD18.mergeActive() == true,
 			"18.13c: 窗口内不立即提交(合并帧在等窗口)")
 		fireEvent("UNIT_HEALTH", "party9")
-		ok(HD18.unitStats.events == ev0 + 4, "18.13d: 非 player/target 单位忽略(团队高频不放大成本)")
+		ok(HD18.unitStats.events == ev0 + 4,
+			"18.13d: 非 player/target 单位不进合并窗口(unit 路径由客户端过滤, event 路径由本层过滤)")
 		HD18.mergeTick(0.05)
 		ok(HD18.unitStats.commits == cm0, "18.13e: 窗口未到不提交")
 		HD18.mergeTick(0.2)
@@ -4645,10 +4671,12 @@ do
 		-- 18.13i 注册路径不赌 API: 走的一定是"真的注册上了"的那条(unit 或 event), 且事件确实在
 		local evF13 = HD18.eventFrame
 		local mode13 = HD18.unitRegisterMode and HD18.unitRegisterMode() or "?"
-		ok((mode13 == "unit" or mode13 == "event")
-			and evF13 ~= nil and evF13:IsEventRegistered("UNIT_HEALTH") == true
+		local canUnit13 = evF13 ~= nil and type(evF13.RegisterUnitEvent) == "function"
+		local expect13 = canUnit13 and "unit" or "event"
+		ok(mode13 == expect13 and evF13 ~= nil and evF13:IsEventRegistered("UNIT_HEALTH") == true
 			and HD18.unitStats.mode == mode13,
-			"18.13i: 单位事件注册路径(mode=" .. tostring(mode13) .. ")与真实注册状态一致")
+			"18.13i: 单位事件走的是帧真正支持的主路径(mode=" .. tostring(mode13)
+			.. ", 期望 " .. tostring(expect13) .. ")")
 
 		-- 18.14 S4 不得渲染 0 值/编造百分比: 先让它真的显示, 再抽掉能力, 必须立刻清空
 		build({ combat = true, multi = 3 })
@@ -4737,6 +4765,53 @@ do
 		ok(hp15 ~= nil and hp15:IsShown() == true and isActive("hud.cast"),
 			"18.19b: 战斗判不出时不整条关掉(面板可见 + 常驻项仍在)")
 		_G.InCombatLockdown, _G.UnitAffectingCombat = prevICT, prevUAC
+		build({ combat = true })
+
+		-- 18.20 R1: S0/S3 清掉的推荐槽位不得被 0.05s 显示循环(updateDisplay→bandApply)重绘回来
+		local ex20 = _G.HuaGuDuo.Executor
+		local hb20 = ui18.hudBand
+		local function slotSig20()
+			local t = {}
+			for i = 1, (hb20 and hb20.total or 3) do
+				t[#t + 1] = string.format("%.2f", (hb20 and hb20.slotAlpha(i)) or 0)
+			end
+			return table.concat(t, ",")
+		end
+		local function paint20()
+			for _, id in ipairs({ 116, 133, 6603 }) do
+				ex20.lastSpellID, ex20.lastMacro, ex20._displayPos = id, nil, nil
+				ui18.refreshNow()
+			end
+		end
+		local prevChain20 = ex20.getRecommendationChain
+		ex20.getRecommendationChain = function()
+			return { { id = 133, icon = "Interface\\Icons\\Spell_Fire_FlameBolt", name = "火球术" },
+				{ id = 116, icon = "Interface\\Icons\\Spell_Frost_FrostBolt02", name = "寒冰箭" } }
+		end
+		build({ combat = true })
+		paint20()
+		local sigS1 = slotSig20()
+		ok(sigS1 ~= "0.00,0.00,0.00", "18.20a: 前置——S1 下 3 槽能被正常绘制(实际 [" .. sigS1 .. "])")
+		build({ combat = false })
+		for _ = 1, 3 do paint20() end
+		ok(slotSig20() == "0.00,0.00,0.00",
+			"18.20: S0 连续 3 拍(0.05s 显示循环)后推荐槽位仍为空(实际 [" .. slotSig20() .. "])")
+		ok(not isActive("hud.band") and hp15:IsShown() == true,
+			"18.20b: S0 稳态 band 仍不活跃且面板可见(实际 [" .. activeList() .. "])")
+		build({ combat = true, selfHp = 20 })
+		paint20()
+		paint20()
+		ok(slotSig20() == "0.00,0.00,0.00" and isActive("hud.temp") and not isActive("hud.band"),
+			"18.20c: S3 下推荐变化后仍只有 temp、槽位为空(实际 [" .. slotSig20() .. "] / ["
+			.. activeList() .. "])")
+		build({ combat = true })
+		paint20()
+		ok(slotSig20() ~= "0.00,0.00,0.00" and isActive("hud.band"),
+			"18.20d: 离开 S0/S3 后 S1 恢复绘制(实际 [" .. slotSig20() .. "])")
+		build({ combat = true, multi = 3 })
+		paint20()
+		ok(slotSig20() ~= "0.00,0.00,0.00", "18.20e: S2 下同样正常绘制(实际 [" .. slotSig20() .. "])")
+		ex20.getRecommendationChain = prevChain20
 		build({ combat = true })
 
 		--[收尾: 全部桩与存档回到 §18 之前]
@@ -5004,6 +5079,60 @@ do
 				.. "/关=" .. tostring(off19) .. ")")
 			ok(HP19.moduleOn("t19.switch", gdb19) == false and HP19.moduleOn("hud.band", gdb19) == true,
 				"19.9c: moduleOn 只对显式关闭的模块返回 false")
+
+			-- 19.9d P3 模块开关 × R1 重绘门: 两套门必须叠加(显式关闭优先), 不是二选一.
+			-- 场景 S1(正常绘制)下把 hud.band 显式关掉, 连续 3 拍 0.05s 显示循环后槽位仍为空,
+			-- 且 HudManager.bandContentAllowed() 必须回答 false(重绘门也被关闭门压住).
+			local HD19 = _G.HuaGuDuo.HudData
+			local E19 = _G.HuaGuDuo.Engine
+			local ex19 = _G.HuaGuDuo.Executor
+			local hb19 = ui19.hudBand
+			local function slotSig19()
+				local t = {}
+				for i = 1, (hb19 and hb19.total or 3) do
+					t[#t + 1] = string.format("%.2f", (hb19 and hb19.slotAlpha(i)) or 0)
+				end
+				return table.concat(t, ",")
+			end
+			local prev19 = {
+				ict = _G.InCombatLockdown, uac = _G.UnitAffectingCombat,
+				hp = E19.targetHpPct, aoe = E19.getAOECount,
+				chain = ex19.getRecommendationChain, last = ex19.lastSpellID,
+			}
+			local function buildS19(combat)
+				_G.InCombatLockdown = function() return combat == true end
+				_G.UnitAffectingCombat = function() return combat == true end
+				E19.targetHpPct = function() return 80 end
+				E19.getAOECount = function() return 1 end
+				HD19.reset(); HD19.sampleNow(); HM19.refresh(true)
+			end
+			local function paint19(id)
+				ex19.lastSpellID, ex19.lastMacro, ex19._displayPos = id, nil, nil
+				ui19.refreshNow()
+			end
+			gdb19.showIcon, gdb19.hideHud = true, false
+			if ui19.applyHudVisibility then ui19.applyHudVisibility() end
+			ex19.getRecommendationChain = function()
+				return { { id = 133, icon = "Interface\\Icons\\Spell_Fire_FlameBolt", name = "火球术" } }
+			end
+			gdb19.hudModules = { ["*"] = {} }
+			buildS19(true)
+			paint19(133)
+			local sigOn19 = slotSig19()
+			gdb19.hudModules = { ["*"] = { ["hud.band"] = false } }
+			HM19.refresh(true)
+			for _ = 1, 3 do paint19(116) end
+			local allowOff19 = HM19.bandContentAllowed and HM19.bandContentAllowed()
+			local sigOff19 = slotSig19()
+			ok(sigOn19 ~= "0.00,0.00,0.00" and sigOff19 == "0.00,0.00,0.00" and allowOff19 == false,
+				"19.9d: 显式关闭 band 时 R1 重绘门同样拒绝(开=[" .. sigOn19 .. "] 关=[" .. sigOff19
+				.. "] bandContentAllowed=" .. tostring(allowOff19) .. ")")
+			ex19.getRecommendationChain = prev19.chain
+			ex19.lastSpellID = prev19.last
+			_G.InCombatLockdown, _G.UnitAffectingCombat = prev19.ict, prev19.uac
+			E19.targetHpPct, E19.getAOECount = prev19.hp, prev19.aoe
+			HD19.reset(); HD19.sampleNow(); HM19.refresh(true)
+
 			local m19 = HM19.modules and HM19.modules["t19.switch"]
 			if m19 then m19.densities = {} end
 			gdb19.hudModules = savedMods19
