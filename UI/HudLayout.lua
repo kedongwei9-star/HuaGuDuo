@@ -571,9 +571,33 @@ local function targetText()
 end
 HudLayout.targetText = targetText
 
+--[切专精即时重算(auto): 监听 SPELLS_CHANGED / PLAYER_TALENT_UPDATE 两个既有事件,
+-- 只在"键真的变了"时重排一次。这是低频事件回调, 不是逐帧回调(无 OnUpdate),
+-- 也不碰推荐链路; classic 时直接返回, 连帧都不建(§16.5d 的"classic 不建 Frame"仍成立)]
+local specWatcher
+local function ensureSpecWatcher()
+	if specWatcher then return specWatcher end
+	specWatcher = CreateFrame("Frame", "HuaGuDuoHudRoleWatcher", UIParent)
+	specWatcher:RegisterEvent("SPELLS_CHANGED")
+	specWatcher:RegisterEvent("PLAYER_TALENT_UPDATE")
+	specWatcher:SetScript("OnEvent", function() HudLayout.handleSpecChanged() end)
+	bumpFrames()
+	return specWatcher
+end
+HudLayout.specWatcher = function() return specWatcher end
+
+function HudLayout.handleSpecChanged()
+	if state.mode ~= MODE_AUTO then return false end
+	if currentSpecKey() == state.key then return false end
+	HudLayout.apply(MODE_AUTO)
+	HudLayout.layoutRole()
+	return true
+end
+
 --[按当前职责把已有 frame 摆到位; 只动锚点/尺寸/显隐, 不新建常驻元素、不加装饰]
 function HudLayout.layoutRole()
 	local e = elements()
+	if state.mode == MODE_AUTO then ensureSpecWatcher() end
 	if not e or not e.panel or not e.slots then return nil end
 	local role = state.role
 	local plan = HudLayout.roleGeom(role, lastGeom)
