@@ -4011,5 +4011,246 @@ do
 	end
 end
 
+-- ============================================================
+-- §17 Adaptive HUD P1（补完）：auto 模式由职责模板驱动**实际布局**
+--   §16 只验了模板结构与 classic 一致性 —— 那时 auto 的 3 槽几何仍走 P0 原路径,
+--   等于"四职责布局没有真正生效". 本节按实施计划 §5.2 的验收口径补:
+--   1) 四职责在 auto 下的锚点/尺寸集合两两不同, 且 live frame 真的被摆到位;
+--   2) 切职责后重新布局, 旧职责专属槽位必须清空(无残留), 模块显隐不推动槽位;
+--   3) 未知专精回 generic; 4) classic 恒等(仍与 P0 逐项一致) 且不留 auto 残留;
+--   5) 不新增 OnUpdate、Frame/区域计数不随 refresh 增长。
+-- ============================================================
+do
+	local HL17 = _G.HuaGuDuo and _G.HuaGuDuo.HudLayout
+	local ui17 = _G.HuaGuDuo and _G.HuaGuDuo.UI
+	local HM17 = _G.HuaGuDuo and _G.HuaGuDuo.HudManager
+	local HD17 = _G.HuaGuDuo and _G.HuaGuDuo.HudData
+	local gdb17 = _G.HuaGuDuoDB
+	ok(type(HL17) == "table" and type(HL17.layoutRole) == "function"
+		and type(HL17.roleGeom) == "function" and type(HL17.reapply) == "function",
+		"17.0: HudLayout 已导出 roleGeom/layoutRole/reapply（auto 实际布局入口）")
+	if not (type(HL17) == "table" and type(HL17.layoutRole) == "function"
+		and ui17 and HM17 and HD17 and gdb17) then
+		ok(false, "17.0b: HudLayout/UI/HudManager/HudData 任一缺失, §17 无法执行")
+	else
+		local prevMode17, prevOv17, prevHide17 = gdb17.hudRoleLayout, gdb17.hudRoleOverride, gdb17.hideHud
+		local prevDensity17 = gdb17.hudDensity
+		local specKey17 = (_G.HuaGuDuo.APL and _G.HuaGuDuo.APL.key) or "MAGE:FIRE"
+		gdb17.enabled, gdb17.showIcon, gdb17.hideHud = true, true, false
+		gdb17.hudDensity = "assist"
+		gdb17.hudRoleLayout = "auto"
+		_G.InCombatLockdown = function() return false end
+		_G.UnitExists = function(u) return u == "player" or u == "target" end
+		_G.UnitCanAttack = function() return true end
+		_G.UnitIsDead = function() return false end
+		_G.UnitName = function(u) return (u == "target") and "训练假人" or "玩家" end
+		_G.UnitHealth = function(u) return (u == "target") and 6200 or 9000 end
+		_G.UnitHealthMax = function() return 10000 end
+		_G.GetNumGroupMembers = function() return 5 end
+
+		local function setRole17(role)
+			if role then
+				gdb17.hudRoleOverride = { [specKey17] = role }
+			else
+				gdb17.hudRoleOverride = {}
+			end
+			HD17.reset(); HD17.sampleNow()
+			HL17.apply("auto")
+			ui17.layoutHud()
+			return HL17.state()
+		end
+		local function el17() return HL17.elements and HL17.elements() or nil end
+		local function fnum17(v) return string.format("%.2f", tonumber(v) or -1) end
+		--[签名 = 面板尺寸 + 核心槽锚点/尺寸 + 侧槽显隐 + 资源/施法/目标行锚点与宽度。
+		-- 只取"布局器真的写下去的值"(state.geom), 再用 live frame 交叉验一次(17.2)]
+		local function sig17()
+			local g = HL17.state().geom
+			if type(g) ~= "table" then return "<none>" end
+			local parts = {
+				"panel:" .. fnum17(g.panelW) .. "x" .. fnum17(g.panelH),
+				"mid:" .. tostring(g.mid.anchor) .. "/" .. tostring(g.mid.ref) .. "/"
+					.. fnum17(g.mid.dx) .. "/" .. fnum17(g.mid.dy) .. "/" .. fnum17(g.mid.w),
+				"res:" .. tostring(g.res.anchor) .. "/" .. tostring(g.res.ref) .. "/" .. fnum17(g.res.w),
+				"cast:" .. tostring(g.cast.anchor) .. "/" .. tostring(g.cast.ref) .. "/" .. fnum17(g.cast.w),
+				"left:" .. tostring(g.slots.left and g.slots.left.show == true),
+				"right:" .. tostring(g.slots.right and g.slots.right.show == true),
+				"target:" .. tostring(g.target.show == true),
+				"party:" .. tostring(g.party.show == true),
+			}
+			return table.concat(parts, "|")
+		end
+		local ROLES17 = { "healer", "tank", "ranged", "melee" }
+		local sigs17 = {}
+		for _, role in ipairs(ROLES17) do
+			local st = setRole17(role)
+			ok(st.role == role and st.source == "override",
+				"17.1: auto 按覆盖解析 " .. role .. "(实际 " .. tostring(st.role) .. "/"
+				.. tostring(st.source) .. ")")
+			sigs17[role] = sig17()
+		end
+		local diffPairs17 = {}
+		for i = 1, #ROLES17 do
+			for j = i + 1, #ROLES17 do
+				if sigs17[ROLES17[i]] == sigs17[ROLES17[j]] then
+					diffPairs17[#diffPairs17 + 1] = ROLES17[i] .. "=" .. ROLES17[j]
+				end
+			end
+		end
+		ok(#diffPairs17 == 0, "17.1b: 四职责 auto 的锚点/尺寸集合两两不同(相同对: "
+			.. (#diffPairs17 > 0 and table.concat(diffPairs17, ",") or "无") .. ")")
+		--[live 交叉验: 布局器写的值必须真的落到 frame 上(尺寸/显隐), 否则签名只是自说自话]
+		local liveBad17 = {}
+		for _, role in ipairs(ROLES17) do
+			setRole17(role)
+			local e = el17()
+			local g = HL17.state().geom
+			if not (e and e.panel and g) then
+				liveBad17[#liveBad17 + 1] = role .. ":缺元素"
+			else
+				local mid = e.slots[e.mid or 2]
+				if math.abs((mid:GetWidth() or -1) - g.mid.w) > 0.01
+					or math.abs((mid:GetHeight() or -1) - g.mid.h) > 0.01 then
+					liveBad17[#liveBad17 + 1] = role .. ":核心槽尺寸未落"
+				end
+				if math.abs((e.panel:GetWidth() or -1) - g.panelW) > 0.01
+					or math.abs((e.panel:GetHeight() or -1) - g.panelH) > 0.01 then
+					liveBad17[#liveBad17 + 1] = role .. ":面板尺寸未落"
+				end
+				if e.slots[1] and e.slots[1]:IsShown() ~= (g.slots.left and g.slots.left.show == true) then
+					liveBad17[#liveBad17 + 1] = role .. ":左槽显隐未落"
+				end
+				if e.slots[3] and e.slots[3]:IsShown() ~= (g.slots.right and g.slots.right.show == true) then
+					liveBad17[#liveBad17 + 1] = role .. ":右槽显隐未落"
+				end
+				local tr = HL17.targetRow and HL17.targetRow()
+				if tr and tr:IsShown() ~= (g.target.show == true) then
+					liveBad17[#liveBad17 + 1] = role .. ":目标行显隐未落"
+				end
+			end
+		end
+		ok(#liveBad17 == 0, "17.2: 布局器写下的尺寸/显隐真的落到 live frame(异常 "
+			.. (#liveBad17 > 0 and table.concat(liveBad17, ";") or "无") .. ")")
+
+		-- 17.3 切职责重新布局 + 旧职责专属槽位清空(不残留)
+		local e17 = el17()
+		local function residue(state)  -- 返回"当前还残留着上一个职责元素"的列表
+			local bad = {}
+			local g = HL17.state().geom
+			if not g or not e17 then return { "缺几何" } end
+			if g.party.show ~= true and HL17.partyOn() then bad[#bad + 1] = "队伍列仍启用" end
+			local tr = HL17.targetRow and HL17.targetRow()
+			if g.target.show ~= true and tr and tr:IsShown() then bad[#bad + 1] = "目标行仍显示" end
+			if g.slots.left and g.slots.left.show ~= true and e17.slots[1] and e17.slots[1]:IsShown() then
+				bad[#bad + 1] = "左槽仍显示"
+			end
+			if g.slots.right and g.slots.right.show ~= true and e17.slots[3] and e17.slots[3]:IsShown() then
+				bad[#bad + 1] = "右槽仍显示"
+			end
+			if state then bad[#bad + 1] = "state=" .. tostring(state.role) end
+			return bad
+		end
+		setRole17("healer")
+		local healerParty17 = HL17.partyOn()
+		setRole17("melee")
+		local badAfterMelee = residue()
+		ok(HL17.partyOn() == false and #badAfterMelee == 0,
+			"17.3: 治疗 → 近战: 队伍列退出、目标行隐藏、左槽隐藏(残留: "
+			.. (#badAfterMelee > 0 and table.concat(badAfterMelee, ",") or "无") .. ")")
+		setRole17("tank")
+		local badAfterTank = residue()
+		local trTank = HL17.targetRow and HL17.targetRow()
+		ok(#badAfterTank == 0 and trTank ~= nil and trTank:IsShown() == true,
+			"17.3b: 近战 → 坦克: 目标行显示、侧槽全隐藏(残留: "
+			.. (#badAfterTank > 0 and table.concat(badAfterTank, ",") or "无") .. ")")
+		setRole17("ranged")
+		local badAfterRanged = residue()
+		ok(#badAfterRanged == 0 and e17.slots[1]:IsShown() == true and e17.slots[3]:IsShown() == true,
+			"17.3c: 坦克 → 远程: 两个次级槽恢复显示且无残留(残留: "
+			.. (#badAfterRanged > 0 and table.concat(badAfterRanged, ",") or "无") .. ")")
+		ok(healerParty17 == true, "17.3d: 治疗状态确实启用过队伍列(否则 17.3 是空断言)")
+
+		-- 17.4 未知专精 → generic(不报错, 不残留职责专属区)
+		local savedKey17 = _G.HuaGuDuo.APL and _G.HuaGuDuo.APL.key
+		if _G.HuaGuDuo.APL then _G.HuaGuDuo.APL.key = "PRIEST:VOID" end
+		gdb17.hudRoleOverride = {}
+		HD17.reset(); HD17.sampleNow()
+		local okG17, errG17 = pcall(function()
+			HL17.apply("auto")
+			ui17.layoutHud()
+		end)
+		local gGen17 = HL17.state().geom
+		ok(okG17 and HL17.state().role == nil and gGen17 and gGen17.role == "generic"
+			and gGen17.party.show == false and gGen17.target.show == false
+			and gGen17.slots.left.show == false and gGen17.slots.right.show == false,
+			"17.4: 未知专精键 → generic 且不报错、无队伍列/目标行/次级槽"
+			.. (okG17 and "" or ("(" .. tostring(errG17) .. ")")))
+		if _G.HuaGuDuo.APL then _G.HuaGuDuo.APL.key = savedKey17 end
+
+		-- 17.5 classic 恒等: 切回 classic 后几何回到 P0, 且不留 auto 残留
+		setRole17("tank")   -- 先在 auto 下摆一套"有目标行"的布局
+		gdb17.hudRoleLayout = "classic"
+		HL17.apply("classic")
+		ui17.layoutHud()
+		local e5 = el17()
+		local panel5 = _G.HuaGuDuoPanel
+		local p0 = HL17.p0Template()
+		local tr5 = HL17.targetRow and HL17.targetRow()
+		ok(HL17.state().mode == "classic" and HL17.state().geom == nil,
+			"17.5: 切回 classic 后 state 回到 classic 且不保留角色几何")
+		ok(e5 and e5.slots[1]:IsShown() and e5.slots[3]:IsShown()
+			and not (tr5 and tr5:IsShown()) and HL17.partyOn() == false,
+			"17.5b: classic 恢复三槽显示、隐藏目标行、队伍列退出(无 auto 残留)")
+		ok(panel5 and math.abs(panel5:GetWidth() - p0.panel.w) < 0.01
+			and math.abs(panel5:GetHeight() - p0.panel.h) < 0.01
+			and math.abs(e5.slots[2]:GetWidth() - p0.slots[2].w) < 0.01
+			and math.abs(e5.slots[1]:GetWidth() - p0.slots[1].w) < 0.01,
+			"17.5c: classic 面板与三槽尺寸回到 P0")
+		gdb17.hudRoleLayout = "auto"
+
+		-- 17.6 稳定槽位: 模块显隐(临时提示/辅助信息)不推动槽位
+		setRole17("ranged")
+		local function slotSnap17()
+			local e = el17()
+			local out = {}
+			for i = 1, #e.slots do
+				out[i] = string.format("%s:%sx%s", tostring(e.slots[i]:IsShown()),
+					fnum17(e.slots[i]:GetWidth()), fnum17(e.slots[i]:GetHeight()))
+			end
+			return table.concat(out, ",")
+		end
+		local before17 = slotSnap17()
+		HM17.push("t17", "临时提示", 3, 3)
+		HM17.refresh(true)
+		HM17.layout()
+		local after17 = slotSnap17()
+		ok(before17 == after17, "17.6: 模块显隐/临时提示不推动槽位(前 " .. before17
+			.. " / 后 " .. after17 .. ")")
+
+		-- 17.7 Frame/区域计数不随 refresh 增长(auto + 目标行 + 队伍列都已创建过)
+		local frames17, regions17 = HM17.stats.frames, HM17.stats.regions
+		for _ = 1, 10 do HM17.refresh(true) end
+		ok(HM17.stats.frames == frames17 and HM17.stats.regions == regions17,
+			"17.7: 连续 10 次 refresh 后 Frame/区域计数不变(" .. frames17 .. "/" .. regions17
+			.. " → " .. HM17.stats.frames .. "/" .. HM17.stats.regions .. ")")
+
+		-- 17.8 不新增 OnUpdate(逐帧回调会毁掉隐藏不空转的口径)
+		local body17 = readRepo("UI/HudLayout.lua") or ""
+		ok(body17:find('SetScript("OnUpdate"', 1, true) == nil
+			and body17:find("SetScript('OnUpdate'", 1, true) == nil,
+			"17.8: HudLayout 未新增任何 OnUpdate 回调")
+
+		-- 收尾复位(默认仍为 classic)
+		gdb17.hudRoleLayout = prevMode17 or "classic"
+		gdb17.hudRoleOverride = prevOv17 or {}
+		gdb17.hudDensity = prevDensity17 or "minimal"
+		gdb17.hideHud = prevHide17 == true
+		_G.GetNumGroupMembers = function() return 0 end
+		if ui17.applyHudVisibility then ui17.applyHudVisibility() end
+		HL17.apply(gdb17.hudRoleLayout)
+		ui17.layoutHud()
+		HM17.refresh(true)
+	end
+end
+
 print(string.format("结果: %d 通过, %d 失败", pass, fail))
 os.exit(fail == 0 and 0 or 1)
