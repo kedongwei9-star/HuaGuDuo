@@ -443,4 +443,14 @@ function HudLayout.report()
 	return lines
 end
 
+--[切专精/换端时职责会变, 但 layoutHud 不会因"切专精"被调用; 这里挂在场景变化回调上,
+-- 只在"当前专精键变了"时重算一次(场景回调本身就是去抖后的低频入口, 没有任何逐帧回调)]
+local HD = HuaGuDuo.HudData
+if HD and type(HD.onChange) == "function" then
+	HD.onChange(function()
+		if state.mode ~= MODE_AUTO then return end
+		if currentSpecKey() ~= state.key then HudLayout.apply(MODE_AUTO) end
+	end)
+end
+
 return HudLayout
