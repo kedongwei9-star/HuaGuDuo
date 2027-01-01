@@ -51,7 +51,9 @@ HuaGuDuo.HudProfile = HudProfile
 -- 串里 ver 必须严格等于它, 否则整份拒绝(不做"猜着读"的跨版本迁移)]
 HudProfile.VERSION = 1
 HudProfile.MAGIC = "HGDP1"
-HudProfile.MAX_LEN = 4096
+--[P3-fix(D1): 上限必须容得下自家最坏导出. 6 模块 × 35 专精全关约 9.9k 字,
+-- 旧值 4096 会把自家导出以 too-long 拒掉; 32k 留足余量(串仍是纯文本, 解析是线性扫描)]
+HudProfile.MAX_LEN = 32768
 
 --[可独立开关的 HUD 模块（与 HudManager 注册的 id 一一对应）.
 -- 只登记用户可见的显示模块: 紧急提示(hud.temp)按验收口径"常开不可关", 故意不在此表]
@@ -211,8 +213,14 @@ end
 -- ============================================================
 -- §2 校验与扁平化: 只读注册表（min/max/enum），不写 db
 -- ============================================================
-local function resolve(profile, d)
+local function resolve(profile, d, pre)
 	local report = { ignored = {}, rejected = {}, clamped = {}, applied = 0 }
+	--[P3-fix(D2): 解析阶段的未知字段/非法字面量也要进报告(调用方给的 pre 先并入),
+	-- 否则 preview/apply 的 ignored/rejected 会永远是 0, 与契约 §14.3 不符]
+	if type(pre) == "table" then
+		for i = 1, #(pre.ignored or {}) do report.ignored[#report.ignored + 1] = pre.ignored[i] end
+		for i = 1, #(pre.rejected or {}) do report.rejected[#report.rejected + 1] = pre.rejected[i] end
+	end
 	if type(profile) ~= "table" then return nil, { reason = "type", rejected = report.rejected } end
 	local ver = tonumber(profile.version)
 	if ver ~= HudProfile.VERSION then
@@ -434,31 +442,38 @@ end
 function HudProfile.preview(str, d)
 	d = gdb(d)
 	local profile, prep = HudProfile.parse(str)
+	local pre = {
+		ignored = (type(prep) == "table" and prep.ignored) or {},
+		rejected = (type(prep) == "table" and prep.rejected) or {},
+	}
 	if type(profile) ~= "table" then
 		return { ok = false, reason = (type(prep) == "table" and prep.reason) or "format",
-			ignored = (type(prep) == "table" and prep.ignored) or {} }
+			ignored = pre.ignored, rejected = pre.rejected,
+			parseIgnored = pre.ignored, parseRejected = pre.rejected }
 	end
-	local ops, report = resolve(profile, d)
+	local ops, report = resolve(profile, d, pre)
 	if not ops then
 		return { ok = false, reason = (type(report) == "table" and report.reason) or "reject",
 			got = type(report) == "table" and report.got or nil,
 			ignored = type(report) == "table" and report.ignored or {},
 			rejected = type(report) == "table" and report.rejected or {},
-			clamped = type(report) == "table" and report.clamped or {} }
+			clamped = type(report) == "table" and report.clamped or {},
+			parseIgnored = pre.ignored, parseRejected = pre.rejected }
 	end
 	return {
 		ok = true, profile = profile, changes = diffOps(ops, d),
 		ignored = report.ignored, rejected = report.rejected, clamped = report.clamped,
+		parseIgnored = pre.ignored, parseRejected = pre.rejected,
 	}
 end
 
 local lastReport = nil
 local pendingResult = nil
 
-function HudProfile.apply(profile, d)
+function HudProfile.apply(profile, d, pre)
 	d = gdb(d)
 	if not d then return false, { reason = "db" } end
-	local ops, report = resolve(profile, d)
+	local ops, report = resolve(profile, d, pre)
 	if not ops then
 		--[版本不符/类型不符: 一个字段都不写, 版本戳也不动(原配置原样保留)]
 		lastReport = report
@@ -487,7 +502,9 @@ end
 function HudProfile.commit(d)
 	local pv = pendingResult
 	if type(pv) ~= "table" then return false, { reason = "no-pending" } end
-	local ok, report = HudProfile.apply(pv.profile, d)
+	--[P3-fix(D2): 暂存里保留"解析阶段"的忽略/拒绝, 让 apply 的报告与预览同口径]
+	local ok, report = HudProfile.apply(pv.profile, d,
+		{ ignored = pv.parseIgnored, rejected = pv.parseRejected })
 	pendingResult = nil
 	return ok, report
 end

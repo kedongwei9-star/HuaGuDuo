@@ -5177,6 +5177,70 @@ do
 				.. tostring(whyCmd19) .. ")")
 		end
 
+		-- 19.11 D1: 导出串必须能被自己导入(全关也不能撞 MAX_LEN);
+		-- 旧 MAX_LEN=4096 时"每专精关 3 个模块"就 4874 字、全关 9593 字, 会被自家 parse 以 too-long 拒.
+		local sr19 = io.open(here .. "/Data/SpecRole.lua", "rb")
+		local srsrc19 = sr19 and (sr19:read("*a") or "") or ""
+		if sr19 then sr19:close() end
+		local specKeys19, seen19 = {}, {}
+		local SR19 = _G.HuaGuDuo.SpecRole
+		for k in srsrc19:gmatch('byKey%["([%u_]+:[%u_]+)"%]') do
+			if not seen19[k] and SR19 and SR19.get(k) ~= nil then
+				seen19[k] = true; specKeys19[#specKeys19 + 1] = k
+			end
+		end
+		table.sort(specKeys19)
+		local allOff19 = { version = HP19.VERSION, density = "standard", adaptive = true,
+			global = { roleLayout = "classic", scale = 1, sideScale = 0.75, alpha = 1, modules = {} },
+			roles = {}, specs = {} }
+		for _, id in ipairs(HP19.MODULES) do allOff19.global.modules[id] = false end
+		for _, key in ipairs(specKeys19) do
+			local inner = {}
+			for _, id in ipairs(HP19.MODULES) do inner[id] = false end
+			allOff19.specs[key] = { modules = inner }
+		end
+		local allOffStr19 = HP19.serialize(allOff19)
+		ok(#specKeys19 >= 20 and #allOffStr19 > 4096 and #allOffStr19 <= HP19.MAX_LEN,
+			"19.11: 全关导出串在 MAX_LEN 内(专精 " .. #specKeys19 .. " 个, 串长 "
+			.. #allOffStr19 .. ", 上限 " .. tostring(HP19.MAX_LEN) .. ")")
+		local pvAll19 = HP19.preview(allOffStr19, gdb19)
+		ok(pvAll19.ok == true and #(pvAll19.ignored or {}) == 0 and #(pvAll19.rejected or {}) == 0,
+			"19.11b: 全关导出能被自己导入且零忽略零拒绝(实际 ok=" .. tostring(pvAll19.ok)
+			.. " ignored=" .. tostring(#(pvAll19.ignored or {}))
+			.. (pvAll19.ignored and pvAll19.ignored[1] and ("[" .. tostring(pvAll19.ignored[1]) .. "]") or "")
+			.. " rejected=" .. tostring(#(pvAll19.rejected or {})) .. ")")
+		local okAll19, repAll19 = HP19.apply(pvAll19.profile, gdb19)
+		ok(okAll19 == true and HP19.moduleOn("hud.band", gdb19) == false
+			and HP19.moduleOn("hud.resource", gdb19) == false,
+			"19.11c: 全关应用成功且模块确实关闭(applied="
+			.. tostring(repAll19 and repAll19.applied) .. ")")
+		local tooLong19 = "HGDP1 ver=1 " .. string.rep("x", HP19.MAX_LEN + 1)
+		local pvTL19 = HP19.preview(tooLong19, gdb19)
+		ok(pvTL19.ok == false and pvTL19.reason == "too-long",
+			"19.11d: 超过 MAX_LEN 仍以 too-long 拒绝(实际 " .. tostring(pvTL19.reason) .. ")")
+
+		-- 19.12 D2: 未知字段/非法值必须出现在报告里(preview 与 apply 同口径), 不能静默吞掉.
+		local mix19 = "HGDP1 ver=1 density=assist bogus=1 another_bad"
+			.. " modules.WEIRD_ID=false modules.hud.band=false scale=abc roleLayout=weird"
+		local pvMix19 = HP19.preview(mix19, gdb19)
+		local ignMix19, rejMix19 = #(pvMix19.ignored or {}), #(pvMix19.rejected or {})
+		ok(pvMix19.ok == true and ignMix19 == 3 and rejMix19 == 2,
+			string.format("19.12: 预览报告未知 %d 条/拒绝 %d 条(期望 3/2)", ignMix19, rejMix19))
+		local okMix19
+		local repMix19
+		HP19.stage(mix19, gdb19)
+		okMix19, repMix19 = HP19.commit(gdb19)
+		ok(okMix19 == true and #(repMix19.ignored or {}) == 3 and #(repMix19.rejected or {}) == 2,
+			"19.12b: 暂存后 commit 的报告与预览同口径(未知 "
+			.. tostring(#(repMix19.ignored or {})) .. " 条/拒绝 "
+			.. tostring(#(repMix19.rejected or {})) .. " 条)")
+		local pvBad19 = HP19.preview("HGDP1 ver=1 adaptive=yes", gdb19)
+		ok(#(pvBad19.rejected or {}) == 1,
+			"19.12c: 非法 bool 进 rejected(实际 " .. tostring(#(pvBad19.rejected or {})) .. " 条)")
+		ok(s6body:find("#pv.rejected", 1, true) ~= nil and s6body:find("#pv.clamped", 1, true) ~= nil,
+			"19.12d: 导入预览面板展示拒绝/限幅条数")
+
+
 		-- 收尾: 恢复 §19 之前的 HUD 存档
 		gdb19.hudDensity, gdb19.hudAutoAdapt, gdb19.hudRoleLayout = "minimal", true, "classic"
 		gdb19.scale, gdb19.hudSideScale, gdb19.hudAlpha = 1, 0.75, 1

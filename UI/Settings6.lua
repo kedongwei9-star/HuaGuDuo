@@ -908,6 +908,12 @@ local function profileImportDialog()
 			if type(pv.ignored) == "table" and #pv.ignored > 0 then
 				msg = msg .. string.format("\n忽略未知字段 %d 条", #pv.ignored)
 			end
+			if type(pv.rejected) == "table" and #pv.rejected > 0 then
+				msg = msg .. string.format("\n拒绝非法字段 %d 条（保留原值）", #pv.rejected)
+			end
+			if type(pv.clamped) == "table" and #pv.clamped > 0 then
+				msg = msg .. string.format("\n限幅字段 %d 条", #pv.clamped)
+			end
 			S6.showDialog("确认导入配置档（2/2）", msg, {
 				ok = "应用", onCancel = function() HP.cancel() end,
 				onOK = function()

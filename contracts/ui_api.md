@@ -747,7 +747,9 @@ HGDP1 ver=1 density=minimal adaptive=true roleLayout=classic scale=1 sideScale=0
   （保证"清空"也能往返）。
 - **全文件不出现 `loadstring`/`loadfile`/`load`/`dofile`**，串只做 `gmatch`/`match` 解析；
   含 Lua 片段（如 `evil=os.exit(9)`）只会被当作未知字段忽略，不会被执行（`§19.4`）。
-- 无 `HGDP1` 头的串直接拒绝（`reason="format"`）；长度上限 `HudProfile.MAX_LEN=4096`。
+- 无 `HGDP1` 头的串直接拒绝（`reason="format"`）；长度上限 `HudProfile.MAX_LEN=32768`。
+  上限必须容得下自家最坏导出：6 模块 × 35 专精全关约 **9.7k～10k 字**，旧值 4096 会把自家导出
+  以 `too-long` 拒掉（P3 复验 D1）；超过上限仍按 `reason="too-long"` 拒绝（`§19.11d`）。
 
 ### 14.3 校验与拒绝口径
 
@@ -761,6 +763,10 @@ HGDP1 ver=1 density=minimal adaptive=true roleLayout=classic scale=1 sideScale=0
 
 - `ui_smoke §19.1` 断言"版本不符后原配置逐键不变（含 `db.hudProfile`）"；
   `§19.3` 断言限幅；`§19.3d` 断言非法枚举不落盘；`§19.2` 断言未知字段忽略且合法字段仍生效。
+- **报告计数口径**（P3 复验 D2）：`ignored[]`/`rejected[]` 同时包含**解析阶段**（未知键、缺值、
+  非数字、非法 bool）与**校验阶段**（未知模块 id、非法专精、非法枚举/角色）的条目；
+  `preview`、`stage`、`apply`、`commit` 四个入口同口径（`§19.12`/`§19.12b`），不再静默丢弃。
+  `clamped[]` 只记被限幅的字段名。
 - 版本策略是**严格相等**：不做"旧版猜着读"的迁移；将来升级要么加转换函数，要么提升 `HudProfile.VERSION`
   并在 `apply` 里显式分支（届时同步本节与 §19）。
 
@@ -772,7 +778,7 @@ HGDP1 ver=1 density=minimal adaptive=true roleLayout=classic scale=1 sideScale=0
 | `HudProfile.stage(str[, db])` | 预览并暂存（命令两步式的第一步） | **否** |
 | `HudProfile.pending()` / `cancel()` | 查/清暂存（取消 = 不落盘） | 否 |
 | `HudProfile.commit([db])` | 把暂存真正写入 | 是 |
-| `HudProfile.apply(profile[, db])` | 直接应用（版本不符 = `false, reason="version"`） | 版本通过才写 |
+| `HudProfile.apply(profile[, db[, pre]])` | 直接应用（版本不符 = `false, reason="version"`）；`pre` 为可选的解析阶段报告，用于让 `apply` 的 `ignored/rejected` 与预览同口径 | 版本通过才写 |
 
 - `changes[]` 每项 `{ key, from, to }`（`key` 为扁平存档键名），UI 用它显示"改了什么"。
 - 应用后各入口自行重放运行层：设置面板走 `UI.applyScale/applyHudVisibility/layoutHud` +
@@ -799,7 +805,7 @@ HGDP1 ver=1 density=minimal adaptive=true roleLayout=classic scale=1 sideScale=0
   一条"模块开关"汇总信息行 + 6 个模块开关行（`hud.band/resource/cast/target/aura/party`）+
   「导入配置档」「导出配置档」两个操作行。
   **不新增分组、不重排 `PAGES`、不改折叠结构**（`§19.10b` 源码级断言）。
-- 导入是**两步对话框**：1/2 粘贴 → 预览（列变更、未知字段条数）；2/2 确认才 `commit`，
+- 导入是**两步对话框**：1/2 粘贴 → 预览（列变更条数、`ignored/rejected/clamped` 三类条数）；2/2 确认才 `commit`，
   「取消」走 `showDialog` 的 `onCancel` → `HudProfile.cancel()`，一行都不写。
 - 命令（加在既有 `/hgd` 体系里，不另开命令）：
   `/hgd profile`（状态）/ `export`（打印串）/ `import <串>`（只预览 + 暂存）/
@@ -822,7 +828,8 @@ HGDP1 ver=1 density=minimal adaptive=true roleLayout=classic scale=1 sideScale=0
   19.5 导出键集 == 恢复默认键集 + map 键不进平铺串；19.6 空存档 `applyDefaults` 与注册表默认逐键一致；
   19.7 预览/暂存/取消都不改 db，只有 `commit` 落盘；19.8 导出→导入往返一致（含按专精模块与职责覆盖）；
   19.9 版本戳 + 模块开关真的挡住调度层；19.9d 显式关闭与 R1 重绘门叠加（显式关闭优先）；
-  19.10 面板/命令入口与"未重排 PAGES"。
+  19.10 面板/命令入口与"未重排 PAGES"；
+  19.11 全关导出串在 `MAX_LEN` 内且能被自己导入（含 `too-long` 边界）；19.12 未知/非法条目进报告且四入口同口径。
 - **负向注入**：① `apply` 忽略 `ver` 不匹配 → 19.1/19.1b/19.1c 必须翻红；
-  ② `preview` 顺手写 db → 19.7/19.7b/19.7d/19.7f 必须翻红。两条都已在 2027-01-02 实跑验证
-  （见 `HGD-P3-EVIDENCE.md`）。
+  ② `preview` 顺手写 db → 19.7/19.7b/19.7d/19.7f 必须翻红；③ `MAX_LEN` 退回 4096 → 19.11/19.11b/19.11c 翻红；
+  ④ 预览不并入解析阶段报告 → 19.12/19.12c 翻红。四条都已在 2027-01-02 实跑验证（见 `HGD-P3-EVIDENCE.md`）。

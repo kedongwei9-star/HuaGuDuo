@@ -5250,7 +5250,8 @@ print("花咕朵: /hgd debugcast <技能名> <秒>|stop 施法条只读预览(�
 print("花咕朵: /hgd apl list 查看方案 /hgd apl use <id> 切换方案 /hgd apl delete <id> 删除导入方案")
 --[2026-10-15 外部APL导入: help补充shadow影子双跑说明]
 print("花咕朵: /hgd shadow start [WA区域名] 影子双跑 /hgd shadow stop|report|status")
---[2026-11-29 精简: timeline/raidcd/profile/apply/report/rules 后端模块未随插件发布, 相关命令已下架]
+--[2026-11-29 精简: timeline/raidcd/apply/report/rules 后端模块未随插件发布, 相关命令已下架]
+--[2027-01-02 P3: profile 不在下架之列——/hgd profile 由 Core/HudProfile 重新提供(见下方 profile 分支)]
 --[2026-10-21 4.2回归修复: 提示音默认关闭, 命令开关与基本页勾选框均可切换]
 print("花咕朵: /hgd sound [on|off] 推荐提示音(斩杀/爆发/资源溢出, 默认关闭)")
 --[2026-11-12 彻底移除序列模式: /hgd loop 命令已下架]
