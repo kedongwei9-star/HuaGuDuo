@@ -1592,6 +1592,9 @@ end
 -- 只拦注定失败的状态(死亡/无推荐); 移动中读条必须按真实投递位置(castPos)判定,
 -- 仍由chanSend下方的S12处理, 避免预读锁定位置与显示位置不同时误拦瞬发]
 function Executor.clickGate(pos)
+--[M7 载具战: autoOff/custom 档在载具内吞掉推荐按键(只提示、不代打);
+-- 放在最前面, 避免"无推荐"分支把载具态误记成 S6_无推荐(诊断口径失真)]
+if Executor._vehiclePaused then return "S20_载具暂停" end
 if not pos or pos < 1 then return "S6_无推荐" end
 if UnitIsDead("player") or UnitIsGhost("player") then return "S13_死亡" end
 return nil
@@ -2271,6 +2274,25 @@ end
 -- disabled时直接return并清空全部推荐状态: chanPos/_displayPos清空后getLastSpell()返回nil
 -- → UI图标熄灭, 点击载荷为空 → 无施放; lastSpellID/lastIcon/lastMacro一并清空防定格]
 if not Executor.enabled then
+Executor._wasCasting = false
+Executor.protect = false
+Executor.castLockUntil = 0
+Executor.castRemain = nil
+Executor.lastSpellID = nil
+Executor.lastIcon = nil
+Executor.lastMacro = nil
+if chanPos ~= nil then
+chanPos = nil
+Executor._displayPos = nil
+end
+return
+end
+
+--[M7 载具战(Core/Vehicle.lua): autoOff/custom 档进载具后由 Vehicle 置本标记.
+-- 与上面"关闭插件"同一熄灭口径(清推荐载荷/显示位/保护态), 但**不写存档**:
+-- 出载具只清本标记, 用户原来的 enabled 状态原样保留(原来关着的不会被打开).
+-- 放在 enabled 判定之后: 插件被关时走上面的分支, 两条分支互不覆盖]
+if Executor._vehiclePaused then
 Executor._wasCasting = false
 Executor.protect = false
 Executor.castLockUntil = 0

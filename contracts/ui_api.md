@@ -340,8 +340,8 @@ UI 主图标刷新(同拍或下一拍)
 | 区域 | 约束 |
 | --- | --- |
 | 左导航 | 宽 132px（任务要求 120–140），6 页：常用 / 循环与推荐 / HUD 显示 / 语音播报 / 治疗与驱散 / 高级与诊断 |
-| 右侧内容 | `ScrollFrame` + 竖向滑条 + 鼠标滚轮；内容卡片化，最多两级（页 → 分区卡片），无嵌套页签 |
-| 顶部 | 搜索框（中文 / 英文 / 拼音首字母）+ 关闭按钮；拖动区在标题栏 |
+| 右侧内容 | `ScrollFrame` + 竖向滑条 + 鼠标滚轮；**页 → 可折叠组 → 控件**，最多两级（组=原分区卡片），无嵌套页签、无第三层窗口 |
+| 顶部 | 搜索框（中文 / 英文 / 拼音首字母）+ 全部展开/收起 + 关闭按钮；拖动区在标题栏 |
 | 常用页 | 可增删改置顶项（`db.ui.pinned`，默认 10 个高频项），空状态显示引导 |
 | 缩放 | 打开时按屏幕尺寸 `min(1, 0.92H/H, 0.92W/W)` 自适应；内容滚动，72%/4K 不横向溢出 |
 
@@ -396,5 +396,33 @@ UI 主图标刷新(同拍或下一拍)
 首开全量搜索索引与页名/同义词、五页滚动范围、切页/重建销毁旧页帧、
 语音关键词零命中负向、`/hgd` 默认新面板与 `/hgd classic` 经典入口。
 
-面板审计口：`HuaGuDuo.Settings6.state()`（页/构建/行数/置顶/搜索计数/搜索重复数/销毁计数/高亮/下拉）、`pins()`、`search(q)`、
-`jump(page,key)`、`resetPage(n)`、`resetAll()`、`pageOf(key)`。
+面板审计口：`HuaGuDuo.Settings6.state()`（页/构建/行数/置顶/搜索计数/搜索重复数/销毁计数/高亮/下拉/分组展开数）、`pins()`、`search(q)`、
+`jump(page,key[,gid])`、`resetPage(n)`、`resetAll()`、`pageOf(key)`、`groups(page)`、`groupOpen(page,gid)`、
+`groupSummaryText(page,gid)`、`setGroup(page,gid,open)`、`expandAll(page)`、`collapseAll(page)`、`resetGroups(page)`。
+
+### 11.7 分级折叠（`feat/ui-vehicle` A）
+
+- 结构固定为 **页 → 组 → 控件**；组即原"分区卡片"（`beginGroup/endGroup`），组头可点击展开/收起，**不做第三层窗口**。
+- 默认只展开每页第 1 组（该页最高频那组）；`高级与诊断`页的 4 个组（性能/诊断/恢复与兼容/关于）默认全部折叠。
+- 折叠头 = 组名 + 一行摘要（`已开启 N/M 项`，或该组自定义关键值如"大小/透明度""档位 + 载具循环是否已配置"）。
+- 展开状态存 `db.ui.groups["<页>:<组>"]`（按角色；属 UI 偏好，不进设置串、不参与导出/导入/分区重置）。
+- 搜索命中 / 置顶跳转：自动切页 → 展开所在组 → 高亮该行（不会"命中却看不见"）；
+  顶部"全部展开/收起"只作用当前页，且**只写显式值**，因此永远不是默认状态。
+- 折叠只 `Hide` 组体，不销毁控件：控件总数、搜索索引、重置清单、置顶跳转、滚动范围口径全部不变；
+  `db` 键与 `CONFIG_VERSION` 不变（新增键只有 `vehicleMode`，见 §11.8）。
+
+### 11.8 载具战（`feat/ui-vehicle` B）
+
+- 检测只在兼容层：`Compat.VehicleSupport()` / `Compat.InVehicle(unit)`，按 `UnitHasVehicleUI` → `UnitInVehicle` →
+  `UnitUsingVehicle` 级联降级；本端三条 API 全无时 `caps.VehicleAPI=false`，`Core/Vehicle.lua` 不注册载具事件，按"不在载具"处理。
+- 三档 `db.vehicleMode`：`autoOff`（默认，进载具即休眠）/ `keep`（保持本职循环）/ `custom`（载具循环）。
+  载具内可手动切档（面板 `/hgd vehicle autoOff|keep|custom`）；切档只写存档 + 重算休眠，**不施法、不选目标**。
+- 休眠只用一个标记 `Executor._vehiclePaused`：`updateRecommend` 在 APL 求值**之前**按"关闭插件"同一口径清载荷并返回，
+  `UI.applyHudVisibility` 按 `Vehicle.hidesHud()` 隐藏信息带，`Executor.clickGate` 返回 `S20_载具暂停` 吞掉推荐按键。
+  不写 `db.enabled`、不重建安全按钮/键位 → 出载具只清标记，**原来关着的不会被打开**，也不需要 `/reload`。
+- 轻量提示是 `Core/Vehicle.lua` 自己的一行 FontString（HUD 隐藏时仍可见），文案：`载具战：插件已暂停` /
+  `载具循环：未配置（不推荐，不回落本职循环）` / `载具循环：<技能名>`。
+- 载具循环槽 = `HuaGuDuo.APLs.VEHICLE.DEFAULT`（注册键 `VEHICLE:DEFAULT`），复用 `APLImporter` 的导入/持久化/选择链路与
+  `db.importedAPLs`；**不内置任何载具循环**（仓库没有可离线验证的奥杜尔载具技能数据），未配置时明确显示"未配置"。
+- `custom` 档**只提示、不代打**：安全按钮的动作行仍属于本职 APL，载具内重新注入需要重建受保护帧（本轮红线禁止），
+  因此载具循环走独立提示行，推荐按键在 `custom` 与 `autoOff` 下都被吞掉（`keep` 不吞）。

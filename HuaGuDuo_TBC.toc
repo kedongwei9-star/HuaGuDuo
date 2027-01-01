@@ -68,6 +68,9 @@ Core\Dispel.lua
 # 2026-12-30 M6 阶段1: HUD 只读数据层(场景快照/推荐快照/能力探测), 先于调度层与 UI
 Core\HudData.lua
 # 2026-12-30 M6 阶段1: HUD 统一调度层(模块注册/P0-P3/密度/场景/临时提示/性能账本)
+Core\Vehicle.lua
+# M7 载具战(feat/ui-vehicle): 载具检测(走 Core\Compat 三级级联) + autoOff/keep/custom 三档 +
+# 载具循环槽(复用 APL 导入链路). 不碰安全按钮/键位; UI\HudManager/UI\UI 读它的休眠标记
 UI\HudManager.lua
 UI\UI.lua
 # 2026-12-30 六页设置面板(feat/settings-6page): 新面板默认入口, 依赖 UI/UI.lua 的注册表与配色表

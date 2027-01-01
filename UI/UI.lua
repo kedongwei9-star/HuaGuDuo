@@ -219,6 +219,11 @@ SETTINGS.keys = {
 	-- 默认 full=每帧, 与旧版本行为一致(不给老存档悄悄加 30ms 节流)]
 	{ key = "perfTier", kind = "enum", def = "full", enum = { "full", "balanced", "economy" },
 		group = "internal", page = 0, spage = 5, reset = true },
+	--[M7 载具战(feat/ui-vehicle): 进入载具后的三档策略. 只加不改, 旧键语义/默认值一字不动.
+	-- autoOff=进载具即休眠(默认) / keep=保持本职循环 / custom=载具循环(只提示, 不代打).
+	-- 归 setting 组 → 参与导出/导入/恢复默认; spage=2 落在「循环与推荐」页]
+	{ key = "vehicleMode", kind = "enum", def = "autoOff", enum = { "autoOff", "keep", "custom" },
+		group = "setting", page = 3, spage = 2 },
 	-- 已删功能的存档残键: 只在 applyDefaults 里一次性清掉(幂等), 不写默认值
 	{ key = "alpha", kind = "legacy" },
 	{ key = "showName", kind = "legacy" },
@@ -1059,8 +1064,11 @@ local bandRepaint, bandHideSlots
 -- 不显示信息带(不占视觉), 推荐计算与按键施放照旧; 用 Hide 而非 alpha 0, 避免残留鼠标命中区]
 local function applyHudVisibility()
 if not panel then return end
+--[M7 载具: 休眠期间整条信息带不显示(与 hideHud 同一条出口, 不另造隐藏逻辑);
+-- 载具提示是 Vehicle 自己的独立一行文本, 不受这里影响]
 local base = not (db.enabled == false or db.showIcon == false or db.hideHud == true
-	or (db.hideInCombat == true and InCombatLockdown()))
+	or (db.hideInCombat == true and InCombatLockdown())
+	or (HuaGuDuo.Vehicle and HuaGuDuo.Vehicle.hidesHud()))
 --[2026-12-30 M6 阶段1: 可见性交给统一调度层(HudManager.setHudShown 只在值变化时重算),
 -- 隐藏时调度层会把所有模块 Hide 并停掉采样帧(隐藏不空转); 调度层缺失时退回直接 SetShown]
 local hm = HuaGuDuo.HudManager
@@ -5174,6 +5182,8 @@ print("花咕朵: /hgd test 查看APL状态 /hgd test w 监控推荐10秒 /hgd e
 print("花咕朵: /hgd hudstats(/hgd perf) HUD 调度统计(密度/场景/刷新/活跃模块/Frame/错误)")
 --[2026-12-30 M6 一键驱散: 开关/本端法术表/动作行/当前选择]
 print("花咕朵: /hgd dispel 一键驱散状态(开关/本端驱散法术/动作行/当前选择)")
+--[M7 载具战: 状态与三档切换]
+print("花咕朵: /hgd vehicle [autoOff|keep|custom] 载具战状态与切档(只提示, 不代打)")
 --[2026-12-30 施法条诊断: 面板显隐/alpha/调度开关/CastInfo 元组/填充宽度, 排查"看不到填充"]
 print("花咕朵: /hgd cast 施法条状态(面板/开关/读条元组/填充宽度)")
 print("花咕朵: /hgd debugcast <技能名> <秒>|stop 施法条只读预览(不触发施法)")
@@ -5320,6 +5330,26 @@ print("   >> 整条 HUD 当前 alpha=0(非战斗渐隐): 施法条逻辑上在�
 end
 print("   提示: 非战斗渐隐(hudFade)开启且鼠标不在 HUD 上时整条 alpha=0, 施法条同样不可见(设计行为);")
 print("         hideHud/关闭技能带时整条 HUD 不显示, 施法条一并隐藏; 战斗中或鼠标悬停时应可见")
+--[M7 载具战: /hgd vehicle 打印检测/档位/休眠/载具循环状态; 带参数可在载具内切档.
+-- 切档只写存档并重算休眠(不自动施法、不自动选目标)]
+elseif msg == "vehicle" or msg == "zaiju" or msg:sub(1, 8) == "vehicle " then
+local V = HuaGuDuo.Vehicle
+if not (V and V.state) then
+print("花咕朵[载具] 载具模块未加载")
+else
+local arg = (rawMsg:match("^%S+%s+(.-)%s*$") or ""):lower()
+if arg == "autooff" or arg == "off" or arg == "pause" then V.setMode("autoOff")
+elseif arg == "keep" or arg == "on" then V.setMode("keep")
+elseif arg == "custom" then V.setMode("custom")
+end
+local s = V.state()
+print(string.format("花咕朵[载具] 在载具=%s 命中=%s 档位=%s 休眠=%s 载具循环=%s",
+tostring(s.inVehicle), tostring(s.via or "-"), tostring(s.mode), tostring(s.paused),
+tostring(s.aplConfigured and "已配置" or "未配置")))
+print(string.format("花咕朵[载具] 本端载具API=%s 提示=%s 进入/退出=%d/%d 状态变化=%d",
+tostring(s.supported), tostring(s.text or "-"), s.enters, s.exits, s.changes))
+print("花咕朵[载具] 切档: /hgd vehicle autoOff|keep|custom（只提示，不代打）")
+end
 elseif msg == "dispel" then
 --[2026-12-30 M6 一键驱散: 只读诊断(开关/专精/本端法术表/动作行/当前选择/是否被推迟)]
 local d = HuaGuDuo.Dispel

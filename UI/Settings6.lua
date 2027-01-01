@@ -18,15 +18,23 @@ UI/Settings6.lua  5.0.0 六页设置面板（feat/settings-6page）
 对外（供冒烟与其它模块）：
   HuaGuDuo.Settings6 / UI.Settings6
   S6.open(page) / S6.close() / S6.toggle()
-  S6.state()           当前页/行数/置顶/搜索结果/高亮（只读审计口）
+  S6.state()           当前页/行数/置顶/搜索结果/高亮/分组展开数（只读审计口）
   S6.search(q)         返回命中列表（中文/英文/拼音首字母）
-  S6.jump(page, key)   跳页并高亮该行
+  S6.jump(page, key[, gid]) 跳页 → 展开命中组 → 高亮该行
   S6.pins()            置顶项副本
   S6.addPin(kind,id) / S6.removePin(kind,id) / S6.movePin(kind,id,dir) / S6.renamePin(kind,id,label)
   S6.resetPage(n)      分区重置（只动该页注册表键，返回被重置键清单）
   S6.resetAll()        全量恢复默认（返回被重置键清单；UI 侧按钮有二次确认）
   S6.pageOf(key)       键 → 面板页号（来自注册表 spage）
+  S6.groups(page)      分组只读快照 { total, open, ids, openIds }
+  S6.setGroup(page,gid,open) / S6.expandAll(page) / S6.collapseAll(page) / S6.resetGroups(page)
+  S6.openVehicleAPL(mode) / S6.deleteVehicleAPL()   载具循环槽的导入/查看/清除
   UI.showPage(1..4)    旧页号映射到新页（1→常用, 2→HUD显示, 3→循环与推荐, 4→治疗与驱散）
+
+分级（feat/ui-vehicle A）：
+  页面 → 折叠组 → 控件，最多两层，没有第三层窗口。组 = 原先的卡片(beginGroup/endGroup)，
+  默认只展开每页第 1 组，高级与诊断页(5)全折叠；展开态存 db.ui.groups["<页>:<组>"]（按角色）。
+  折叠只 Hide 组体：控件数量、搜索索引、重置清单、置顶跳转全部照旧。
 ]]
 
 HuaGuDuo = HuaGuDuo or {}
@@ -102,6 +110,8 @@ local META = {
 	debugPower = { "调试日志（资源/机制）", "输出资源与机制判定现场到聊天框（排查用，默认关）", "tiaoshirizhi debug dyrz" },
 	debugMT = { "法力之潮诊断", "输出法力之潮决策快照（排查用，默认关）", "falazhichao debugmt flzc" },
 	useDirectDispatch = { "安全直投", "把当前可施放技能写入安全按钮（A/B 用，默认开）", "anquanzhitou dispatch aqzt" },
+	--[M7 载具战: 三档策略. 搜索词给出中文/拼音/英文三路, 便于"载具/zaiju/vehicle"都能命中]
+	vehicleMode = { "载具策略", "进入载具后：暂停=休眠（默认）/ 保持=继续本职循环 / 载具循环=只提示导入的载具 APL", "zaiju vehicle zjcl 载具 载具战" },
 }
 
 -- 枚举显示名与轮换顺序（值集合仍以注册表 enum 为准）
@@ -110,12 +120,14 @@ local ENUM_TXT = {
 	hudCorner = { TOPLEFT = "左上", TOPRIGHT = "右上", BOTTOMLEFT = "左下", BOTTOMRIGHT = "右下" },
 	targetMode = { smart = "智能", single = "单体", aoe = "多目标" },
 	perfTier = { full = "流畅（每帧）", balanced = "均衡（30ms）", economy = "省电（60ms）" },
+	vehicleMode = { autoOff = "暂停（默认）", keep = "保持本职循环", custom = "载具循环（只提示）" },
 }
 local ENUM_ORDER = {
 	hudDensity = { "minimal", "standard", "assist" },
 	hudCorner = { "TOPLEFT", "TOPRIGHT", "BOTTOMLEFT", "BOTTOMRIGHT" },
 	targetMode = { "smart", "single", "aoe" },
 	perfTier = { "full", "balanced", "economy" },
+	vehicleMode = { "autoOff", "keep", "custom" },
 }
 
 -- ============================================================
@@ -149,6 +161,8 @@ function EFFECT.hudDensity() if HuaGuDuo.HudManager then HuaGuDuo.HudManager.ref
 function EFFECT.hudAutoAdapt() if HuaGuDuo.HudManager then HuaGuDuo.HudManager.refresh(true) end end
 function EFFECT.dispelEnabled() local d = HuaGuDuo.Dispel; if d and d.Sync then d.Sync() end end
 function EFFECT.useDirectDispatch(v) local ex = HuaGuDuo.Executor; if ex then ex.useDirectDispatch = v ~= false end end
+--[M7 载具: 档位改完立刻让 Vehicle 重算休眠/提示(可载具内切档, 不施法不选目标)]
+function EFFECT.vehicleMode() local v = HuaGuDuo.Vehicle; if v and v.sync then v.sync("setting") end end
 function EFFECT.healThreshold_flash() local a = HuaGuDuo.APL; if a and a.applyThresholds then a.applyThresholds(gdb()) end end
 function EFFECT.healThreshold_tank() if EFFECT.healThreshold_flash then EFFECT.healThreshold_flash() end end
 function EFFECT.healThreshold_penance() if EFFECT.healThreshold_flash then EFFECT.healThreshold_flash() end end
@@ -321,6 +335,74 @@ local function makeCheck(parent, onSet)
 end
 
 -- ============================================================
+-- §4b 折叠分组（page → group → control，最多两层）
+-- ============================================================
+--[分级口径(feat/ui-vehicle A): 页面下面就是"卡片/组", 组下面是控件, 没有第三层窗口.
+-- 展开状态存 db.ui.groups["<页>:<组id>"] = true/false, 按角色记住(SavedVariables 天然分角色).
+-- 默认: 每页只展开第 1 组(=该页最高频那组), 其余折叠; 高级与诊断页(5)全部折叠.
+-- 搜索/置顶跳转命中时强制展开所在页与组(见 S6.jump), 但"全部展开"只是手动动作, 不作默认态.
+-- 控件不做惰性构建: 折叠只 Hide 组体, 行/搜索项/重置清单照常存在(旧控件全部可达)]
+local GROUPS = {}    -- page → { order = {gid...}, byId = { gid = info } }
+local GROUP_OF = {}  -- key → gid（键当前所属组, 搜索跳转展开用）
+local buildingGroup  -- 构建期当前组(info); baseRow 据此登记 key
+local rowState       -- 前向声明: 组摘要要按"是否已改"统计(实现在 §5)
+
+local function groupStore()
+	local d = gdb()
+	if type(d.ui) ~= "table" then d.ui = {} end
+	local g = d.ui.groups
+	if type(g) ~= "table" then
+		g = {}
+		d.ui.groups = g
+	end
+	return g
+end
+
+local function groupId(page, gid)
+	return tostring(page) .. ":" .. tostring(gid)
+end
+
+local function groupOpen(page, gid)
+	local gp = GROUPS[page]
+	local info = gp and gp.byId[gid]
+	local def = info and info.defaultOpen or false
+	local v = groupStore()[groupId(page, gid)]
+	if type(v) == "boolean" then return v end
+	return def and true or false
+end
+
+local function setGroupOpen(page, gid, open)
+	groupStore()[groupId(page, gid)] = open and true or false
+	if root then S6.rebuild(page) end
+	return open and true or false
+end
+
+local function groupInfo(page, gid)
+	local gp = GROUPS[page]
+	return gp and gp.byId[gid] or nil
+end
+
+--[摘要: 有 summaryFn 的组用自定义一行(当前关键值), 其余统一报"已开启 N/M 项".
+-- 统计口径 = rowState(key) ~= "off"(与行左侧徽标的"开/已改/默认"同一份判定)]
+local function groupSummary(info)
+	if not info then return "" end
+	if type(info.summaryFn) == "function" then
+		local ok, s = pcall(info.summaryFn)
+		if ok and type(s) == "string" and s ~= "" then return s end
+	end
+	local on, total = 0, 0
+	for i = 1, #info.keys do
+		local e = KM[info.keys[i]]
+		if e and (e.kind == "bool" or e.kind == "enum" or e.kind == "num") then
+			total = total + 1
+			if rowState and rowState(info.keys[i]) == "on" then on = on + 1 end
+		end
+	end
+	if total == 0 then return info.emptyText or "" end
+	return string.format("已开启 %d/%d 项", on, total)
+end
+
+-- ============================================================
 -- §5 行构建（bool / enum / slider / action / info）
 -- ============================================================
 local BADGE_TXT = { on = "开", off = "关", na = "不可用" }
@@ -330,7 +412,7 @@ local function badgeColor(state)
 	return cv(C.textMid)
 end
 
-local function rowState(key)
+rowState = function(key)
 	local e = KM[key]
 	if not e then return "na" end
 	if e.kind == "bool" then
@@ -350,8 +432,7 @@ local function baseRow(card, y, key, label, tip, kw, page)
 	local row = CreateFrame("Frame", nil, card)
 	row:SetPoint("TOPLEFT", card, "TOPLEFT", 10, y)
 	row:SetSize(CARD_W - 20, ROW_H)
-	row:EnableMouse(true)
-	local hl = row:CreateTexture(nil, "BACKGROUND")
+	row:EnableMouse(true)	local hl = row:CreateTexture(nil, "BACKGROUND")
 	hl:SetAllPoints(row)
 	hl:SetTexture(cv(C.accent, 0.20))
 	hl:Hide()
@@ -386,6 +467,15 @@ local function baseRow(card, y, key, label, tip, kw, page)
 		if not list then list = {} ROWS[key] = list end
 		list[#list + 1] = info
 	end
+	--[A: 登记"控件属于哪个组". 折叠只影响显隐, 分组归属与搜索/跳转/重置口径无关,
+	-- 所以这里只记录, 不改任何设置键的读写]
+	if buildingGroup then
+		info.gid = buildingGroup.id
+		if key then
+			buildingGroup.keys[#buildingGroup.keys + 1] = key
+			GROUP_OF[key] = buildingGroup.id
+		end
+	end
 	return row, info
 end
 
@@ -395,14 +485,17 @@ end
 
 --[F1: 去重 + 可补更准的标签. 静态索引先建全量, 行构建时同 id 只更新文案,
 -- 不会因为"访问过页面"多出一条重复结果]
-local function pushSearch(page, sec, label, key, kw)
+--[A: 第六参 gid = 该条目所属折叠组. 行构建时会补齐(静态索引期还没有分组信息),
+-- 搜索结果点击时据此展开组, 再高亮行]
+local function pushSearch(page, sec, label, key, kw, gid)
 	local id = searchId(page, label, key)
 	local hit = SEARCH_IX[id]
 	if hit then
 		hit.sec, hit.label, hit.kw = sec, label, kw or hit.kw
+		if gid then hit.gid = gid end
 		return hit
 	end
-	local e = { page = page, sec = sec, label = label, key = key, kw = kw or "" }
+	local e = { page = page, sec = sec, label = label, key = key, kw = kw or "", gid = gid }
 	SEARCH_IX[id] = e
 	SEARCH[#SEARCH + 1] = e
 	local list = SEARCH_BY_PAGE[page]
@@ -433,7 +526,7 @@ local function addBool(page, card, y, key, sec)
 		info.badge:SetTextColor(badgeColor(st))
 	end
 	info.refresh()
-	pushSearch(page, sec, m[1], key, m[3])
+	pushSearch(page, sec, m[1], key, m[3], buildingGroup and buildingGroup.id)
 	return y - ROW_H
 end
 
@@ -481,7 +574,7 @@ local function addEnum(page, card, y, key, sec)
 		info.badge:SetTextColor(badgeColor(st))
 	end
 	info.refresh()
-	pushSearch(page, sec, m[1], key, m[3])
+	pushSearch(page, sec, m[1], key, m[3], buildingGroup and buildingGroup.id)
 	return y - ROW_H
 end
 
@@ -533,7 +626,7 @@ local function addSlider(page, card, y, key, sec, min, max, step, fmt)
 		s:SetAlpha(0.45)
 	end
 	info.refresh()
-	pushSearch(page, sec, m[1], key, m[3])
+	pushSearch(page, sec, m[1], key, m[3], buildingGroup and buildingGroup.id)
 	return y - SLIDER_H
 end
 
@@ -547,7 +640,7 @@ local function addAction(page, card, y, actionId, sec, label, tip, kw, w)
 		local a = ACTIONS[actionId]
 		if a and a.run then pcall(a.run) end
 	end)
-	pushSearch(page, sec, label, nil, kw)
+	pushSearch(page, sec, label, nil, kw, buildingGroup and buildingGroup.id)
 	return y - ROW_H
 end
 
@@ -573,38 +666,96 @@ local function addInfo(page, card, y, label, valueFn, sec, kw, key)
 	info.refresh = function() val:SetText(tostring(valueFn() or "-")) end
 	info.refresh()
 	INFO[#INFO + 1] = info
-	pushSearch(page, sec, label, key, kw or "")
+	pushSearch(page, sec, label, key, kw or "", buildingGroup and buildingGroup.id)
 	return y - INFO_H
 end
 
-local function beginCard(pg, y, title)
-	local card = CreateFrame("Frame", nil, pg)
-	card:SetPoint("TOPLEFT", pg, "TOPLEFT", 0, y)
-	card:SetSize(CARD_W, CARD_HEAD_H)
-	local bg = card:CreateTexture(nil, "BACKGROUND")
-	bg:SetAllPoints(card)
+--[A: 组头 = 可点击按钮(组名 + 一行摘要 + 展开箭头); 组体 = 行容器.
+-- 折叠时不销毁行(只 Hide 组体), 所以控件总数/搜索索引/重置清单/置顶跳转全都不受影响.
+-- defaultOpen: 每页只给第 1 组 true(该页最高频), 高级与诊断页全 false.]
+local function beginGroup(pg, page, y, gid, title, defaultOpen, summaryFn, emptyText)
+	local gp = GROUPS[page]
+	if not gp then
+		gp = { order = {}, byId = {} }
+		GROUPS[page] = gp
+	end
+	local info = gp.byId[gid]
+	if not info then
+		info = { id = gid, page = page, keys = {} }
+		gp.byId[gid] = info
+		gp.order[#gp.order + 1] = gid
+	end
+	info.title = title
+	info.defaultOpen = defaultOpen == true
+	info.summaryFn = summaryFn
+	info.emptyText = emptyText
+	info.keys = {}
+
+	local open = groupOpen(page, gid)
+	local group = CreateFrame("Frame", nil, pg)
+	group:SetPoint("TOPLEFT", pg, "TOPLEFT", 0, y)
+	group:SetSize(CARD_W, CARD_HEAD_H)
+	local bg = group:CreateTexture(nil, "BACKGROUND")
+	bg:SetAllPoints(group)
 	bg:SetTexture(1, 1, 1, 0.045)
-	local bar = card:CreateTexture(nil, "ARTWORK")
-	bar:SetPoint("TOPLEFT", card, "TOPLEFT", 10, -8)
+
+	local head = CreateFrame("Button", nil, group)
+	head:SetPoint("TOPLEFT", group, "TOPLEFT", 0, -2)
+	head:SetSize(CARD_W, CARD_HEAD_H - 4)
+	head:SetScript("OnEnter", function() bg:SetTexture(1, 1, 1, 0.09) end)
+	head:SetScript("OnLeave", function() bg:SetTexture(1, 1, 1, 0.045) end)
+	local arrow = head:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+	setSmall(arrow, 11)
+	arrow:SetPoint("LEFT", head, "LEFT", 6, 0)
+	arrow:SetWidth(12)
+	arrow:SetJustifyH("LEFT")
+	arrow:SetText(open and "▾" or "▸")
+	arrow:SetTextColor(cv(C.textAccent))
+	local bar = head:CreateTexture(nil, "ARTWORK")
+	bar:SetPoint("LEFT", head, "LEFT", 20, 0)
 	bar:SetSize(3, 14)
 	bar:SetTexture(cv(C.accent))
-	local t = card:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+	local t = head:CreateFontString(nil, "OVERLAY", "GameFontNormal")
 	setSmall(t, 13)
-	t:SetPoint("LEFT", card, "TOPLEFT", 20, -8)
+	t:SetPoint("LEFT", head, "LEFT", 28, 0)
 	t:SetText(title)
 	t:SetTextColor(cv(C.textAccent))
-	local line = card:CreateTexture(nil, "BORDER")
-	line:SetPoint("TOPLEFT", card, "TOPLEFT", 10, -CARD_HEAD_H + 2)
-	line:SetPoint("TOPRIGHT", card, "TOPRIGHT", -10, -CARD_HEAD_H + 2)
+	local sum = head:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+	setSmall(sum, 11)
+	sum:SetPoint("RIGHT", head, "RIGHT", -10, 0)
+	sum:SetWidth(260)
+	sum:SetJustifyH("RIGHT")
+	sum:SetTextColor(cv(C.textMid))
+	local line = group:CreateTexture(nil, "BORDER")
+	line:SetPoint("TOPLEFT", group, "TOPLEFT", 10, -CARD_HEAD_H + 2)
+	line:SetPoint("TOPRIGHT", group, "TOPRIGHT", -10, -CARD_HEAD_H + 2)
 	line:SetHeight(1)
 	line:SetTexture(1, 1, 1, 0.08)
-	return card, -CARD_HEAD_H
+	head:SetScript("OnClick", function()
+		setGroupOpen(page, gid, not groupOpen(page, gid))
+	end)
+
+	local body = CreateFrame("Frame", nil, group)
+	body:SetPoint("TOPLEFT", group, "TOPLEFT", 0, -CARD_HEAD_H)
+	body:SetSize(CARD_W, 10)
+	if not open then body:Hide() end
+
+	info.head, info.sum, info.arrow, info.body, info.frame = head, sum, arrow, body, group
+	info.height = CARD_HEAD_H
+	sum:SetText(groupSummary(info))
+
+	buildingGroup = info
+	return { frame = group, body = body, info = info, open = open }, 0
 end
 
-local function endCard(card, cy, y)
-	local h = -cy + 8
-	card:SetHeight(h)
-	return y - h - CARD_GAP
+local function endGroup(g, cy, y)
+	buildingGroup = nil
+	local bodyH = -cy + 8
+	if g.body then g.body:SetHeight(bodyH) end
+	local total = CARD_HEAD_H + (g.open and bodyH or 0)
+	if g.frame then g.frame:SetHeight(total) end
+	g.info.height = total
+	return y - total - CARD_GAP
 end
 
 -- ============================================================
@@ -691,6 +842,12 @@ ACTIONS.classicHeal = { label = "治疗辅助（经典）", page = 4, run = func
 ACTIONS.diag = { label = "诊断输出", page = 5, run = function() runSlash("diag") end }
 ACTIONS.hudstats = { label = "HUD 统计", page = 5, run = function() runSlash("hudstats") end }
 ACTIONS.burst = { label = "爆发策略（经典）", page = 2, run = function() openLegacy(3) end }
+--[M7 载具: 载具循环的导入/查看/清除. 全部复用 APLImporter(沙箱编译 + importedAPLs 持久化),
+-- 不内置任何载具技能 ID(仓库没有可离线验证的奥杜尔载具数据)]
+ACTIONS.vehicleImport = { label = "导入载具 APL", page = 2, run = function() if S6.openVehicleAPL then S6.openVehicleAPL("import") end end }
+ACTIONS.vehicleExport = { label = "查看/导出载具 APL", page = 2, run = function() if S6.openVehicleAPL then S6.openVehicleAPL("export") end end }
+ACTIONS.vehicleDelete = { label = "清除载具循环", page = 2, run = function() if S6.deleteVehicleAPL then S6.deleteVehicleAPL() end end }
+ACTIONS.vehicle = { label = "载具诊断", page = 5, run = function() runSlash("vehicle") end }
 
 --[F1/F2: 搜索索引在加载期一次性建立, 不依赖"访问过页面".
 -- 覆盖: 6 个页名(含拼音/英文/常用同义词) + 注册表里所有有页号的键(META 文案) + 全部操作项.
@@ -728,32 +885,68 @@ local function buildSearchIndex()
 end
 buildSearchIndex()
 
+--[A: 载具组的摘要 = 当前档位 + 载具循环是否已配置(用户折叠时一眼能看出关键值)]
+local function vehicleSummary()
+	local v = HuaGuDuo.Vehicle
+	local mode = (v and v.mode and v.mode()) or gdb().vehicleMode or "autoOff"
+	local label = (v and v.MODE_LABEL and v.MODE_LABEL[mode]) or tostring(mode)
+	local cfg = (v and v.hasAPL and v.hasAPL()) and "载具循环已配置" or "载具循环未配置"
+	return label .. " · " .. cfg
+end
+
 local function buildPage2(pg)
 	local y = 0
-	local card, cy = beginCard(pg, y, "基础")
-	cy = addBool(2, card, cy, "enabled", "基础")
-	cy = addBool(2, card, cy, "lockPos", "基础")
-	cy = addInfo(2, card, cy, "当前专精", specName, "基础", "zhuangtai spec zj")
-	cy = addAction(2, card, cy, "keybind", "基础", "按键绑定（经典面板）", "键位捕捉在经典面板里完成，两个面板共用同一份 db.keybind", "anjian keybind aj", 150)
-	y = endCard(card, cy, y)
-	card, cy = beginCard(pg, y, "APL 方案")
-	cy = addInfo(2, card, cy, "当前方案", aplName, "APL", "apl fangan")
-	cy = addAction(2, card, cy, "apl", "APL", "选择 APL 方案", "内置 1 套 + 导入 N 套；与推荐链路共用同一份已验证数据", "xuanze apl xz", 150)
-	cy = addAction(2, card, cy, "aplImport", "APL", "导入外部 APL", "粘贴 return apl 表格式文本；同 id 重复导入=替换", "daoru apl dr", 150)
-	cy = addAction(2, card, cy, "spell", "APL", "自定义技能列表", "查看/管理当前专精参与推荐的技能", "zidingyi jineng zdyn", 150)
-	y = endCard(card, cy, y)
-	card, cy = beginCard(pg, y, "推荐与爆发")
-	cy = addEnum(2, card, cy, "targetMode", "推荐与爆发")
-	cy = addBool(2, card, cy, "autoRacial", "推荐与爆发")
-	cy = addBool(2, card, cy, "autoTrinket", "推荐与爆发")
-	cy = addBool(2, card, cy, "autoPotion", "推荐与爆发")
-	cy = addBool(2, card, cy, "disableAOE", "推荐与爆发")
-	cy = addAction(2, card, cy, "burst", "推荐与爆发", "爆发策略（经典面板）", "等待条件/错峰/急速保护/逐技能开关仍在经典面板输出页", "baofa celue bfcl", 170)
-	y = endCard(card, cy, y)
-	card, cy = beginCard(pg, y, "设置串")
-	cy = addAction(2, card, cy, "import", "设置串", "导入设置", "从 /hgd export 的设置串恢复显示/交互设置", "daoru shezhi drsz", 130)
-	cy = addAction(2, card, cy, "export", "设置串", "导出设置", "生成可跨角色复用的设置串", "daochu shezhi dcsz", 130)
-	y = endCard(card, cy, y)
+	local g, cy = beginGroup(pg, 2, y, "basic", "基础", true)
+	cy = addBool(2, g.body, cy, "enabled", "基础")
+	cy = addBool(2, g.body, cy, "lockPos", "基础")
+	cy = addInfo(2, g.body, cy, "当前专精", specName, "基础", "zhuangtai spec zj")
+	cy = addAction(2, g.body, cy, "keybind", "基础", "按键绑定（经典面板）", "键位捕捉在经典面板里完成，两个面板共用同一份 db.keybind", "anjian keybind aj", 150)
+	y = endGroup(g, cy, y)
+
+	g, cy = beginGroup(pg, 2, y, "apl", "APL 方案", false)
+	cy = addInfo(2, g.body, cy, "当前方案", aplName, "APL", "apl fangan")
+	cy = addAction(2, g.body, cy, "apl", "APL", "选择 APL 方案", "内置 1 套 + 导入 N 套；与推荐链路共用同一份已验证数据", "xuanze apl xz", 150)
+	cy = addAction(2, g.body, cy, "aplImport", "APL", "导入外部 APL", "粘贴 return apl 表格式文本；同 id 重复导入=替换", "daoru apl dr", 150)
+	cy = addAction(2, g.body, cy, "spell", "APL", "自定义技能列表", "查看/管理当前专精参与推荐的技能", "zidingyi jineng zdyn", 150)
+	y = endGroup(g, cy, y)
+
+	--[A/B: 载具战组. 默认折叠(不是每页最高频的那组), 摘要直接给"档位 + 是否已配置"] 
+	g, cy = beginGroup(pg, 2, y, "vehicle", "载具战", false, vehicleSummary)
+	cy = addEnum(2, g.body, cy, "vehicleMode", "载具战")
+	cy = addInfo(2, g.body, cy, "当前状态", function()
+		local v = HuaGuDuo.Vehicle
+		if not (v and v.state) then return "载具模块未加载" end
+		local s = v.state()
+		if not s.supported then return "本端无载具 API（按「不在载具」处理）" end
+		return (s.inVehicle and "载具中" or "不在载具") .. (s.via and ("（" .. tostring(s.via) .. "）") or "")
+	end, "载具战", "zaiju vehicle zt")
+	cy = addInfo(2, g.body, cy, "载具循环", function()
+		local v = HuaGuDuo.Vehicle
+		if not (v and v.hasAPL and v.hasAPL()) then return "未配置（不会回落到本职循环）" end
+		local apl = v.apl()
+		return "已配置：" .. tostring(apl and apl.Name or "载具循环")
+	end, "载具战", "zaiju apl 载具循环")
+	cy = addInfo(2, g.body, cy, "内置载具循环", function()
+		return "无（仓库没有可离线验证的载具技能数据，只提供导入位）"
+	end, "载具战", "neizhi buildin 载具")
+	cy = addAction(2, g.body, cy, "vehicleImport", "载具战", "导入载具 APL", "与专精 APL 同一条导入链路（沙箱编译 + 存档持久化）；导入后载具内只做提示，不代打", "daoru zaiju apl drzj", 150)
+	cy = addAction(2, g.body, cy, "vehicleExport", "载具战", "查看/导出载具 APL", "显示当前载具循环的原文，可直接复制备份", "daochu zaiju dc", 150)
+	cy = addAction(2, g.body, cy, "vehicleDelete", "载具战", "清除载具循环", "删掉已导入的载具循环，回到「未配置」（不会自动改用本职循环）", "qingchu delete zaiju", 150)
+	y = endGroup(g, cy, y)
+
+	g, cy = beginGroup(pg, 2, y, "burst", "推荐与爆发", false)
+	cy = addEnum(2, g.body, cy, "targetMode", "推荐与爆发")
+	cy = addBool(2, g.body, cy, "autoRacial", "推荐与爆发")
+	cy = addBool(2, g.body, cy, "autoTrinket", "推荐与爆发")
+	cy = addBool(2, g.body, cy, "autoPotion", "推荐与爆发")
+	cy = addBool(2, g.body, cy, "disableAOE", "推荐与爆发")
+	cy = addAction(2, g.body, cy, "burst", "推荐与爆发", "爆发策略（经典面板）", "等待条件/错峰/急速保护/逐技能开关仍在经典面板输出页", "baofa celue bfcl", 170)
+	y = endGroup(g, cy, y)
+
+	g, cy = beginGroup(pg, 2, y, "str", "设置串", false)
+	cy = addAction(2, g.body, cy, "import", "设置串", "导入设置", "从 /hgd export 的设置串恢复显示/交互设置", "daoru shezhi drsz", 130)
+	cy = addAction(2, g.body, cy, "export", "设置串", "导出设置", "生成可跨角色复用的设置串", "daochu shezhi dcsz", 130)
+	y = endGroup(g, cy, y)
 	pg:SetHeight(-y + 4)
 end
 
@@ -762,20 +955,25 @@ local function scaleFmt(v) return math.floor(v * 100 + 0.5) .. "%" end
 
 local function buildPage3(pg)
 	local y = 0
-	local card, cy = beginCard(pg, y, "显示开关")
-	cy = addBool(3, card, cy, "showIcon", "显示开关")
-	cy = addBool(3, card, cy, "hideHud", "显示开关")
-	cy = addBool(3, card, cy, "hudFade", "显示开关")
-	cy = addBool(3, card, cy, "hideInCombat", "显示开关")
-	cy = addBool(3, card, cy, "showCD", "显示开关")
-	cy = addBool(3, card, cy, "dimCooldown", "显示开关")
-	y = endCard(card, cy, y)
-	card, cy = beginCard(pg, y, "尺寸、位置与透明度")
-	cy = addSlider(3, card, cy, "scale", "尺寸", 0.5, 3.0, 0.1, scaleFmt)
-	cy = addSlider(3, card, cy, "hudSideScale", "尺寸", 0.5, 1.0, 0.05, scaleFmt)
-	cy = addSlider(3, card, cy, "hudAlpha", "尺寸", 0.3, 1.0, 0.05, hudAlphaFmt)
-	cy = addEnum(3, card, cy, "hudCorner", "尺寸")
-	cy = addActionButton(3, card, cy, "信息带位置", "把信息带移回屏幕中央（x/y 复位到默认偏移）", function()
+	local g, cy = beginGroup(pg, 3, y, "vis", "显示开关", true)
+	cy = addBool(3, g.body, cy, "showIcon", "显示开关")
+	cy = addBool(3, g.body, cy, "hideHud", "显示开关")
+	cy = addBool(3, g.body, cy, "hudFade", "显示开关")
+	cy = addBool(3, g.body, cy, "hideInCombat", "显示开关")
+	cy = addBool(3, g.body, cy, "showCD", "显示开关")
+	cy = addBool(3, g.body, cy, "dimCooldown", "显示开关")
+	y = endGroup(g, cy, y)
+	g, cy = beginGroup(pg, 3, y, "size", "尺寸、位置与透明度", false, function()
+		return string.format("大小 %s · 两侧 %s · 透明度 %s",
+			scaleFmt(tonumber(gdb().scale) or 1),
+			scaleFmt(tonumber(gdb().hudSideScale) or 0.75),
+			hudAlphaFmt(tonumber(gdb().hudAlpha) or 1))
+	end)
+	cy = addSlider(3, g.body, cy, "scale", "尺寸", 0.5, 3.0, 0.1, scaleFmt)
+	cy = addSlider(3, g.body, cy, "hudSideScale", "尺寸", 0.5, 1.0, 0.05, scaleFmt)
+	cy = addSlider(3, g.body, cy, "hudAlpha", "尺寸", 0.3, 1.0, 0.05, hudAlphaFmt)
+	cy = addEnum(3, g.body, cy, "hudCorner", "尺寸")
+	cy = addActionButton(3, g.body, cy, "信息带位置", "把信息带移回屏幕中央（x/y 复位到默认偏移）", function()
 		gdb().x, gdb().y = -200, 100
 		local p = UI.panel or _G.HuaGuDuoPanel
 		if p then
@@ -785,27 +983,32 @@ local function buildPage3(pg)
 		S6.refresh()
 		print("花咕朵: 信息带位置已复位到屏幕中央")
 	end, 130)
-	cy = addBool(3, card, cy, "lockPos", "尺寸")
-	y = endCard(card, cy, y)
-	card, cy = beginCard(pg, y, "信息密度与场景")
-	cy = addEnum(3, card, cy, "hudDensity", "密度")
-	cy = addBool(3, card, cy, "hudAutoAdapt", "密度")
-	cy = addBool(3, card, cy, "hideAutoAttack", "密度")
-	cy = addInfo(3, card, cy, "槽位", function() return "3 槽（中心 + 两侧，固定布局）" end, "密度", "caowei slots")
-	cy = addInfo(3, card, cy, "低血提示", function() return "常开（P0 由 HUD 调度层保证，不可关闭）" end, "密度", "dixue lowhp")
-	cy = addInfo(3, card, cy, "GCD 圈", function() return gdb().showCD ~= false and "跟随『GCD 圈』开关" or "已关闭" end, "密度", "gcd")
-	y = endCard(card, cy, y)
+	cy = addBool(3, g.body, cy, "lockPos", "尺寸")
+	y = endGroup(g, cy, y)
+	g, cy = beginGroup(pg, 3, y, "density", "信息密度与场景", false, function()
+		local v = HuaGuDuo.Vehicle
+		local mode = (v and v.mode and v.MODE_LABEL and v.MODE_LABEL[v.mode()]) or nil
+		local base = (ENUM_TXT.hudDensity and ENUM_TXT.hudDensity[gdb().hudDensity]) or tostring(gdb().hudDensity or "minimal")
+		return "密度 " .. base .. (mode and (" · 载具 " .. mode) or "")
+	end)
+	cy = addEnum(3, g.body, cy, "hudDensity", "密度")
+	cy = addBool(3, g.body, cy, "hudAutoAdapt", "密度")
+	cy = addBool(3, g.body, cy, "hideAutoAttack", "密度")
+	cy = addInfo(3, g.body, cy, "槽位", function() return "3 槽（中心 + 两侧，固定布局）" end, "密度", "caowei slots")
+	cy = addInfo(3, g.body, cy, "低血提示", function() return "常开（P0 由 HUD 调度层保证，不可关闭）" end, "密度", "dixue lowhp")
+	cy = addInfo(3, g.body, cy, "GCD 圈", function() return gdb().showCD ~= false and "跟随『GCD 圈』开关" or "已关闭" end, "密度", "gcd")
+	y = endGroup(g, cy, y)
 	pg:SetHeight(-y + 4)
 end
 
 local function buildPage4(pg)
 	local y = 0
 	local healer = isHealer()
-	local card, cy = beginCard(pg, y, "驱散（默认关闭）")
+	local g, cy = beginGroup(pg, 4, y, "dispel", "驱散（默认关闭）", true)
 	if not healer then
-		local note = card:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+		local note = g.body:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
 		setSmall(note, 11)
-		note:SetPoint("TOPLEFT", card, "TOPLEFT", 14, cy + 4)
+		note:SetPoint("TOPLEFT", g.body, "TOPLEFT", 14, cy - 2)
 		note:SetWidth(CARD_W - 28)
 		note:SetJustifyH("LEFT")
 		note:SetText("当前专精（" .. tostring(specName()) .. "）不是治疗专精：一键驱散不会插入任何动作。以下设置仍可查看，"
@@ -813,11 +1016,11 @@ local function buildPage4(pg)
 		note:SetTextColor(cv(C.warm))
 		cy = cy - 34
 	end
-	cy = addBool(4, card, cy, "dispelEnabled", "驱散")
-	cy = addInfo(4, card, cy, "目标模式", function() return "治疗=坦克/治疗优先；非治疗=自己>目标>焦点>队员（固定策略）" end, "驱散", "mubiao target")
-	cy = addInfo(4, card, cy, "优先级", function() return "坦克 > 治疗/自己 > 目标 > 焦点 > 其他队员（同档按队伍顺序，GUID 去重）" end, "驱散", "youxianji priority")
-	cy = addInfo(4, card, cy, "战斗中行为", function() return "战斗中切换开关：脱战后由 Dispel.Sync 生效；驱散动作本身不打破推荐节流" end, "驱散", "zhandou combat")
-	cy = addInfo(4, card, cy, "本端驱散法术", function()
+	cy = addBool(4, g.body, cy, "dispelEnabled", "驱散")
+	cy = addInfo(4, g.body, cy, "目标模式", function() return "治疗=坦克/治疗优先；非治疗=自己>目标>焦点>队员（固定策略）" end, "驱散", "mubiao target")
+	cy = addInfo(4, g.body, cy, "优先级", function() return "坦克 > 治疗/自己 > 目标 > 焦点 > 其他队员（同档按队伍顺序，GUID 去重）" end, "驱散", "youxianji priority")
+	cy = addInfo(4, g.body, cy, "战斗中行为", function() return "战斗中切换开关：脱战后由 Dispel.Sync 生效；驱散动作本身不打破推荐节流" end, "驱散", "zhandou combat")
+	cy = addInfo(4, g.body, cy, "本端驱散法术", function()
 		local d = HuaGuDuo.Dispel
 		if not (d and d.SpellList) then return "-" end
 		local list = d.SpellList()
@@ -826,30 +1029,36 @@ local function buildPage4(pg)
 		if #names == 0 then return "本专精无可用驱散法术" end
 		return table.concat(names, " / ")
 	end, "驱散", "fashu spell")
-	y = endCard(card, cy, y)
-	card, cy = beginCard(pg, y, "治疗阈值（即时回灌 APL）")
+	y = endGroup(g, cy, y)
+	g, cy = beginGroup(pg, 4, y, "heal", "治疗阈值（即时回灌 APL）", false, function()
+		if not healer then return "非治疗专精（不显示阈值滑块）" end
+		return string.format("快速 %d%% · 坦克 %d · 盾 %d%%",
+			math.floor(tonumber(gdb().healThreshold_flash) or 0),
+			math.floor(tonumber(gdb().healThreshold_tank) or 0),
+			math.floor(tonumber(gdb().healThreshold_shield) or 0))
+	end)
 	if healer then
-		cy = addSlider(4, card, cy, "healThreshold_flash", "阈值", 0, 100, 1, function(v) return math.floor(v) .. "%" end)
-		cy = addSlider(4, card, cy, "healThreshold_tank", "阈值", 0, 100000, 1000, function(v) return tostring(math.floor(v)) end)
+		cy = addSlider(4, g.body, cy, "healThreshold_flash", "阈值", 0, 100, 1, function(v) return math.floor(v) .. "%" end)
+		cy = addSlider(4, g.body, cy, "healThreshold_tank", "阈值", 0, 100000, 1000, function(v) return tostring(math.floor(v)) end)
 		local key = specKey()
 		if key == "PRIEST:DISCIPLINE" then
-			cy = addSlider(4, card, cy, "healThreshold_penance", "阈值", 0, 100, 1, function(v) return math.floor(v) .. "%" end)
-			cy = addSlider(4, card, cy, "healThreshold_shield", "阈值", 0, 100, 1, function(v) return math.floor(v) .. "%" end)
+			cy = addSlider(4, g.body, cy, "healThreshold_penance", "阈值", 0, 100, 1, function(v) return math.floor(v) .. "%" end)
+			cy = addSlider(4, g.body, cy, "healThreshold_shield", "阈值", 0, 100, 1, function(v) return math.floor(v) .. "%" end)
 		end
 		if key == "PRIEST:DISCIPLINE" or key == "PRIEST:HOLY" then
-			cy = addSlider(4, card, cy, "healThreshold_pom", "阈值", 0, 100, 1, function(v) return math.floor(v) .. "%" end)
+			cy = addSlider(4, g.body, cy, "healThreshold_pom", "阈值", 0, 100, 1, function(v) return math.floor(v) .. "%" end)
 		end
-		cy = addAction(4, card, cy, "classicHeal", "阈值", "更多治疗辅助开关（经典面板）", "逐技能自动减伤/回蓝/预铺等开关仍在经典面板治疗页", "zhiliao fuzhu zlfz", 190)
+		cy = addAction(4, g.body, cy, "classicHeal", "阈值", "更多治疗辅助开关（经典面板）", "逐技能自动减伤/回蓝/预铺等开关仍在经典面板治疗页", "zhiliao fuzhu zlfz", 190)
 	else
-		local note = card:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+		local note = g.body:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
 		setSmall(note, 11)
-		note:SetPoint("TOPLEFT", card, "TOPLEFT", 14, cy + 4)
+		note:SetPoint("TOPLEFT", g.body, "TOPLEFT", 14, cy - 2)
 		note:SetWidth(CARD_W - 28)
 		note:SetText("非治疗专精不显示治疗阈值滑块（这些键只被 5 个治疗 APL 消费）。")
 		note:SetTextColor(cv(C.textMid))
 		cy = cy - 26
 	end
-	y = endCard(card, cy, y)
+	y = endGroup(g, cy, y)
 	pg:SetHeight(-y + 4)
 end
 
@@ -868,31 +1077,37 @@ end
 
 local function buildPage5(pg)
 	local y = 0
-	local card, cy = beginCard(pg, y, "性能")
-	cy = addEnum(5, card, cy, "perfTier", "性能")
-	cy = addInfo(5, card, cy, "推荐求值节流", function()
+	--[A: 高级/诊断/调试类默认全部折叠(每组 defaultOpen=false), 需要时点组头或"全部展开"]
+	local g, cy = beginGroup(pg, 5, y, "perf", "性能", false, function()
+		local t = tonumber(gdb().throttleInterval) or 0
+		local label = (ENUM_TXT.perfTier and ENUM_TXT.perfTier[gdb().perfTier]) or tostring(gdb().perfTier or "full")
+		return string.format("%s · %.0f ms", label, t * 1000)
+	end)
+	cy = addEnum(5, g.body, cy, "perfTier", "性能")
+	cy = addInfo(5, g.body, cy, "推荐求值节流", function()
 		local t = tonumber(gdb().throttleInterval) or 0
 		return string.format("%.0f ms（0=每帧）", t * 1000)
 	end, "性能", "jieliu throttle")
-	cy = addBool(5, card, cy, "useDirectDispatch", "性能")
-	y = endCard(card, cy, y)
-	card, cy = beginCard(pg, y, "诊断")
-	cy = addBool(5, card, cy, "debugPower", "诊断")
-	cy = addBool(5, card, cy, "debugMT", "诊断")
-	cy = addAction(5, card, cy, "diag", "诊断", "专精诊断输出到聊天框", "与 /hgd diag 同一条命令，只读", "zhenduan diag zd", 130)
-	cy = addAction(5, card, cy, "hudstats", "诊断", "HUD 调度统计", "密度/场景/刷新/活跃模块/Frame/错误（/hgd hudstats）", "hud tongji", 130)
-	cy = addInfo(5, card, cy, "迁移状态", cfgVersionText, "诊断", "qianyi migrate")
-	cy = addInfo(5, card, cy, "版本", versionText, "诊断", "banben version")
-	y = endCard(card, cy, y)
-	card, cy = beginCard(pg, y, "恢复与兼容")
-	cy = addInfo(5, card, cy, "恢复范围", function()
+	cy = addBool(5, g.body, cy, "useDirectDispatch", "性能")
+	y = endGroup(g, cy, y)
+	g, cy = beginGroup(pg, 5, y, "diag", "诊断", false)
+	cy = addBool(5, g.body, cy, "debugPower", "诊断")
+	cy = addBool(5, g.body, cy, "debugMT", "诊断")
+	cy = addAction(5, g.body, cy, "diag", "诊断", "专精诊断输出到聊天框", "与 /hgd diag 同一条命令，只读", "zhenduan diag zd", 130)
+	cy = addAction(5, g.body, cy, "hudstats", "诊断", "HUD 调度统计", "密度/场景/刷新/活跃模块/Frame/错误（/hgd hudstats）", "hud tongji", 130)
+	cy = addAction(5, g.body, cy, "vehicle", "诊断", "载具诊断", "当前是否在载具/命中哪条 API/档位/载具循环状态（/hgd vehicle）", "zaiju vehicle zd", 130)
+	cy = addInfo(5, g.body, cy, "迁移状态", cfgVersionText, "诊断", "qianyi migrate")
+	cy = addInfo(5, g.body, cy, "版本", versionText, "诊断", "banben version")
+	y = endGroup(g, cy, y)
+	g, cy = beginGroup(pg, 5, y, "reset", "恢复与兼容", false)
+	cy = addInfo(5, g.body, cy, "恢复范围", function()
 		return string.format("新面板：全部可见设置 %d 键 + 置顶；经典面板：%d 键（口径不同）",
 			#newResetKeys(), classicResetCount())
 	end, "恢复", "huifufanwei scope reset")
-	cy = addActionButton(5, card, cy, "重置本页", "只重置『高级与诊断』这一页的注册表键，不动其它页", function()
+	cy = addActionButton(5, g.body, cy, "重置本页", "只重置『高级与诊断』这一页的注册表键，不动其它页", function()
 		S6.resetPage(5)
 	end, 130)
-	cy = addActionButton(5, card, cy, "恢复全部默认",
+	cy = addActionButton(5, g.body, cy, "恢复全部默认",
 		string.format("二次确认后重置全部可见设置（%d 键）并恢复默认置顶；经典面板的恢复默认只重置 %d 个用户设置键，两者口径不同",
 			#newResetKeys(), classicResetCount()), function()
 			local n = #newResetKeys()
@@ -905,19 +1120,21 @@ local function buildPage5(pg)
 				ok = "确认恢复", onOK = function() S6.resetAll() end,
 			})
 		end, 150)
-	cy = addAction(5, card, cy, "classic", "恢复与兼容", "经典设置入口（旧面板保留一版）", "旧四页签面板：APL 选择/爆发策略/治疗逐技能开关/键位捕捉都在那里", "jingdian classic jd", 150)
-	y = endCard(card, cy, y)
-	card, cy = beginCard(pg, y, "关于")
-	local about = card:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+	cy = addAction(5, g.body, cy, "classic", "恢复与兼容", "经典设置入口（旧面板保留一版）", "旧四页签面板：APL 选择/爆发策略/治疗逐技能开关/键位捕捉都在那里", "jingdian classic jd", 150)
+	y = endGroup(g, cy, y)
+	g, cy = beginGroup(pg, 5, y, "about", "关于", false, function()
+		return "花咕朵输出助手 " .. versionText()
+	end)
+	local about = g.body:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
 	setSmall(about, 11)
-	about:SetPoint("TOPLEFT", card, "TOPLEFT", 14, cy + 4)
+	about:SetPoint("TOPLEFT", g.body, "TOPLEFT", 14, cy - 2)
 	about:SetWidth(CARD_W - 28)
 	about:SetJustifyH("LEFT")
 	about:SetWordWrap(true)
 	about:SetText("花咕朵输出助手 " .. versionText() .. " · 只推荐、不代打。")
 	about:SetTextColor(cv(C.textMid))
 	cy = cy - 44
-	y = endCard(card, cy, y)
+	y = endGroup(g, cy, y)
 	pg:SetHeight(-y + 4)
 end
 
@@ -1009,12 +1226,14 @@ end
 
 local function buildPage1(pg)
 	local y = 0
-	local card, cy = beginCard(pg, y, "置顶项（默认 8 个高频项）")
+	local g, cy = beginGroup(pg, 1, y, "pins", "置顶项（默认 8 个高频项）", true, function()
+		return string.format("共 %d 项置顶", #pins())
+	end)
 	local p = pins()
 	if #p == 0 then
-		local empty = card:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+		local empty = g.body:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
 		setSmall(empty, 11)
-		empty:SetPoint("TOPLEFT", card, "TOPLEFT", 14, cy + 2)
+		empty:SetPoint("TOPLEFT", g.body, "TOPLEFT", 14, cy + 2)
 		empty:SetWidth(CARD_W - 28)
 		empty:SetWordWrap(true)
 		empty:SetText("还没有置顶项。点『添加置顶』从全部设置里挑，或点『恢复默认置顶』找回 8 个默认高频项。")
@@ -1023,20 +1242,20 @@ local function buildPage1(pg)
 	end
 	for i, entry in ipairs(p) do
 		if (entry.kind == "key" and KM[entry.id]) or (entry.kind == "action" and ACTIONS[entry.id]) then
-			cy = buildPinRow(card, cy, entry, i)
+			cy = buildPinRow(g.body, cy, entry, i)
 		end
 	end
 	cy = cy - 4
-	local mgr = makeButton(card, editMode and "完成管理" or "管理置顶（上移/下移/移除）", 210, 22)
-	mgr:SetPoint("TOPLEFT", card, "TOPLEFT", 12, cy)
+	local mgr = makeButton(g.body, editMode and "完成管理" or "管理置顶（上移/下移/移除）", 210, 22)
+	mgr:SetPoint("TOPLEFT", g.body, "TOPLEFT", 12, cy)
 	mgr:SetScript("OnClick", function()
 		editMode = not editMode
 		S6.rebuild(1)
 	end)
-	local add = makeButton(card, "添加置顶", 90, 22)
+	local add = makeButton(g.body, "添加置顶", 90, 22)
 	add:SetPoint("LEFT", mgr, "RIGHT", 8, 0)
 	add:SetScript("OnClick", function() S6.openCatalog() end)
-	local dft = makeButton(card, "恢复默认置顶", 110, 22)
+	local dft = makeButton(g.body, "恢复默认置顶", 110, 22)
 	dft:SetPoint("LEFT", add, "RIGHT", 8, 0)
 	dft:SetScript("OnClick", function()
 		gdb().ui = gdb().ui or {}
@@ -1045,17 +1264,17 @@ local function buildPage1(pg)
 		S6.rebuild(1)
 	end)
 	cy = cy - 32
-	y = endCard(card, cy, y)
-	card, cy = beginCard(pg, y, "当前状态")
-	cy = addInfo(1, card, cy, "专精", specName, "状态", "zhuangtai spec zt")
-	cy = addInfo(1, card, cy, "APL 方案", aplName, "状态", "apl")
-	cy = addInfo(1, card, cy, "插件启用", function() return gdb().enabled ~= false and "开" or "关" end, "状态", "qiyong enable")
-	cy = addInfo(1, card, cy, "一键驱散", function()
+	y = endGroup(g, cy, y)
+	g, cy = beginGroup(pg, 1, y, "status", "当前状态", false)
+	cy = addInfo(1, g.body, cy, "专精", specName, "状态", "zhuangtai spec zt")
+	cy = addInfo(1, g.body, cy, "APL 方案", aplName, "状态", "apl")
+	cy = addInfo(1, g.body, cy, "插件启用", function() return gdb().enabled ~= false and "开" or "关" end, "状态", "qiyong enable")
+	cy = addInfo(1, g.body, cy, "一键驱散", function()
 		local on = gdb().dispelEnabled == true
 		if not isHealer() then return (on and "开" or "关") .. "（非治疗专精不生效）" end
 		return on and "开" or "关"
 	end, "状态", "qusan dispel")
-	y = endCard(card, cy, y)
+	y = endGroup(g, cy, y)
 	pg:SetHeight(-y + 4)
 end
 
@@ -1193,7 +1412,7 @@ function S6.renderResults()
 				S6.addPin(e.add.kind, e.add.id)
 				S6.openCatalog()
 			else
-				S6.jump(e.page, e.key)
+				S6.jump(e.page, e.key, e.gid)
 			end
 		end)
 		resultsBox.rows[#resultsBox.rows + 1] = b
@@ -1203,8 +1422,19 @@ function S6.renderResults()
 	resultsBox:Show()
 end
 
-function S6.jump(page, key)
-	if not root then S6.open(page) else switchPage(page or 1) end
+--[A: 跳转 = 切页 → 展开目标组 → 高亮目标行.
+-- 组是折叠的, 只切页会让"命中却看不见"; 所以命中时强制展开并把展开态写进存档
+-- (用户下次打开仍停在这个组, 符合"手动展开过就记住"的直觉), 然后重建页面再高亮]
+function S6.jump(page, key, gid)
+	page = tonumber(page) or 1
+	if not root then S6.open(page) else switchPage(page) end
+	local targetGid = gid or (key and GROUP_OF[key]) or nil
+	if targetGid then
+		if not groupOpen(page, targetGid) then
+			groupStore()[groupId(page, targetGid)] = true
+			if root then S6.rebuild(page) end
+		end
+	end
 	if key and ROWS[key] then
 		if highlightKey and ROWS[highlightKey] and ROWS[highlightKey].hl then ROWS[highlightKey].hl:Hide() end
 		highlightKey = key
@@ -1233,6 +1463,256 @@ function S6.openCatalog()
 	resultSel = 1
 	S6.renderResults()
 	if searchBox then searchBox:SetText("") end
+end
+
+-- ============================================================
+-- §7b 折叠分组 API（page → group → control 的对外审计/操作口）
+-- ============================================================
+--[默认态由 beginGroup 的 defaultOpen 决定; 这里的"全部展开/收起"只写显式值,
+-- 因此它永远不是默认状态(新角色/恢复默认后仍是"每页只展开 1 组")]
+local function groupStat(page)
+	local gp = GROUPS[page]
+	local ids, openIds = {}, {}
+	if not gp then return 0, 0, ids, openIds end
+	for i = 1, #gp.order do
+		local gid = gp.order[i]
+		ids[i] = gid
+		if groupOpen(page, gid) then openIds[#openIds + 1] = gid end
+	end
+	return #gp.order, #openIds, ids, openIds
+end
+
+function S6.groups(page)
+	page = tonumber(page) or curPage
+	if root and not GROUPS[page] then ensurePage(page) end
+	local total, open, ids, openIds = groupStat(page)
+	return { page = page, total = total, open = open, ids = ids, openIds = openIds }
+end
+
+function S6.groupOpen(page, gid)
+	return groupOpen(tonumber(page) or curPage, gid)
+end
+
+--[折叠头那一行摘要的只读取数(冒烟断言"折叠头必须有摘要"用; 与面板显示同一函数)]
+function S6.groupSummaryText(page, gid)
+	local info = groupInfo(tonumber(page) or curPage, gid)
+	if not info then return nil end
+	return groupSummary(info)
+end
+
+function S6.setGroup(page, gid, open)
+	page = tonumber(page) or curPage
+	if not groupInfo(page, gid) then return false end
+	groupStore()[groupId(page, gid)] = open and true or false
+	if root then S6.rebuild(page) end
+	return true
+end
+
+local function setAllGroups(page, open)
+	page = tonumber(page) or curPage
+	if root and not GROUPS[page] then ensurePage(page) end
+	local gp = GROUPS[page]
+	if not gp then return 0 end
+	for i = 1, #gp.order do groupStore()[groupId(page, gp.order[i])] = open and true or false end
+	if root then S6.rebuild(page) end
+	return #gp.order
+end
+
+function S6.expandAll(page) return setAllGroups(page, true) end
+function S6.collapseAll(page) return setAllGroups(page, false) end
+
+--[恢复默认折叠: 清掉本页(或全部)的显式展开态, 回到"每页只展开最高频那组"]
+function S6.resetGroups(page)
+	page = tonumber(page)
+	local g = groupStore()
+	if page then
+		local gp = GROUPS[page]
+		for i = 1, #(gp and gp.order or {}) do g[groupId(page, gp.order[i])] = nil end
+	else
+		for k in pairs(g) do g[k] = nil end
+	end
+	if root then S6.rebuild(page or curPage) end
+	return true
+end
+
+-- ============================================================
+-- §7c 载具循环槽（导入/查看导出/清除；全部走 APLImporter 既有链路）
+-- ============================================================
+--[模板刻意只放注释与骨架, 不含任何技能 ID: 仓库没有可离线验证的奥杜尔载具技能数据,
+-- 硬编码猜测会推出放不出来的技能. 用户需按自己客户端的载具技能自行填写]
+local VEHICLE_TEMPLATE = table.concat({
+	"-- 载具循环模板（空骨架，请按本端载具技能自行填写；插件不内置任何载具技能 ID）",
+	"-- return 一个表: Callback() 返回「下一技能的法术ID」, ActionList 为 { {id, spell|macro, 载荷, 图标} }",
+	"-- 示例(取消注释后把 12345 换成你自己客户端载具技能的法术ID/名称):",
+	"-- local actions = {",
+	"--   { 12345, \"spell\", \"载具技能名\", \"Interface\\\\Icons\\\\INV_Misc_QuestionMark\" },",
+	"-- }",
+	"-- return { Name = \"我的载具循环\", ActionList = actions,",
+	"--   Callback = function() return 12345 end }",
+}, "\n")
+
+local vdlg
+local function buildVehicleDialog()
+	vdlg = CreateFrame("Frame", "HuaGuDuoSettings6VehicleAPL", UIParent)
+	vdlg:SetFrameStrata("FULLSCREEN_DIALOG")
+	vdlg:SetSize(520, 400)
+	vdlg:EnableMouse(true)
+	vdlg:SetPoint("CENTER", UIParent, "CENTER", 0, 0)
+	panelBg(vdlg)
+	vdlg.title = vdlg:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+	setSmall(vdlg.title, 14)
+	vdlg.title:SetPoint("TOPLEFT", vdlg, "TOPLEFT", 16, -14)
+	vdlg.title:SetTextColor(cv(C.textAccent))
+	vdlg.hint = vdlg:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+	setSmall(vdlg.hint, 11)
+	vdlg.hint:SetPoint("TOPLEFT", vdlg, "TOPLEFT", 16, -38)
+	vdlg.hint:SetWidth(488)
+	vdlg.hint:SetJustifyH("LEFT")
+	vdlg.hint:SetWordWrap(true)
+	vdlg.hint:SetTextColor(cv(C.textMid))
+	local nl = vdlg:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+	setSmall(nl, 11)
+	nl:SetPoint("TOPLEFT", vdlg, "TOPLEFT", 16, -78)
+	nl:SetText("名称")
+	nl:SetTextColor(cv(C.textMid))
+	vdlg.name = CreateFrame("EditBox", nil, vdlg)
+	vdlg.name:SetPoint("TOPLEFT", vdlg, "TOPLEFT", 56, -76)
+	vdlg.name:SetSize(160, 20)
+	vdlg.name:SetAutoFocus(false)
+	vdlg.name:SetMaxLetters(40)
+	vdlg.name:SetFontObject("ChatFontNormal")
+	vdlg.name:SetTextInsets(6, 6, 0, 0)
+	local il = vdlg:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+	setSmall(il, 11)
+	il:SetPoint("TOPLEFT", vdlg, "TOPLEFT", 232, -78)
+	il:SetText("ID")
+	il:SetTextColor(cv(C.textMid))
+	vdlg.id = CreateFrame("EditBox", nil, vdlg)
+	vdlg.id:SetPoint("TOPLEFT", vdlg, "TOPLEFT", 258, -76)
+	vdlg.id:SetSize(200, 20)
+	vdlg.id:SetAutoFocus(false)
+	vdlg.id:SetMaxLetters(40)
+	vdlg.id:SetFontObject("ChatFontNormal")
+	vdlg.id:SetTextInsets(6, 6, 0, 0)
+	local scroll = CreateFrame("ScrollFrame", nil, vdlg)
+	scroll:SetPoint("TOPLEFT", vdlg, "TOPLEFT", 16, -104)
+	scroll:SetSize(488, 236)
+	local sbg = scroll:CreateTexture(nil, "BACKGROUND")
+	sbg:SetAllPoints(scroll)
+	sbg:SetTexture(1, 1, 1, 0.08)
+	local edit = CreateFrame("EditBox", nil, scroll)
+	edit:SetWidth(488)
+	edit:SetAutoFocus(false)
+	edit:SetMultiLine(true)
+	edit:SetMaxLetters(0)
+	edit:SetFontObject("ChatFontNormal")
+	edit:SetTextInsets(6, 6, 4, 4)
+	edit:SetJustifyH("LEFT")
+	edit:SetJustifyV("TOP")
+	edit:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
+	scroll:SetScrollChild(edit)
+	scroll:SetScript("OnMouseWheel", function(self, delta)
+		local cur = self:GetVerticalScroll()
+		local max = self:GetVerticalScrollRange()
+		self:SetVerticalScroll(math.max(0, math.min(max, cur - delta * 40)))
+	end)
+	vdlg.edit, vdlg.scroll = edit, scroll
+	vdlg.status = vdlg:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+	setSmall(vdlg.status, 11)
+	vdlg.status:SetPoint("BOTTOMLEFT", vdlg, "BOTTOMLEFT", 16, 46)
+	vdlg.status:SetWidth(360)
+	vdlg.status:SetJustifyH("LEFT")
+	vdlg.status:SetTextColor(cv(C.warm))
+	vdlg.ok = makeButton(vdlg, "导入", 88, 24)
+	vdlg.ok:SetPoint("BOTTOMRIGHT", vdlg, "BOTTOMRIGHT", -16, 14)
+	vdlg.cancel = makeButton(vdlg, "关闭", 72, 24)
+	vdlg.cancel:SetPoint("RIGHT", vdlg.ok, "LEFT", -8, 0)
+	vdlg.cancel:SetScript("OnClick", function() vdlg:Hide() end)
+	vdlg.ok:SetScript("OnClick", function()
+		if vdlg._mode ~= "import" then vdlg:Hide() return end
+		local VE = HuaGuDuo.Vehicle
+		if not (VE and VE.importAPL) then vdlg.status:SetText("载具模块未加载") return end
+		local body = edit:GetText() or ""
+		if body == "" then vdlg.status:SetText("正文为空：请粘贴载具 APL 文本") return end
+		local id = (vdlg.id:GetText() or ""):gsub("^%s+", ""):gsub("%s+$", "")
+		if id == "" then id = "vehicle_" .. tostring(math.floor((GetTime() or 0) * 1000) % 1000000) end
+		if not id:match("^[%w_%-]+$") then vdlg.status:SetText("ID 只允许字母/数字/下划线/中划线") return end
+		local name = (vdlg.name:GetText() or ""):gsub("^%s+", ""):gsub("%s+$", "")
+		if name == "" then name = id end
+		local ok, res = VE.importAPL(id, name, body)
+		if ok then
+			vdlg.status:SetText("")
+			vdlg:Hide()
+			print("花咕朵[载具] 载具循环已导入: " .. name .. "（只提示，不代打）")
+			S6.refresh()
+		else
+			vdlg.status:SetText(tostring(res))
+		end
+	end)
+	vdlg:SetScript("OnHide", function()
+		edit:ClearFocus()
+		vdlg.name:ClearFocus()
+		vdlg.id:ClearFocus()
+	end)
+	return vdlg
+end
+
+function S6.openVehicleAPL(mode)
+	local VE = HuaGuDuo.Vehicle
+	if not (VE and VE.importAPL) then
+		print("花咕朵[载具] 载具模块未加载")
+		return nil
+	end
+	if not vdlg then buildVehicleDialog() end
+	mode = (mode == "export") and "export" or "import"
+	vdlg._mode = mode
+	vdlg.status:SetText("")
+	vdlg.scroll:SetVerticalScroll(0)
+	vdlg.edit:ClearFocus()
+	vdlg.name:ClearFocus()
+	vdlg.id:ClearFocus()
+	if mode == "export" then
+		vdlg.title:SetText("查看/导出载具 APL")
+		vdlg.hint:SetText("下面是当前载具循环的原文（可直接全选复制备份）。此处为只读视图：修改不会保存。")
+		local body, id, name = VE.exportAPLBody()
+		vdlg.name:SetText(name and tostring(name) or "--")
+		vdlg.id:SetText(id and tostring(id) or "--")
+		vdlg.edit:SetText(body or "-- 还没有导入载具循环。用「导入载具 APL」粘贴你自己的载具循环；\n-- 插件不内置任何载具技能 ID。")
+		vdlg.ok:Hide()
+	else
+		vdlg.title:SetText("导入载具 APL")
+		vdlg.hint:SetText("与专精 APL 同一条导入链路（沙箱编译 + 存档持久化）。载具循环只做提示，不代打；"
+			.. "插件不内置载具技能 ID，下面的模板只是空骨架。")
+		vdlg.name:SetText("")
+		vdlg.id:SetText("")
+		vdlg.edit:SetText(VEHICLE_TEMPLATE)
+		vdlg.ok.text:SetText("导入")
+		vdlg.ok:Show()
+	end
+	vdlg:Show()
+	return vdlg
+end
+
+function S6.deleteVehicleAPL()
+	local VE = HuaGuDuo.Vehicle
+	if not (VE and VE.deleteAPL) then
+		print("花咕朵[载具] 载具模块未加载")
+		return false
+	end
+	local list = VE.profiles()
+	if #list == 0 then
+		print("花咕朵[载具] 当前没有载具循环可清除")
+		return false
+	end
+	local id = list[#list].id
+	local ok, res = VE.deleteAPL(id)
+	if ok then
+		print("花咕朵[载具] 已清除载具循环: " .. tostring(id) .. "（载具内不再推荐，也不会回落本职循环）")
+	else
+		print("花咕朵[载具] 清除失败: " .. tostring(res))
+	end
+	S6.refresh()
+	return ok
 end
 
 -- ============================================================
@@ -1509,10 +1989,26 @@ local function refreshList(list)
 	end
 end
 
+--[A: 组头摘要随设置值/开关数变化; 只刷当前页存活组的文案(页销毁后 info 不在表里)]
+local function refreshGroupSummaries()
+	for page, gp in pairs(GROUPS) do
+		if pageFrames[page] then
+			for _, gid in ipairs(gp.order) do
+				local info = gp.byId[gid]
+				if info and info.sum then
+					local ok, s = pcall(groupSummary, info)
+					if ok and type(s) == "string" then info.sum:SetText(s) end
+				end
+			end
+		end
+	end
+end
+
 function S6.refresh()
 	for _, list in pairs(ROWS) do refreshList(list) end
 	refreshList(INFO)
 	refreshList(PIN_ROWS)
+	refreshGroupSummaries()
 	if tipFrame then tipFrame:Hide() end
 end
 
@@ -1553,6 +2049,8 @@ destroyPage = function(page)
 	end
 	SEARCH = keep
 	SEARCH_BY_PAGE[page] = nil
+	--[A: 组登记也随页销毁; 展开状态在 db.ui.groups 里, 重建时按同一 id 还原(顺序由页面构建器给出)]
+	GROUPS[page] = nil
 	addStaticPage(page)
 end
 
@@ -1676,7 +2174,7 @@ local function buildRoot()
 		if key == "ENTER" then
 			if #lastResults > 0 then
 				local e = lastResults[resultSel] or lastResults[1]
-				S6.jump(e.page, e.key)
+				S6.jump(e.page, e.key, e.gid)
 				self:ClearFocus()
 			end
 		elseif key == "DOWN" then
@@ -1689,6 +2187,15 @@ local function buildRoot()
 			S6.close()
 		end
 	end)
+	--[A: 全部展开/收起 = 手动动作(不是默认态). 作用范围是"当前页", 因为页内容各自独立;
+	-- 放在搜索框右侧, 不占页内空间, 也不影响滚动区高度]
+	local expandBtn = makeButton(root, "全部展开", 72, 20)
+	expandBtn:SetPoint("TOPLEFT", root, "TOPLEFT", NAV_W + PAD + 314, -14)
+	expandBtn:SetScript("OnClick", function() S6.expandAll(curPage) end)
+	local collapseBtn = makeButton(root, "全部收起", 72, 20)
+	collapseBtn:SetPoint("LEFT", expandBtn, "RIGHT", 6, 0)
+	collapseBtn:SetScript("OnClick", function() S6.collapseAll(curPage) end)
+	root.expandBtn, root.collapseBtn = expandBtn, collapseBtn
 	-- 搜索结果浮层
 	resultsBox = CreateFrame("Frame", nil, root)
 	resultsBox:SetFrameStrata("DIALOG")
@@ -1827,6 +2334,13 @@ function S6.state()
 	local rowCount = 0
 	for _, list in pairs(ROWS) do rowCount = rowCount + #list end
 	rowCount = rowCount + #INFO
+	--[A: 组状态只读审计口(冒烟断言"每页默认只展开 1 组/高级页全折叠/控件总数不变"用)]
+	local gt, go, gids, goids = groupStat(curPage)
+	local groupTotals, groupOpens = {}, {}
+	for i = 1, 5 do
+		local t, o = groupStat(i)
+		groupTotals[i], groupOpens[i] = t, o
+	end
 	return {
 		shown = root ~= nil and root:IsShown(),
 		page = curPage,
@@ -1845,6 +2359,9 @@ function S6.state()
 		destroyed = destroyed,
 		legacyMap = LEGACY_TO_NEW,
 		classicEntry = true,
+		groups = { page = curPage, total = gt, open = go, ids = gids, openIds = goids },
+		groupTotals = groupTotals,
+		groupOpens = groupOpens,
 	}
 end
 

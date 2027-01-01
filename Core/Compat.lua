@@ -37,7 +37,9 @@ HuaGuDuo.Compat = Compat
 --          SpellInfo 缓存行为不变(名字/图标/射程/ID)
 -- v4 (M6): 新增 DispelSpells/DispelMatrix(四端驱散法术矩阵) 与 UnitVisible(近似视线);
 --          只增函数, 既有接口口径不变
-Compat.VERSION = 4
+-- v5 (M7 载具战): 新增 VehicleSupport/InVehicle(载具检测三级级联); 只增函数,
+--          既有接口口径不变(业务只读"在不在载具里", 不关心用的是哪条 API)
+Compat.VERSION = 5
 
 -- ============================================================
 -- §0 原始 API 快照
@@ -72,6 +74,9 @@ local rawGetActiveTalentGroup = GetActiveTalentGroup
 local rawGetNumTalentGroups = GetNumTalentGroups
 local rawGetNumTalentTabs = GetNumTalentTabs
 local rawGetTalentTabInfo = GetTalentTabInfo
+local rawUnitHasVehicleUI = UnitHasVehicleUI
+local rawUnitInVehicle = UnitInVehicle
+local rawUnitUsingVehicle = UnitUsingVehicle
 local rawCombatLogGetCurrentEventInfo = CombatLogGetCurrentEventInfo
 
 -- ============================================================
@@ -169,6 +174,9 @@ local Caps = {
 	CLEUPayload = CombatLogGetCurrentEventInfo ~= nil,
 	NativeAuraTuple = UnitAura ~= nil or UnitBuff ~= nil or UnitDebuff ~= nil,
 	TalentTabs = GetNumTalentTabs ~= nil and GetTalentTabInfo ~= nil,
+	--[M7 载具: 三条载具判定 API 任一条存在即算"本端能检测载具".
+	-- 经典旧世/燃烧远征的内核没有载具系统, 该位为 false → Core/Vehicle 整模块不激活(不报错、不注册事件)]
+	VehicleAPI = UnitHasVehicleUI ~= nil or UnitInVehicle ~= nil or UnitUsingVehicle ~= nil,
 }
 Compat.Caps = Caps
 
@@ -828,6 +836,39 @@ function Compat.TalentTabInfo(tab, group)
 	local ok, specID, name, desc, icon, points = pcall(rawGetTalentTabInfo, tab, false, false, group)
 	if ok and name then return specID, name, desc, icon, points end
 	return nil
+end
+
+-- ============================================================
+-- §6b 载具（M7 载具战）
+-- 只回答一个问题: 玩家此刻是不是"在载具里(或驾驶载具)"。
+-- 三条 API 按"信号强弱"级联, 任一命中即 true; 全缺或全 false 均为 false:
+--   UnitHasVehicleUI —— 载具界面是否顶掉了玩家动作条(最强信号, 3.3.5+);
+--   UnitInVehicle    —— 单位是否坐在载具里(部分内核只有这条);
+--   UnitUsingVehicle —— 是否正在操控载具(少数内核的补充口径).
+-- 为什么放这里: 三条 API 的存在性属客户端差异, 业务层(Core/Vehicle.lua)只读结论,
+-- 再根据结论决定暂停/继续, 不自己判"哪个版本有没有哪个函数".
+-- ============================================================
+function Compat.VehicleSupport()
+	return Caps.VehicleAPI == true
+end
+
+-- 返回 inVehicle(boolean), via(string|nil 命中的 API 名, 供 /hgd vehicle 诊断)
+function Compat.InVehicle(unit)
+	unit = unit or "player"
+	if not Caps.VehicleAPI then return false, nil end
+	if rawUnitHasVehicleUI then
+		local ok, v = pcall(rawUnitHasVehicleUI, unit)
+		if ok and v then return true, "UnitHasVehicleUI" end
+	end
+	if rawUnitInVehicle then
+		local ok, v = pcall(rawUnitInVehicle, unit)
+		if ok and v then return true, "UnitInVehicle" end
+	end
+	if rawUnitUsingVehicle then
+		local ok, v = pcall(rawUnitUsingVehicle, unit)
+		if ok and v then return true, "UnitUsingVehicle" end
+	end
+	return false, nil
 end
 
 -- ============================================================

@@ -47,6 +47,12 @@ if not setfenv then
 end
 if not getglobal then getglobal = function(n) return _G[n] end end
 if not setglobal then setglobal = function(n, v) _G[n] = v end end
+--[M7 载具: §14 要真跑 APL 导入链路(buildFromBody 用 loadstring), 与 apl_import_test 同一垫片]
+if not loadstring then
+	loadstring = function(src, name)
+		return load(src, name or "chunk", "t", _G)
+	end
+end
 
 --[客户端(5.1)在 _G 上直接暴露这些 string/table/math 别名, 标准 5.4 没有;
 -- 缺了它们 LibStub / 内嵌库会直接报 "attempt to call a nil value (global 'strmatch')"]
@@ -332,6 +338,8 @@ function T.setup()
 
 	UnitExists = function(u) return u == "player" or u == "target" end
 	UnitIsDead = function() return false end
+	--[M7 载具: Executor.clickGate 在"有推荐位置"时会查死亡/鬼魂, 桩补齐(§14 要真调 clickGate)
+	UnitIsGhost = function() return false end
 	--[P3-04: /hgd data 的诊断路径会经治疗核心调用这两个 API; 缺桩会让命令静默失败.
 	-- 委托 _G.UnitIsDead: 既支持本用例后续"目标死亡"覆写, 又保证常规路径返回 false]
 	UnitIsDeadOrGhost = function(u)
@@ -464,6 +472,10 @@ function T.setup()
 	RegisterStateDriver = function() end
 	UnregisterStateDriver = function() end
 	UnitFactionGroup = function() return "Horde", "部落" end
+	--[M7 载具桩: 两个 API 都按 _G.__vehicleIn 翻转, 便于 §14 模拟进出载具;
+	-- 同时让 Compat 的 caps.VehicleAPI 为 true(否则模块按"本端无载具"整块不激活)]
+	UnitHasVehicleUI = function() return _G.__vehicleIn == true end
+	UnitInVehicle = function() return _G.__vehicleIn == true end
 	UnitAttackSpeed = function() return 2.0 end
 	UnitArmor = function() return 5000 end
 	UnitStat = function() return 1000 end
@@ -607,6 +619,8 @@ for name, fn in pairs(SlashCmdList or {}) do
 		seen[fn] = true
 		slashFn = slashFn or fn
 		for _, sub in ipairs({ "", "diag", "status", "test", "cd", "hudstats", "perf", "cast", "dispel", "data",
+			--[M7 载具战: 状态打印与三档切换必须不报错]
+			"vehicle", "vehicle autoOff",
 			--[2026-12-31 语音下线: 已删子命令必须落到 else 的用法提示, 不得报错]
 			"voice", "voice status", "voice list", "voice test", "voice stop", "tts", "tts status" }) do
 			local okc, e = pcall(fn, sub)
@@ -2594,7 +2608,7 @@ if S12 and SET11 and ui11 then
 
 	-- 12.15 P3-03: 两个面板重置范围口径可见且差异明确(不改经典行为)
 	local scope12 = S12.resetScope()
-	ok(scope12.count == 35 and scope12.classicCount == 26 and scope12.pins == true,
+	ok(scope12.count == 36 and scope12.classicCount == 27 and scope12.pins == true,
 		string.format("12.15: 重置范围 新面板 %d 键+置顶 / 经典 %d 键",
 			scope12.count, scope12.classicCount))
 	local cset12 = {}
@@ -2613,7 +2627,7 @@ if S12 and SET11 and ui11 then
 	ok(S12.state().pins == 8, "12.15: 重置范围文案不影响置顶默认值")
 	--[12.15b: 四处口径说明缺任意一处都必须失败(源码级扫描, 删除说明即报警)]
 	local scopeSites = {
-		{ id = "高级页信息行", file = "UI/Settings6.lua", needle = 'addInfo(5, card, cy, "恢复范围"' },
+		{ id = "高级页信息行", file = "UI/Settings6.lua", needle = 'addInfo(5, g.body, cy, "恢复范围"' },
 		{ id = "按钮 tooltip", file = "UI/Settings6.lua", needle = "二次确认后重置全部可见设置" },
 		{ id = "二次确认框", file = "UI/Settings6.lua", needle = "经典面板的“恢复默认设置”只重置" },
 		{ id = "经典 tooltip", file = "UI/UI.lua", needle = "两个面板口径不同" },
@@ -2642,8 +2656,89 @@ if S12 and SET11 and ui11 then
 			string.format("12.16: UI/UI.lua 维持 CRLF(%d 行, 裸 LF %d)", crlf, lf - crlf))
 	end
 
-	-- ============================================================
-	-- 13 版本隔离 A04: 设置项 flavor/caps 门控
+	-- 12.17 feat/ui-vehicle A: 设置面板 page→group→control 折叠分级
+	--   要求: 5 页不变; 默认每页只展开 1 组、高级/诊断页 0 组; 折叠不丢控件;
+	--         搜索命中自动展开所在页+组并高亮; 全部展开/收起可用但不是默认态; 重置/导出口径不变.
+	do
+		local ui17 = _G.HuaGuDuo.UI
+		ui17.showPage(1)
+		local st17a = S12.state()
+		ok(st17a.pages == 5, "12.17a: 仍是 5 页（分级只在页内收拢，不新开页）")
+
+		-- 默认折叠口径: 每页 1 组(1..4 页), 高级与诊断页(5) 全折叠
+		local defOpen, defTotal, defBad = {}, {}, {}
+		for p = 1, 5 do
+			local g = S12.groups(p)
+			defOpen[p], defTotal[p] = g.open, g.total
+			if g.total < 2 then defBad[#defBad + 1] = "第" .. p .. "页只有 " .. g.total .. " 组" end
+			local want = (p == 5) and 0 or 1
+			if g.open ~= want then
+				defBad[#defBad + 1] = string.format("第%d页默认展开 %d 组(应 %d)", p, g.open, want)
+			end
+		end
+		ok(#defBad == 0, "12.17b: 默认只展开每页最高频 1 组、高级页全折叠"
+			.. (#defBad > 0 and ("；" .. table.concat(defBad, "，")) or ""))
+
+		-- 负向对照: 同一断言必须能抓住"默认全展开"
+		local allExpanded = true
+		for p = 1, 5 do
+			if defOpen[p] ~= defTotal[p] then allExpanded = false end
+		end
+		ok(not allExpanded, "12.17c 负向对照: 『默认全展开』在现状态下不成立"
+			.. "（否则 12.17b 的断言就是恒真装饰）")
+
+		-- 控件总数不丢: 全折叠 vs 全展开 行数一致(折叠只是 Hide, 不销毁)
+		ui17.showPage(2)
+		S12.collapseAll(2)
+		local rowsCollapsed = S12.state().rows
+		S12.expandAll(2)
+		local rowsExpanded = S12.state().rows
+		ok(rowsCollapsed == rowsExpanded and rowsCollapsed > 0,
+			string.format("12.17d: 折叠不丢控件（全折叠 %d 行 / 全展开 %d 行）",
+				rowsCollapsed, rowsExpanded))
+
+		-- 全部展开/收起 生效, 且不是默认态
+		local gAfterExpand = S12.groups(2)
+		ok(gAfterExpand.open == gAfterExpand.total and gAfterExpand.total > 1,
+			"12.17e: 『全部展开』把本页所有组展开")
+		S12.collapseAll(2)
+		local gAfterCollapse = S12.groups(2)
+		ok(gAfterCollapse.open == 0, "12.17f: 『全部收起』把本页所有组折叠")
+		S12.resetGroups(2)
+		local gAfterReset = S12.groups(2)
+		ok(gAfterReset.open == 1, "12.17g: 清掉手动展开态后回到默认(本页 1 组)")
+
+		-- 搜索命中: 自动展开所在页+组并高亮(挑一个默认折叠组里的键)
+		local target17, targetGid17 = "perfTier", "perf"
+		ok(S12.groupOpen(5, targetGid17) == false, "12.17h: 高级页『性能』组默认是折叠的")
+		S12.setGroup(5, targetGid17, false)
+		S12.jump(5, target17, targetGid17)
+		local st17b = S12.state()
+		ok(st17b.page == 5 and st17b.highlight == target17, "12.17i: 搜索/置顶跳转命中后高亮目标行")
+		ok(S12.groupOpen(5, targetGid17) == true, "12.17j: 命中时自动展开所在组（不会『命中却看不见』）")
+
+		-- 折叠头摘要: 组名 + 一行摘要(开启项数或关键值)
+		local sum17 = S12.groupSummaryText(5, "perf")
+		ok(type(sum17) == "string" and #sum17 > 0
+			and (sum17:find("已开启") ~= nil or sum17:find("%d") ~= nil),
+			"12.17k: 折叠头有一行摘要（" .. tostring(sum17) .. "）")
+
+		-- 旧控件/旧键/旧口径照旧
+		local se17 = SET11.keys
+		local has17 = {}
+		for _, e in ipairs(se17) do has17[e.key] = true end
+		ok(has17.vehicleMode == true, "12.17l: 新增 vehicleMode 已进注册表(参与导出/恢复默认)")
+		ok(S12.pageOf("vehicleMode") == 2, "12.17m: vehicleMode 落在「循环与推荐」页")
+		ok(ui17.CONFIG_VERSION == 30, "12.17n: CONFIG_VERSION 未变（仍为 30，分级只加 UI 偏好键）")
+		-- 导出/导入不受分级影响: 仍是一串可回灌的设置串, 且含新键
+		local s17 = ui17.settingsExportString and ui17.settingsExportString() or ""
+		ok(type(s17) == "string" and s17:sub(1, 4) == "ver=" and s17:find("vehicleMode=", 1, true) ~= nil,
+			"12.17o: 设置串导出格式不变且含 vehicleMode（" .. #s17 .. " 字节）")
+		S12.resetGroups(nil)
+		ui17.showPage(1)
+	end
+
+
 	--   要求: 两套面板都按 Compat.Flavor 置灰并写明"本端不适用"原因;
 	--         支持端的默认值与行为不变(只改呈现, 不写存档)。
 	-- ============================================================
@@ -2883,6 +2978,221 @@ if S12 and SET11 and ui11 then
 		else
 			ok(false, "13.8: 无法构造负向对照(缺 Compat.DispelMatrix 或矩阵只有本端有表)")
 		end
+	end
+end
+
+-- ============================================================
+-- 14 载具战（feat/ui-vehicle B）离线桩
+--   要求: 进入/退出可重入; autoOff 无推荐无 HUD 且有一条提示; keep 正常;
+--         custom 无载具 APL 时明确"未配置"且不回落本职; 导入载具 APL 后能出推荐;
+--         进出战斗/重复进出无报错; 至少一组负向对照(证明断言能抓住"没暂停").
+-- ============================================================
+do
+	local V14 = _G.HuaGuDuo.Vehicle
+	local HM14 = _G.HuaGuDuo.HudManager
+	local EX14 = _G.HuaGuDuo.Executor
+	local ui14 = _G.HuaGuDuo.UI
+	local C14 = _G.HuaGuDuo.Compat
+
+	if not (V14 and V14.state) then
+		ok(false, "14.0: 载具模块未加载(HuaGuDuo.Vehicle 缺失)")
+	else
+		ok(C14.VehicleSupport() == true and C14.Caps.VehicleAPI == true,
+			"14.0: 兼容层识别到载具 API(UnitHasVehicleUI/UnitInVehicle)")
+		local vin14, via14 = C14.InVehicle("player")
+		ok(vin14 == false and via14 == nil, "14.0b: 地面状态 InVehicle=false")
+
+		-- 让推荐/HUD 处于"开"的正常态, 后面才能区分"暂停"与"本来就没显示"
+		local db14 = _G.HuaGuDuoDB
+		db14.enabled, db14.showIcon, db14.hideHud = true, true, false
+		EX14._vehiclePaused = nil
+		-- 探针: 桩里能否驱动真实求值(能则"无推荐"断言是真实求值结论; 不能则退化为闸门契约断言)
+		local evalAlive = false
+		do
+			db14.vehicleMode = "keep"
+			V14.sync("probe")
+			EX14.lastSpellID, EX14.lastMacro = nil, nil
+			if EX14.forceRecommend then pcall(EX14.forceRecommend, true) end
+			evalAlive = EX14.getLastSpell() ~= nil
+			ok(true, "14.0c: 真实求值探针=" .. tostring(evalAlive)
+				.. (evalAlive and "（后面按真实求值断言）" or "（桩未建起安全池，按闸门契约断言并如实标注）"))
+		end
+
+		-- 14.1 autoOff(默认): 进载具 → 休眠
+		db14.vehicleMode = "autoOff"
+		V14.sync("t_settle")
+		_G.__vehicleIn = true
+		fireEvent("UNIT_ENTERED_VEHICLE", "player")
+		local s14 = V14.state()
+		ok(s14.inVehicle == true and s14.mode == "autoOff" and s14.paused == true,
+			"14.1: autoOff 进载具即休眠")
+		ok(EX14._vehiclePaused == true, "14.1b: 休眠标记已置(Executor 每帧读它, 不重建受保护帧)")
+		ui14.refreshNow()
+		ok(HM14.hudShown() == false, "14.1c: HUD 已隐藏")
+		ok(V14.text() ~= nil and V14.text():find("载具战：插件已暂停", 1, true) ~= nil,
+			"14.1d: 有轻量提示『载具战：插件已暂停』")
+		ok(EX14.clickGate(1) == "S20_载具暂停", "14.1e: 推荐按键被吞(不响应, 不代打)")
+		if evalAlive then
+			EX14.lastSpellID, EX14.lastMacro = 133, nil
+			pcall(EX14.forceRecommend, true)
+			ok(EX14.getLastSpell() == nil, "14.1f: 休眠期间真实求值被闸门清空(无推荐)")
+		else
+			ok(EX14.getLastSpell() == nil,
+				"14.1f: 休眠期间无推荐(闸门契约: _vehiclePaused 命中即清载荷)")
+			--[桩里安全池建不起来(ready=false), 不能驱动真实求值; 补一条静态顺序断言:
+			-- 闸门必须在 APL 求值之前, 且中间就清了推荐载荷, 否则真机上会"暂停了还在算"]
+			local fhEx14 = io.open(here .. "/Core/Executor.lua", "rb")
+			local srcEx14 = fhEx14 and fhEx14:read("*a") or ""
+			if fhEx14 then fhEx14:close() end
+			local fs14 = srcEx14:find("updateRecommend = function", 1, true)
+			local gi14 = fs14 and srcEx14:find("if Executor._vehiclePaused then", fs14, true)
+			local ci14 = gi14 and srcEx14:find("callAPLWithBurstPolicy(APL", gi14, true)
+			local clear14 = gi14 and srcEx14:find("Executor.lastSpellID = nil", gi14, true)
+			ok(gi14 ~= nil and ci14 ~= nil and gi14 < ci14
+				and clear14 ~= nil and clear14 < ci14,
+				"14.1g: 闸门在 APL 求值之前且先清推荐载荷(静态顺序断言)")
+		end
+
+		-- 14.2 出载具 → 恢复; 原来关着的不能被打开
+		_G.__vehicleIn = false
+		fireEvent("UNIT_EXITED_VEHICLE", "player")
+		local s14b = V14.state()
+		ok(s14b.inVehicle == false and s14b.paused == false and EX14._vehiclePaused == false,
+			"14.2: 出载具即恢复(标记清除, 无 /reload)")
+		ui14.refreshNow()
+		ok(HM14.hudShown() == true, "14.2b: HUD 恢复显示")
+		ok(V14.text() == nil, "14.2c: 载具提示自动消失")
+		ok(db14.enabled == true, "14.2d: 出载具不改用户开关(原来开的仍是开)")
+		db14.enabled = false
+		_G.__vehicleIn = true
+		fireEvent("UNIT_ENTERED_VEHICLE", "player")
+		_G.__vehicleIn = false
+		fireEvent("UNIT_EXITED_VEHICLE", "player")
+		ok(db14.enabled == false and EX14._vehiclePaused == false,
+			"14.2e: 原来关着的插件出载具后仍是关(休眠不写存档, 不会被「顺手打开」)")
+		db14.enabled = true
+
+		-- 14.3 重复进出/进出战斗: 幂等且无报错
+		local before14 = V14.state()
+		local err14 = nil
+		for i = 1, 3 do
+			_G.InCombatLockdown = function() return true end
+			_G.__vehicleIn = true
+			local okc, e = pcall(fireEvent, "UNIT_ENTERED_VEHICLE", "player")
+			if not okc then err14 = e end
+			_G.__vehicleIn = false
+			okc, e = pcall(fireEvent, "UNIT_EXITED_VEHICLE", "player")
+			if not okc then err14 = e end
+			_G.InCombatLockdown = function() return false end
+		end
+		local after14 = V14.state()
+		ok(err14 == nil, "14.3: 重复进出载具(含战斗中)无报错" .. (err14 and ("：" .. tostring(err14)) or ""))
+		ok(after14.enters == before14.enters + 3 and after14.exits == before14.exits + 3,
+			string.format("14.3b: 进出次数线性累加(%d→%d / %d→%d)",
+				before14.enters, after14.enters, before14.exits, after14.exits))
+		ok(after14.changes == before14.changes + 6,
+			string.format("14.3c: 每次进出各触发一次状态变化(幂等, 无重复刷新; changes %d→%d)",
+				before14.changes, after14.changes))
+
+		-- 负向对照(检测口径): 把兼容层的载具判定短路成 false, 同一 autoOff 断言必须不成立;
+		-- 恢复后必须重新成立 —— 证明上面的休眠断言真的挂在"检测到载具"上, 不是恒真.
+		do
+			_G.__vehicleIn = true
+			fireEvent("UNIT_ENTERED_VEHICLE", "player")
+			local origInV = C14.InVehicle
+			C14.InVehicle = function() return false, nil end
+			V14.sync("neg_detect")
+			local negPaused = V14.state().paused
+			C14.InVehicle = origInV
+			V14.sync("neg_restore")
+			local backPaused = V14.state().paused
+			ok(negPaused == false and backPaused == true,
+				"14.2f 负向对照: 检测失效时 autoOff 不暂停(证明休眠断言依赖真实检测)")
+			_G.__vehicleIn = false
+			fireEvent("UNIT_EXITED_VEHICLE", "player")
+		end
+
+		-- 14.4 keep 档: 保持本职循环(不暂停, 按键照常)
+		db14.vehicleMode = "keep"
+		V14.sync("t_keep")
+		_G.__vehicleIn = true
+		fireEvent("UNIT_ENTERED_VEHICLE", "player")
+		local s14c = V14.state()
+		ok(s14c.paused == false and EX14._vehiclePaused == false,
+			"14.4: keep 档进载具不休眠(保持本职循环)")
+		ui14.refreshNow()
+		ok(HM14.hudShown() == true, "14.4b: keep 档 HUD 照常显示")
+		ok(V14.text() == nil, "14.4c: keep 档不弹载具提示")
+		ok(EX14.clickGate(1) ~= "S20_载具暂停", "14.4d: keep 档不吞推荐按键")
+		if evalAlive then
+			EX14.lastSpellID, EX14.lastMacro = nil, nil
+			pcall(EX14.forceRecommend, true)
+			ok(EX14.getLastSpell() ~= nil, "14.4e: keep 档仍出本职推荐(可求值)")
+		else
+			ok(true, "14.4e: keep 档真实推荐求值未实测（桩未建起安全池，见 14.0c）")
+		end
+
+		-- 负向对照: 同一条"休眠"判别式在 keep 档必须不成立
+		ok(not (V14.state().paused == true and HM14.hudShown() == false
+				and EX14.clickGate(1) == "S20_载具暂停"),
+			"14.4f 负向对照: keep 档下『暂停+HUD 隐藏+吞键』不成立（否则 14.1 的断言无区分度）")
+
+		-- 14.5 custom 档: 没有载具 APL → 明确"未配置", 不回落本职 APL
+		db14.vehicleMode = "custom"
+		local specAPL14 = _G.HuaGuDuo.APL
+		V14.sync("t_custom_empty")
+		local s14d = V14.state()
+		ok(s14d.paused == true, "14.5: custom 档也休眠(推荐改由载具循环槽给)")
+		ok(s14d.aplConfigured == false, "14.5b: 载具循环标记为未配置")
+		ok(V14.recommend() == nil, "14.5c: 未配置时不出任何载具推荐")
+		ok(V14.text() ~= nil and V14.text():find("未配置", 1, true) ~= nil,
+			"14.5d: 提示明确写『未配置』（" .. tostring(V14.text()) .. "）")
+		ok(_G.HuaGuDuo.APL == specAPL14 and _G.HuaGuDuo.APL.key ~= V14.APL_KEY,
+			"14.5e: 本职 APL 未被顶替(载具槽是独立键, 不回落本职循环)")
+		ok(EX14.clickGate(1) == "S20_载具暂停", "14.5f: custom 只提示不代打, 推荐按键仍被吞")
+
+		-- 14.6 导入载具 APL → 能出推荐
+		local body14 = table.concat({
+			"return {",
+			"  Name = '桩-载具循环',",
+			"  ActionList = { { 133, 'spell', '火球术', 'Interface\\\\Icons\\\\Spell_Fire_FlameBolt' } },",
+			"  Callback = function() return 133 end,",
+			"}",
+		}, "\n")
+		local okImp14, resImp14 = V14.importAPL("vstub", "桩-载具循环", body14)
+		ok(okImp14 == true, "14.6: 载具 APL 导入成功(走既有 importAndPersist 链路)"
+			.. (okImp14 and "" or ("：" .. tostring(resImp14))))
+		local s14e = V14.state()
+		ok(s14e.aplConfigured == true, "14.6b: 导入后载具循环标记为已配置")
+		local rec14 = V14.recommend()
+		ok(rec14 ~= nil and rec14.id == 133 and rec14.name ~= nil,
+			"14.6c: 导入后能出载具推荐(" .. tostring(rec14 and (rec14.name .. "/" .. tostring(rec14.id)) or "nil") .. ")")
+		ok(V14.text() ~= nil and V14.text():find("载具循环：", 1, true) ~= nil,
+			"14.6d: 提示显示载具循环推荐（" .. tostring(V14.text()) .. "）")
+		ok(_G.HuaGuDuo.APL == specAPL14, "14.6e: 导入载具 APL 不切换本职 APL")
+		ok(EX14._vehiclePaused == true, "14.6f: 导入后仍不代打(安全按钮/载荷未被改写)")
+		-- 载具内手动切档
+		V14.setMode("autoOff", true)
+		ok(V14.state().mode == "autoOff" and V14.state().paused == true,
+			"14.7: 载具内可手动切档(autoOff)")
+		V14.setMode("keep", true)
+		ok(V14.state().mode == "keep" and V14.state().paused == false
+			and HM14.hudShown() == true, "14.7b: 载具内切到 keep 立即生效(不施法不选目标)")
+		V14.setMode("custom", true)
+		ok(V14.state().mode == "custom" and V14.state().paused == true,
+			"14.7c: 切回 custom 立即休眠")
+		-- 清除载具循环 → 回到未配置, 且仍不回落本职
+		local okDel14 = V14.deleteAPL("vstub")
+		ok(okDel14 == true and V14.hasAPL() == false,
+			"14.8: 清除载具循环后回到未配置")
+		ok(V14.recommend() == nil and _G.HuaGuDuo.APL == specAPL14,
+			"14.8b: 清除后既不推荐载具技能, 也不回落本职 APL")
+		_G.__vehicleIn = false
+		fireEvent("UNIT_EXITED_VEHICLE", "player")
+		db14.vehicleMode = "autoOff"
+		V14.sync("t_end")
+		ok(V14.state().paused == false and EX14._vehiclePaused == false,
+			"14.9: 收尾回地面且非休眠")
 	end
 end
 
