@@ -243,6 +243,11 @@ scene.hpPct = nil
 end
 HudData.clearDynamic = clearDynamic
 
+--[2027-01-02 P0: 能力探测结果缓存(见下方 HudData.capabilities)。
+-- 缓存要在事件帧之前声明, 因为事件处理里会失效它; SPELLS_CHANGED/进入世界时失效,
+-- 原因是 Engine/Compat 等模块可能比 HudData 后装载, 缓存若跨装载期会把"还没装载"记成"不可用"]
+local capsRef
+
 -- ============================================================
 -- 事件: 战斗/目标/队伍/进出世界/生死. 目标与队伍走一次性延时帧(去抖), 其余即时提交
 -- ============================================================
@@ -275,7 +280,13 @@ events:RegisterEvent("PLAYER_ENTERING_WORLD")
 events:RegisterEvent("GROUP_ROSTER_UPDATE")
 events:RegisterEvent("PLAYER_DEAD")
 events:RegisterEvent("PLAYER_ALIVE")
+events:RegisterEvent("SPELLS_CHANGED")
 events:SetScript("OnEvent", function(_, event)
+if event == "SPELLS_CHANGED" then
+--[只清能力缓存, 不采样: 学新技能/换 rank 不改变场景, 没必要走一次场景提交]
+capsRef = nil
+return
+end
 if event == "PLAYER_TARGET_CHANGED" then
 pendingTarget = true
 armDebounce()
@@ -287,6 +298,8 @@ return
 end
 --[战斗状态/进出世界/生死必须即时反映(渐隐、角标、目标依赖信息都靠它切换)]
 if event == "PLAYER_REGEN_ENABLED" or event == "PLAYER_ENTERING_WORLD" then
+--[进入世界时模块已全部装载, 能力缓存作废重探一次(避免把装载前的 nil 记成不可用)]
+capsRef = nil
 clearDynamic()
 end
 HudData.sample(false)
@@ -321,11 +334,14 @@ end
 return rec
 end
 
---[能力探测: /hgd hudstats 与 docs/design/m6-hud-spec-gap.md 都用这一份结论, 不写猜的]
+--[能力探测: /hgd hudstats 与 docs/design/m6-hud-spec-gap.md 都用这一份结论, 不写猜的.
+-- 2027-01-02 P0: 补队伍/生命/角色三类能力(组队规模与单位血量是 HUD 后续队伍/资源展示的前置),
+-- 并把结果缓存到 capsRef —— 同一份结论反复探测没有意义, SPELLS_CHANGED/进入世界时失效]
 function HudData.capabilities()
+if capsRef then return capsRef end
 local Engine = HuaGuDuo.Engine
 local function hasFn(t, k) return type(t) == "table" and type(t[k]) == "function" end
-return {
+capsRef = {
 InCombatLockdown = type(InCombatLockdown) == "function",
 UnitAffectingCombat = type(UnitAffectingCombat) == "function",
 UnitExists = type(UnitExists) == "function",
@@ -334,6 +350,13 @@ UnitGUID = type(UnitGUID) == "function",
 UnitIsDeadOrGhost = type(UnitIsDeadOrGhost) == "function",
 GetNumGroupMembers = type(GetNumGroupMembers) == "function",
 GetNumPartyMembers = type(GetNumPartyMembers) == "function",
+--[队伍/角色: 团队规模与角色判定(治疗/坦克)能否读到]
+IsInRaid = type(IsInRaid) == "function",
+UnitGroupRolesAssigned = type(UnitGroupRolesAssigned) == "function",
+--[生命/能量: 单位血量与能量读取口]
+UnitHealth = type(UnitHealth) == "function",
+UnitHealthMax = type(UnitHealthMax) == "function",
+UnitPower = type(UnitPower) == "function",
 GetUnitSpeed = type(GetUnitSpeed) == "function",
 engineAOECount = hasFn(Engine, "getAOECount"),
 engineIsMoving = hasFn(Engine, "isMoving"),
@@ -341,6 +364,7 @@ engineTargetHpPct = hasFn(Engine, "targetHpPct"),
 engineInEncounter = hasFn(Engine, "inEncounter"),
 compat = Compat ~= nil,
 }
+return capsRef
 end
 
 --[测试口: 复位快照(冒烟在用例之间回到干净初态)]
