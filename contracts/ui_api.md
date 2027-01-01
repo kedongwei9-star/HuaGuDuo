@@ -674,3 +674,138 @@ UI 主图标刷新(同拍或下一拍)
   由用户确认后把 `hud.band` 的 `s3` 改回 `true`（一行数据改动，断言 18.4b/18.4c 需同步）。
 - **S1↔S2 的"突出"只到显隐为止**：S2 只让目标/光环行出现，不改面板尺寸、不加装饰（§18.3d 锁住"不放大整体"）。
   若实机希望更强的视觉差异（例如目标行加粗/换色），需要用户确认后再加，本轮不加装饰性内容。
+
+---
+
+## 14. 版本化配置档（Adaptive HUD P3，2027-01-02）
+
+> 本节是 P3 的对外口径：**配置档长什么样、怎么校验、什么时候落盘、模块开关谁生效**。
+> 实现落在 `Core/HudProfile.lua`（解析/校验/映射/预览/应用）、`UI/Settings6.lua`（HUD 页追加行）、
+> `UI/UI.lua`（键注册 + `/hgd profile`）、`UI/HudManager.lua`（开关门）。
+> 断言在 `tools/ui_smoke.lua §19`（四端全绿），负向注入点见 §14.8。
+
+### 14.1 profile 结构与扁平 `db.*` 的映射
+
+```lua
+profile = {
+  version  = 1,                       -- 配置档格式版本（HudProfile.VERSION，独立于 CONFIG_VERSION）
+  density  = "minimal",               -- → db.hudDensity
+  adaptive = true,                    -- → db.hudAutoAdapt
+  global = {
+    roleLayout = "classic",           -- → db.hudRoleLayout
+    scale      = 1,                   -- → db.scale
+    sideScale  = 0.75,                -- → db.hudSideScale
+    alpha      = 1,                   -- → db.hudAlpha
+    modules    = { ["hud.aura"] = false },  -- → db.hudModules["*"]（只存关闭项）
+  },
+  roles = { ["DRUID:FERAL"] = "tank" },     -- → db.hudRoleOverride
+  specs = { ["MAGE:FIRE"] = { modules = { ["hud.cast"] = false } } },  -- → db.hudModules["MAGE:FIRE"]
+}
+```
+
+| profile 字段 | 扁平存档键 | 类型 | 校验来源 |
+| --- | --- | --- | --- |
+| `version` | 不落扁平键（写入 `db.hudProfile.version` 版本戳） | num | `HudProfile.VERSION`（严格相等） |
+| `density` | `db.hudDensity` | enum | `UI.SETTINGS.keys` 的 `hudDensity.enum` |
+| `adaptive` | `db.hudAutoAdapt` | bool | —（只认 `true`/`false`） |
+| `global.roleLayout` | `db.hudRoleLayout` | enum | 注册表 `hudRoleLayout.enum` |
+| `global.scale` | `db.scale` | num | 注册表 `scale.min/max`（0.5–3.0） |
+| `global.sideScale` | `db.hudSideScale` | num | 注册表 `hudSideScale.min/max`（0.5–1.0） |
+| `global.alpha` | `db.hudAlpha` | num | 注册表 `hudAlpha.min/max`（0.3–1.0） |
+| `global.modules` | `db.hudModules["*"]` | map | `HudProfile.MODULES`（`hud.band/resource/cast/target/aura/party`） |
+| `roles` | `db.hudRoleOverride` | map | 键必须是 `Data/SpecRole` 已声明的专精；值 ∈ `SpecRole.ROLES` |
+| `specs` | `db.hudModules["CLASS:SPEC"]` | map | 同上专精键 + 同一份模块白名单 |
+
+- **双向映射的唯一实现**：`HudProfile.capture(db)`（读存档 → profile）与 `HudProfile.apply(profile, db)`
+  （profile → 扁平键）。别处不得再抄一份字段表（`ui_smoke §19.8` 用 `capture → serialize → parse → apply`
+  往返一致锁死）。
+- **模块开关是"关闭清单"**：只存 `false`，未列出 = 开启；`true` 在落盘时被规范化掉（不堆冗余键）。
+  按专精块同样是关闭清单，且**不覆盖全局关闭**（全局关 = 整体关），避免两个方向互相翻。
+- **`db.hudProfile` 是版本戳不是真源**：`{ version, scheme="HGDP1", appliedAt, fields }`，
+  只做审计与"最近一次应用"展示；扁平 `db.*` 永远是唯一真源。
+
+### 14.2 串格式（纯文本，不执行 Lua）
+
+`HudProfile.serialize(profile)` 输出单行 k=v，首 token 固定为格式头：
+
+```
+HGDP1 ver=1 density=minimal adaptive=true roleLayout=classic scale=1 sideScale=0.75 alpha=1 modules.clear=1 roles.clear=1 specs.clear=1
+```
+
+- 键字符集 `[%w_:%.%-]`；模块/专精块用点号路径：`modules.<id>`、`roles.<CLASS:SPEC>`、
+  `specs.<CLASS:SPEC>.modules.<id>`；`modules.clear` / `roles.clear` / `specs.clear` 表示"这份快照里该块为空"
+  （保证"清空"也能往返）。
+- **全文件不出现 `loadstring`/`loadfile`/`load`/`dofile`**，串只做 `gmatch`/`match` 解析；
+  含 Lua 片段（如 `evil=os.exit(9)`）只会被当作未知字段忽略，不会被执行（`§19.4`）。
+- 无 `HGDP1` 头的串直接拒绝（`reason="format"`）；长度上限 `HudProfile.MAX_LEN=4096`。
+
+### 14.3 校验与拒绝口径
+
+| 情形 | 行为 | 报告字段 |
+| --- | --- | --- |
+| `ver` ≠ `HudProfile.VERSION`（含缺失） | **整份拒绝**，一个字段都不写，版本戳也不动 | `reason="version"` |
+| 未知字段 / 未知模块 id / 未声明专精键 | 忽略，不报错、不落盘 | `ignored[]` |
+| 数值超界 | **限幅**到注册表 `min/max` | `clamped[]` |
+| 非法枚举 / 非法角色值 | 该字段不落盘（保留原值），其余字段照常 | `rejected[]` |
+| bool 非 `true/false` | 该字段拒绝 | `rejected[]` |
+
+- `ui_smoke §19.1` 断言"版本不符后原配置逐键不变（含 `db.hudProfile`）"；
+  `§19.3` 断言限幅；`§19.3d` 断言非法枚举不落盘；`§19.2` 断言未知字段忽略且合法字段仍生效。
+- 版本策略是**严格相等**：不做"旧版猜着读"的迁移；将来升级要么加转换函数，要么提升 `HudProfile.VERSION`
+  并在 `apply` 里显式分支（届时同步本节与 §19）。
+
+### 14.4 预览 / 应用 / 取消
+
+| 入口 | 语义 | 是否写 db |
+| --- | --- | --- |
+| `HudProfile.preview(str[, db])` | 解析 + 校验 + 与当前存档比对，返回 `{ ok, reason, profile, changes, ignored, rejected, clamped }` | **否** |
+| `HudProfile.stage(str[, db])` | 预览并暂存（命令两步式的第一步） | **否** |
+| `HudProfile.pending()` / `cancel()` | 查/清暂存（取消 = 不落盘） | 否 |
+| `HudProfile.commit([db])` | 把暂存真正写入 | 是 |
+| `HudProfile.apply(profile[, db])` | 直接应用（版本不符 = `false, reason="version"`） | 版本通过才写 |
+
+- `changes[]` 每项 `{ key, from, to }`（`key` 为扁平存档键名），UI 用它显示"改了什么"。
+- 应用后各入口自行重放运行层：设置面板走 `UI.applyScale/applyHudVisibility/layoutHud` +
+  `HudManager.refresh(true)`；`/hgd profile apply` 同一套出口（不复制第二份生效逻辑）。
+
+### 14.5 模块独立开关（谁生效）
+
+- 查询口：`HudProfile.moduleSwitch(id[, db]) → true/false/nil`、`moduleOn(id[, db]) → bool`。
+  解析顺序：**按专精块 → 全局 `"*"` → `nil`（没登记，按开启）**；专精键来源与 `HudLayout.currentSpecKey` 相同（`APL.key`）。
+- `UI/HudManager.lua` 的 `switchOff(id)` 在 `effectiveCond` 与 `refresh` 的活跃判定里生效，
+  优先级**高于**能力门/状态门（用户显式关闭 = 最高优先级），`stateOf(id)` 会得到 `"off"`。
+- 关闭只影响**显示**：推荐计算、按键、施法、APL 全不受影响（组限额与场景签名不变）。
+- **紧急提示（`hud.temp`）不提供开关**：按验收口径"低血提示常开"，`HudProfile.MODULES` 故意不含它。
+
+### 14.6 设置面板与命令入口
+
+- `UI/Settings6.lua` 的 **HUD 显示页（第 3 页）**、既有「信息密度与场景」分组**末尾追加**：
+  一条"模块开关"汇总信息行 + 6 个模块开关行（`hud.band/resource/cast/target/aura/party`）+
+  「导入配置档」「导出配置档」两个操作行。
+  **不新增分组、不重排 `PAGES`、不改折叠结构**（`§19.10b` 源码级断言）。
+- 导入是**两步对话框**：1/2 粘贴 → 预览（列变更、未知字段条数）；2/2 确认才 `commit`，
+  「取消」走 `showDialog` 的 `onCancel` → `HudProfile.cancel()`，一行都不写。
+- 命令（加在既有 `/hgd` 体系里，不另开命令）：
+  `/hgd profile`（状态）/ `export`（打印串）/ `import <串>`（只预览 + 暂存）/
+  `apply`（应用暂存）/ `cancel`（清暂存）。
+- 注册表新增两个 map 键：`hudModules`、`hudProfile`（`kind="map"`、`group="internal"`、`spage=3`）。
+  非标量**不进平铺设置串**（`/hgd export` 仍只有 `group="setting"` 的标量），
+  但参与新面板"恢复全部默认"（清成空表 = 全部开启 / 版本戳清空）。
+
+### 14.7 约束（P3 仍然成立）
+
+- 不改 `APL/**`、`Core/Engine.lua`、`Core/Executor.lua`、`Libs/**`；**不动 `CONFIG_VERSION`（仍为 30）**。
+- 不新增常驻 `OnUpdate`（本文件不建帧、不注册事件）；默认布局仍是 `classic`。
+- 配置档只写显示配置键，不碰 `Executor` 字段、不施法、不选目标（只推荐不代打）。
+- 新增运行文件 `Core\HudProfile.lua` 同步登记 5 个 TOC（紧跟 `Core\HudData.lua`）。
+
+### 14.8 断言与负向注入点（`tools/ui_smoke.lua §19`）
+
+- 19.0 模块/API 存在；19.1 版本不符整份拒绝且保留原配置（含版本戳）+ 预览阶段就拒绝；
+  19.2 未知字段忽略且合法字段生效；19.3 限幅 / 非法枚举不落盘；19.4 导入串不执行 Lua（含拒绝路径）；
+  19.5 导出键集 == 恢复默认键集 + map 键不进平铺串；19.6 空存档 `applyDefaults` 与注册表默认逐键一致；
+  19.7 预览/暂存/取消都不改 db，只有 `commit` 落盘；19.8 导出→导入往返一致（含按专精模块与职责覆盖）；
+  19.9 版本戳 + 模块开关真的挡住调度层；19.10 面板/命令入口与"未重排 PAGES"。
+- **负向注入**：① `apply` 忽略 `ver` 不匹配 → 19.1/19.1b/19.1c 必须翻红；
+  ② `preview` 顺手写 db → 19.7/19.7b/19.7d/19.7f 必须翻红。两条都已在 2027-01-02 实跑验证
+  （见 `HGD-P3-EVIDENCE.md`）。
