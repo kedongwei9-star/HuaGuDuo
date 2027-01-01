@@ -144,6 +144,22 @@ HudManager.host = function() return host end
 HudManager.hudShown = function() return hudShown end
 HudManager.isSuspended = function() return suspended end
 
+--[2027-01-02 P2-fix(D1): 宿主面板的显隐只有这一个出口(可见性层).
+-- P2 的状态策略只决定"面板里显示哪些内容/模块", 任何状态都不许直接 panel:Hide():
+-- 否则 S0 的施法条/职业资源、S3 的紧急提示、S4 的其余模块会跟着整块消失,
+-- 而且脱战渐隐后悬停也唤不回来(alpha 拉到 1 但父面板仍是 hidden)]
+local function applyHostVisible(vis)
+if not host then return false end
+vis = vis and true or false
+if vis then
+if not host:IsShown() then host:Show() end
+elseif host:IsShown() then
+host:Hide()
+end
+return vis
+end
+HudManager.applyHostVisible = applyHostVisible
+
 --[基础可见性(总开关/技能带/hideHud 三者取与)由 UI.applyHudVisibility 计算后送进来;
 -- 只有变化时才重算, 所以 0.05s 的调用不会造成空转]
 function HudManager.setHudShown(v)
@@ -253,6 +269,8 @@ function HudManager.tempText() return tempLine and tempLine:GetText() or nil end
 function HudManager.tempAlpha() return tempLine and tempLine:GetAlpha() or nil end
 function HudManager.auxText() return auxLine and auxLine:GetText() or nil end
 function HudManager.auxShown() return (auxLine and auxLine:IsShown()) and true or false end
+--[P2-fix(D1) 审计口: 临时提示行本身(判断"父面板可见 + 该行 IsShown"两个条件都成立才算真的看得见)]
+function HudManager.tempRow() return tempLine end
 function HudManager.tempKeys()
 local out = {}
 for i = 1, #tempQueue do out[i] = tempQueue[i].key end
@@ -586,6 +604,9 @@ local auto = autoAdapt()
 local level, code = levelNow()
 updateP0(sc)
 suspended = (not hudShown) or (sc.dead == true)
+--[2027-01-02 P2-fix(D1): 面板显隐先于"签名早退"落到帧上 —— 显隐与场景签名无关
+-- (hideHud/生死/暂停都会变), 漏在早退后面就会"状态对了但面板还是上一拍的显隐"]
+applyHostVisible(not suspended)
 --[2027-01-02 P2: 单位事件只在"HUD 可见 + 未暂停"时注册, 隐藏/死亡即注销(不空转)]
 if type(HudData.setUnitEvents) == "function" then
 HudData.setUnitEvents((not suspended) and hudShown)
@@ -693,14 +714,8 @@ m.shown = false
 stats.applies = stats.applies + 1
 end
 end
---[2027-01-02 P2: 核心信息带的宿主面板在创建时是可见的, 只靠"上一次 Show 的记录"会在
--- 启动即 S0(非战斗) 时留下一个空面板; 这里以"该不该显示"为准补一次幂等 Hide]
-do
-local hostMod = modules["hud.band"]
-if hostMod and not hostMod.shown and host and host:IsShown() then
-safeCall(hostMod, "Hide", hostMod.Hide, ctx)
-end
-end
+--[2027-01-02 P2-fix(D1): 这里原本补了一次"幂等 Hide"来收掉空面板, 实际调用的是 panel:Hide()
+-- (把面板里的常驻项一起藏了). 面板显隐已由上方 applyHostVisible 统一负责, 此处不再动面板]
 HudManager.s4List = s4Seen
 if sc.combat then HudManager.startTicker() else HudManager.stopTicker() end
 return true

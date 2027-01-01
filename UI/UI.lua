@@ -1891,8 +1891,12 @@ priority = 1, category = "recommend", desc = "横向信息带(已释放/当前/�
 displayGroup = "core",
 densities = { "minimal", "standard", "assist" },
 cond = function() return HuaGuDuo.HudManager.hudShown() end,
-Show = function() if not panel:IsShown() then panel:Show() end end,
-Hide = function() if panel:IsShown() then panel:Hide() end end,
+--[2027-01-02 P2-fix(D1): 本模块只管"面板里的推荐内容", 不再管宿主面板的显隐.
+-- 面板显隐的唯一所有者是可见性层(HudManager.setHudShown; hudFade 只改 alpha):
+-- 否则 S0/S3/S4 一旦把 band 判成"不该显示", 会把面板里的施法条/职业资源/紧急提示
+-- 一起 Hide 掉 —— 表现为"名义活跃但看不见", 脱战悬停也唤不回来]
+Show = function() if bandRepaint then bandRepaint() end end,
+Hide = function() if bandHideSlots then bandHideSlots() end end,
 })
 -- 职业资源(符文/连击点, P1): 只在职业确有资源时显示; 连击点依赖有效目标, 无目标不显示
 HM.register("hud.resource", {

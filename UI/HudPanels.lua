@@ -199,6 +199,9 @@ end
 function HudPanels.targetRow() return targetFS end
 --[当前真正显示在行上的文本(冒烟断言"不显示陈旧值"读这个, 而不是现算出来的期望值)]
 function HudPanels.targetText() return targetFS and targetFS:GetText() or nil end
+--[单一所有者出口: 布局层(切回 classic / 摆位)不许自己 SetText/Hide, 统一走这里.]
+-- 立即清空(不走淡出): classic 恢复是"视觉无残留"的硬要求, 悬空的淡出只会留下半透明旧值]
+function HudPanels.hideTargetRow() HudPanels.clearRow(targetFS) end
 
 function HudPanels.ensureAuraLine(panel)
 	panel = panel or (HudManager and type(HudManager.host) == "function" and HudManager.host()) or nil

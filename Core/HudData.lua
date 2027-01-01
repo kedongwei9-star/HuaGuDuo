@@ -25,6 +25,7 @@ P2 新增对外:
   HudData.stateRef / HudData.state()      { level=0..4, label="S0".."S4", code, since, rev }
   scene.targetHpPct / powerPct / auraHits / auraTracked / auraList / targetConnected / combatKnown
   HudData.setUnitEvents(bool) / unitEventsOn() / mergeActive() / mergeTick(dt) / unitStats
+  HudData.unitRegisterMode()            "unit"(RegisterUnitEvent) / "event"(RegisterEvent+过滤)
 ]]
 HuaGuDuo = HuaGuDuo or {}
 local HuaGuDuo = HuaGuDuo
@@ -53,7 +54,7 @@ local MULTI_IN, MULTI_OUT = 3, 2
 --[场景快照: 唯一样本, 调用方只读(HudManager/冒烟都读这张表, 不要写)]
 local scene = {
 combat = false,
-combatKnown = true,     -- P2: 战斗状态是否可判定(两个接口都缺 → false → S4)
+combatKnown = true,     -- P2: 战斗状态是否可判定(都缺 → false → 按非战斗 S0 处理)
 hasTarget = false,      -- UnitExists("target")
 hostileTarget = false,  -- UnitCanAttack("player","target")
 targetDead = false,     -- 目标已死亡/鬼魂
@@ -81,8 +82,8 @@ updatedAt = 0,
 HudData.sceneRef = scene
 
 --[P2 状态档位(S0–S4): 由场景 + 单位快照推导, 是唯一真源(HudManager 只读).
--- S4 在这里表达"场景数据本身不可用"(战斗状态判不出); 单个模块因能力缺失不可用
--- 由 HudManager 的 caps 门单独标记, 两者都写进 /hgd hudstats]
+-- 战斗状态判不出时按"非战斗"口径处理(code=combat-unknown → S0), 不再整体判 S4;
+-- 单个模块因能力缺失不可用由 HudManager 的 caps 门单独标记(S4), 两者都写进 /hgd hudstats]
 local hudState = { level = 0, label = "S0", code = "init", since = 0, updatedAt = 0, rev = 0 }
 HudData.stateRef = hudState
 function HudData.state() return hudState end
@@ -332,8 +333,9 @@ end
 --   2 = 需关注(多目标/目标已死/关键光环) → 突出影响当前决策的资源/光环/目标态
 --   1 = 普通战斗                        → 极简组合(按密度)
 -- 判不出的一律不下结论: 没有 danger/multi/aura 证据就当 1, 不猜"可能需要关注"]
+--[2027-01-02 P2-fix: 战斗状态判不出时按"非战斗"口径处理(验收清单口径), 不再整体判 S4.理由: 读不到战斗标志时把整条 HUD 关掉, 等于"用不可用伪装成确定结论"; 按 S0 处理只是收起推荐/目标依赖, 常驻项仍在, 且每个模块自己的能力门(caps)照旧独立判 S4]
 local function computeLevel()
-if not scene.combatKnown then return 4, "no-combat-api" end
+if not scene.combatKnown then return 0, "combat-unknown" end
 if not scene.combat then return 0, "idle" end
 if scene.dead then return 0, "self-dead" end
 if scene.danger then return 3, "hp" end
@@ -381,6 +383,7 @@ scene.danger = false
 scene.hpPct = nil
 scene.targetHpPct = nil
 scene.targetConnected = nil
+--[追踪光环挂在玩家身上, 脱战后同拍会被 commitUnits 重新扫描; 这里显式清空只是让"这一拍没有新扫描结果"时不会留下旧命中(随后立即被重算覆盖, 不是"清空后一直为 nil")]
 scene.auraHits, scene.auraTracked, scene.auraList = nil, 0, nil
 end
 HudData.clearDynamic = clearDynamic
@@ -398,7 +401,8 @@ local capsRef
 local pendingTarget, pendingGroup, pendingUnit = false, false, false
 local waitT, waitG, waitU = 0, 0, 0
 local unitEventsOn = false
-HudData.unitStats = { events = 0, merged = 0, commits = 0, ignored = 0 }
+--[2027-01-02 P2-fix: 注册路径(mode)也进统计, 便于实机/离线核对"这一端到底走哪条路径"]
+HudData.unitStats = { events = 0, merged = 0, commits = 0, ignored = 0, mode = nil }
 local debounce
 local function armDebounce()
 if pendingTarget then waitT = TARGET_DEBOUNCE end
@@ -438,15 +442,53 @@ events:RegisterEvent("SPELLS_CHANGED")
 --[单位事件的注册/注销: 由调度层在"可见性变化"时调用(HudManager.refresh).
 -- 只在需要时订阅, 隐藏期间一个事件都不收(隐藏不空转)]
 function HudData.unitEventsOn() return unitEventsOn end
+--[2027-01-02 P2-fix: 单位事件的注册路径按"帧对象真的支持哪一条"决定, 不赌 API 存在.
+-- 核实依据:
+--   ① Core/Executor.lua 的 stateEvt 在四端(共享文件, 四个 TOC 都加载)无条件调用
+--      RegisterUnitEvent("UNIT_AURA", "player", "target", "targettarget") —— 四端客户端都提供该接口;
+--   ② 但"客户端有"不等于"当前帧对象/离线桩有", 所以这里 type() 探测 + pcall 实注册,
+--      失败就退回 RegisterEvent + OnEvent 内的单位过滤(语义完全一致, 只多一次字符串比较).
+-- 两条路径的判定只发生一次(mode 缓存), 之后统一走同一条, 不在每次开关时来回切]
+local unitRegMode = nil
+local function registerUnitEvents(mode)
+if mode == "unit" and type(events.RegisterUnitEvent) ~= "function" then return false end
+for i = 1, #UNIT_ORDER do
+local ev = UNIT_ORDER[i]
+if mode == "unit" then
+local ok = pcall(events.RegisterUnitEvent, events, ev, "player", "target")
+--[只信"真的注册上了": 有些环境(离线桩/极旧客户端)方法存在但不落地, 用 IsEventRegistered 复核,
+-- 复核不过即判这条路径不可用, 整组退回 RegisterEvent + 过滤]
+local reg = ok and (type(events.IsEventRegistered) ~= "function"
+or events:IsEventRegistered(ev) == true)
+if not reg then return false end
+else
+events:RegisterEvent(ev)
+end
+end
+return true
+end
+local function unregisterUnitEvents()
+for i = 1, #UNIT_ORDER do
+if type(events.UnregisterEvent) == "function" then events:UnregisterEvent(UNIT_ORDER[i]) end
+end
+end
+function HudData.unitRegisterMode() return unitRegMode or "event" end
 function HudData.setUnitEvents(on)
 on = on and true or false
 if on == unitEventsOn then return false end
 unitEventsOn = on
-for i = 1, #UNIT_ORDER do
-local ev = UNIT_ORDER[i]
-if on then events:RegisterEvent(ev) else events:UnregisterEvent(ev) end
+if not on then
+unregisterUnitEvents()
+pendingUnit, waitU = false, 0
+return true
 end
-if not on then pendingUnit, waitU = false, 0 end
+if not unitRegMode then unitRegMode = "unit" end
+if not registerUnitEvents(unitRegMode) then
+unregisterUnitEvents()
+unitRegMode = "event"
+registerUnitEvents("event")
+end
+HudData.unitStats.mode = unitRegMode
 return true
 end
 

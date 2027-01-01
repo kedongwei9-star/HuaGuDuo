@@ -580,9 +580,13 @@ local function targetText()
 end
 HudLayout.targetText = targetText
 
---[切专精即时重算(auto): 监听 SPELLS_CHANGED / PLAYER_TALENT_UPDATE 两个既有事件,
+--[切专精即时重算(auto): 监听 SPELLS_CHANGED / CHARACTER_POINTS_CHANGED 两个既有事件
+-- (P1 nit: 注释曾写作 PLAYER_TALENT_UPDATE, 与实际订阅的事件名不一致, 已按代码改正;
+--  PLAYER_TALENT_UPDATE 在经典旧世部分客户端不保证存在, 所以不订阅它),
 -- 只在"键真的变了"时重排一次。这是低频事件回调, 不是逐帧回调(无 OnUpdate),
--- 也不碰推荐链路; classic 时直接返回, 连帧都不建(§16.5d 的"classic 不建 Frame"仍成立)]
+-- 也不碰推荐链路; classic 时不建帧(§16.5d 的"classic 不建 Frame"仍成立);
+-- 从 auto 切回 classic 后帧仍存在(不销毁受保护/已注册的帧), 但 handleSpecChanged 在
+-- mode~=auto 时直接返回, 等价于"不订阅任何布局重排", 见 contracts/ui_api.md §12.7)]
 local specWatcher
 local function ensureSpecWatcher()
 	if specWatcher then return specWatcher end
@@ -714,10 +718,10 @@ function HudLayout.restoreClassic()
 			if e.slots[i] then e.slots[i]:Show() end
 		end
 	end
-	if targetRow then
-		targetRow:SetText("")
-		targetRow:Hide()
-	end
+	--[2027-01-02 P2-fix: 目标行的文本/显隐归 UI/HudPanels.lua 单一所有者(模块 hud.target),
+	-- 这里只让它"立即清空", 不再自己 SetText/Hide 两个所有者各写一遍]
+	local HP = HuaGuDuo.HudPanels
+	if HP and type(HP.hideTargetRow) == "function" then HP.hideTargetRow() end
 end
 
 -- ============================================================
@@ -751,11 +755,8 @@ if HD and type(HD.onChange) == "function" then
 			HudLayout.layoutRole()
 			return
 		end
-		--[目标行文案随场景(换目标/生死)更新; 只改文字, 不动其它模块的位置]
-		if targetRow and targetRow:IsShown() then
-			local txt = targetText()
-			if txt then targetRow:SetText(txt) else targetRow:Hide() end
-		end
+		--[2027-01-02 P2-fix: 目标行文案/显隐不再由布局器写(单一所有者 = HudPanels hud.target).
+		-- 场景变化本来就会走 HudManager.refresh → 该模块的 Refresh, 文案在那里更新]
 	end)
 end
 

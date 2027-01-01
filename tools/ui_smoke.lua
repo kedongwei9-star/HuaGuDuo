@@ -4290,6 +4290,13 @@ do
 				"17.9e: classic 下 SPELLS_CHANGED 不改职责、不改布局")
 			APL19.key = savedKey19
 			gdb17.hudRoleLayout = "auto"
+		else
+			--[2027-01-02 P2-fix: 监听帧/Handler 缺失不再"跳过" —— 跳过等于把"切专精即时重算"
+			-- 这条能力悄悄判成通过; 现在缺失就是失败, 让门禁如实变红]
+			ok(false, "17.9b: 监听帧 OnEvent 缺失, 无法验证切专精重算(判失败)")
+			ok(false, "17.9c: 监听帧 OnEvent 缺失, 无法验证队伍列随布局启用(判失败)")
+			ok(false, "17.9d: 监听帧 OnEvent 缺失, 无法验证同键重复触发不重排(判失败)")
+			ok(false, "17.9e: 监听帧 OnEvent 缺失, 无法验证 classic 下不改职责(判失败)")
 		end
 
 		-- 收尾复位(默认仍为 classic)
@@ -4633,6 +4640,14 @@ do
 		ui18.applyHudVisibility()
 		HM18.refresh(true)
 
+		-- 18.13i 注册路径不赌 API: 走的一定是"真的注册上了"的那条(unit 或 event), 且事件确实在
+		local evF13 = HD18.eventFrame
+		local mode13 = HD18.unitRegisterMode and HD18.unitRegisterMode() or "?"
+		ok((mode13 == "unit" or mode13 == "event")
+			and evF13 ~= nil and evF13:IsEventRegistered("UNIT_HEALTH") == true
+			and HD18.unitStats.mode == mode13,
+			"18.13i: 单位事件注册路径(mode=" .. tostring(mode13) .. ")与真实注册状态一致")
+
 		-- 18.14 S4 不得渲染 0 值/编造百分比: 先让它真的显示, 再抽掉能力, 必须立刻清空
 		build({ combat = true, multi = 3 })
 		HP18.fadeTick(1)   -- 先把可能挂着的淡出走完, 让"当前文本"是稳态
@@ -4648,6 +4663,65 @@ do
 			"18.14b: S4 下不出现 0%/编造百分比")
 		HD18.capabilities = real18.caps
 		HM18.refresh(true)
+
+		-- 18.15 D1 回归: 宿主面板显隐归"可见性层(hudFade/setHudShown)", P2 状态只改内容,
+		-- 不得把面板一起 Hide —— 否则 S0 的 cast/resource、S3 的 temp、S4 的其余模块全被藏掉
+		local hp15 = _G.HuaGuDuoPanel
+		build({ combat = true })
+		local bandMod15 = HM18.modules["hud.band"]
+		--[直接打模块出口, 不经过调度层的签名早退: 这才是"D1 根因"的精确断言 ——
+		-- hud.band 的 Hide/Show 一旦碰宿主面板, 面板里的常驻项会被连带藏掉]
+		local hidOK15 = pcall(function() bandMod15.Hide() end)
+		ok(hidOK15 and hp15 ~= nil and hp15:IsShown() == true,
+			"18.15: hud.band.Hide 只清推荐内容, 不得隐藏宿主面板(实际 shown="
+			.. tostring(hp15 and hp15:IsShown()) .. ")")
+		local showOK15 = pcall(function() bandMod15.Show() end)
+		ok(showOK15 and hp15 ~= nil and hp15:IsShown() == true,
+			"18.15b: hud.band.Show 不负责面板显隐(面板仍可见)")
+		build({ combat = false })
+		ok(hp15 ~= nil and hp15:IsShown() == true,
+			"18.15c: S0 结束后宿主面板仍可见(实际 " .. tostring(hp15 and hp15:IsShown()) .. ")")
+
+		-- 18.16 S0×hudFade: 脱战渐隐到 0 后, 悬停必须能唤回(alpha=1 且面板可见);
+		-- hudFade 关闭时同样可见(渐隐只是 alpha, 不接管显隐)
+		local prevFade16 = gdb18.hudFade
+		gdb18.hudFade = true
+		build({ combat = false })
+		if ui18.hudFade and hp15 then
+			ui18.hudFade.setHover(false)
+			ui18.hudFade.tick(1)
+			ui18.hudFade.setHover(true)
+			ui18.hudFade.tick(1)
+			local a16 = hp15:GetAlpha() or 0
+			ok(hp15:IsShown() == true and a16 > 0.99,
+				"18.16: S0 悬停唤回(shows=" .. tostring(hp15:IsShown()) .. " alpha=" .. tostring(a16) .. ")")
+			gdb18.hudFade = false
+			ui18.hudFade.setHover(false)
+			ui18.hudFade.tick(1)
+			ok(hp15:IsShown() == true and (hp15:GetAlpha() or 0) > 0.99,
+				"18.16b: hudFade=off 时 S0 面板仍可见 alpha=1(实际 alpha="
+				.. tostring(hp15:GetAlpha()) .. ")")
+		else
+			ok(false, "18.16: UI.hudFade 审计口缺失, 无法验证 S0 悬停唤回(判失败)")
+		end
+		gdb18.hudFade = prevFade16
+
+		-- 18.17 S3: 唯一活跃的触发模块必须真的看得见(父面板可见 + 该行 IsShown)
+		build({ combat = true, selfHp = 20 })
+		local tempRow17 = HM18.tempRow and HM18.tempRow() or nil
+		ok(isActive("hud.temp") and hp15 ~= nil and hp15:IsShown() == true,
+			"18.17: S3 紧急提示在面板可见的前提下活跃(实际 [" .. activeList() .. "])")
+		ok(tempRow17 ~= nil and tempRow17:IsShown() == true,
+			"18.17b: S3 下临时提示行真的可见(不为空面板; 实际 " .. tostring(tempRow17 and tempRow17:IsShown()) .. ")")
+
+		-- 18.18 S4: 只藏受影响模块, 不全黑(其余模块与宿主面板保持)
+		HD18.capabilities = function() return capsBad end
+		build({ combat = true })
+		ok(hp15 ~= nil and hp15:IsShown() == true, "18.18: S4 下宿主面板仍可见(不全黑)")
+		ok(isActive("hud.band") and isActive("hud.cast"),
+			"18.18b: S4 只藏受影响模块, 推荐/施法条仍在(实际 [" .. activeList() .. "])")
+		HD18.capabilities = real18.caps
+		build({ combat = true })
 
 		--[收尾: 全部桩与存档回到 §18 之前]
 		for id, dens in pairs(muted18) do

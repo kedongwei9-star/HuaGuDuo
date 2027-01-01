@@ -538,6 +538,10 @@ UI 主图标刷新(同拍或下一拍)
 - **切专精即时重算**：`auto` 下只有 `HudLayout` 自己建的一个监听帧（`Ensure` 一次）订阅既有事件
   `SPELLS_CHANGED` / `CHARACTER_POINTS_CHANGED`（四端都存在的事件；注册失败也只是少一个触发口，用 pcall 兜住），键变了才重排一次（同键重复触发直接返回）；
   这是事件回调、**不是逐帧回调**；`classic` 下不建这个帧、不注册任何事件（§16.5d 仍成立）。
+- **auto → classic 的回退口径（P1 nit 补齐）**：从 `auto` 切回 `classic` 时，已经建好的监听帧**不销毁**
+  （销毁/重注册受保护事件只会引入 taint 风险），而是让 `handleSpecChanged` 在 `mode ~= auto` 时直接返回：
+  等价于"不订阅任何布局重排"，`classic` 下的职责/几何/队伍列都不受这些事件影响；再次切回 `auto` 复用同一个帧，
+  不额外增加 Frame 计数。所以"classic 不建帧"只对"从启动就是 classic"成立，运行期回退是"帧在但不响应"。
 - **目标行「无残留」的口径**：切走职责时只清文本并隐藏（`SetText` 空 + `Hide`），**区域本身保留**（一个 FontString），
   不销毁、不重建 —— 准确说法是「视觉无残留、保留一个隐藏区域」，Frame/区域计数不随切职责增长（§17.7）。
 
@@ -554,12 +558,14 @@ UI 主图标刷新(同拍或下一拍)
 
 | 档位 | 触发条件（可靠读数，按优先级） | 显示口径 |
 | --- | --- | --- |
-| **S4** 数据不可用 | 战斗状态判不出（`InCombatLockdown` 与 `UnitAffectingCombat` 都缺），或模块声明的 `caps` 有一项不可用 | 隐藏该模块并标记（`stateOf(id)=="S4"`）；**不显示 0 值，也不保留上一次的值** |
-| **S0** 非战斗 | `combat=false` 或玩家自己死亡 | 隐藏推荐（`hud.band`）与目标依赖（`hud.aux`/`hud.target`/`hud.aura`/`hud.party`），保留常驻项（`hud.cast`/`hud.resource`/`hud.temp`） |
+| **S4** 数据不可用 | 模块声明的 `caps` 有一项不可用（**模块级**判定，不是整条 HUD 级） | 隐藏**该模块**并标记（`stateOf(id)=="S4"`）；**不显示 0 值，也不保留上一次的值**；其余模块与宿主面板保持 |
+| **S0** 非战斗 | `combat=false`、战斗状态判不出（`code=combat-unknown`，按非战斗口径处理）或玩家自己死亡 | 隐藏推荐（`hud.band`）与目标依赖（`hud.aux`/`hud.target`/`hud.aura`/`hud.party`），保留常驻项（`hud.cast`/`hud.resource`/`hud.temp`） |
 | **S1** 普通战斗 | 战斗中且无关注触发 | 极简组合，回到既有的密度/组限额口径 |
 | **S2** 需关注 | 战斗中且（多目标 ≥3 / 目标已死 / 声明过的追踪光环命中） | 只突出影响当前决策的资源/光环/目标态（`hud.target`/`hud.aura` 只在 S2 出现），**不放大整体**（面板尺寸不变） |
 | **S3** 紧急 | 战斗中且自身生命进入危险滞回（<35% 进 / ≥45% 出） | 只突出触发模块：活跃集合 = `{hud.temp}`（P0 紧急提示层） |
 
+- 战斗状态判不出时**按非战斗（S0）处理**（`code=combat-unknown`）：读不到战斗标志就把整条 HUD 判成"数据不可用"
+  等于用不可用冒充结论；S0 只是收起推荐与目标依赖，常驻项仍在，各模块自己的能力门照旧独立判 S4。
 - 状态由 `HudData.computeLevel()` 一处判定，`HudManager` 只读，不自己算；档位变化进 `stateRef.rev`，
   并触发一次 `HudManager.refresh`（`kinds.state`）。
 - 多目标/危险带滞回（`MULTI_IN/OUT=3/2`、`DANGER_IN/OUT=35/45`），避免阈值抖动。
@@ -578,6 +584,12 @@ UI 主图标刷新(同拍或下一拍)
 ["hud.temp"]     = { s0=true,  s1=true,  s2=true,  s3=true, s4=true }  -- 紧急提示层(就是 S3 的触发模块)
 ```
 
+- **面板归属（D1 修复）**：`hud.band` 只表示"信息带里的推荐内容"，**不再负责宿主面板的显隐**；
+  面板显隐的唯一所有者是可见性层（`HudManager.applyHostVisible`，由 `setHudShown`/暂停态/生死驱动），
+  `hudFade` 只改 alpha。任何状态（含 S0/S3/S4）都**不得** `panel:Hide()`：
+  - S0：推荐内容清空、面板仍在 → `hud.cast`/`hud.resource` 真的看得见，脱战渐隐后悬停能唤回（alpha→1）；
+  - S3：`hud.temp` 是面板内 FontString，父面板可见才谈得上"突出触发模块"；
+  - S4：只藏受影响模块，其余模块与面板保持（不再"全黑"）。
 - 注册方可用 `states` 覆盖；表里没有、也没显式声明的模块（例如冒烟里的临时测试模块）**不受状态机影响**，
   旧行为零变化。缺 `s4` 按 `false` 处理。
 - S2 下"决策相关模块"不受总限额挤压（`limit = max(LIMIT[d], 决策模块数)`），保证"突出决策信息"不被挤掉。
@@ -601,13 +613,19 @@ UI 主图标刷新(同拍或下一拍)
 - **只收 `player` / `target`**（团队 25 人的逐成员事件交给治疗队伍列自己的 0.2s 节流，不在这里放大成本）；其它单位只记 `unitStats.ignored`。
 - 合并窗口 **0.15s**（方案 §5.3 要求 0.1–0.2s），复用 P0 的 `debounce` 自停帧（`SetScript("OnUpdate")` 全文件仍只有 1 处），
   窗口内多次事件只提交一次快照：`unitStats.events` 计数、`unitStats.commits` 只 +1。
+- **注册路径（不赌 API）**：先试 `RegisterUnitEvent(ev, "player", "target")`，并用 `IsEventRegistered` **复核真的注册上了**；
+  任一事件注册不上就整组退回 `RegisterEvent` + OnEvent 内单位过滤（语义相同）。当前路径写在 `unitStats.mode`
+  （`"unit"` / `"event"`）与 `HudData.unitRegisterMode()`，`ui_smoke §18.13i` 断言"路径与真实注册状态一致"。
+  客户端侧依据：`Core/Executor.lua` 的 `stateEvt` 在四端共享代码里已无条件调用 `RegisterUnitEvent`（四端都提供该接口），
+  但帧对象/离线桩是否落地必须实测，所以仍保留探测与回退。
 - **注册时机**：`HudManager.refresh` 每拍按可见性调 `HudData.setUnitEvents(可见 且 未暂停)`；
   隐藏/死亡即注销（`unitEventsOn()==false`），审计口 `mergeActive()`。
 - 单位快照字段（全部"取不到 = nil(未知)"，不用 0 冒充）：
   `scene.targetHpPct` / `powerPct` / `targetConnected` / `auraHits` / `auraTracked` / `auraList` / `unitRev`。
 - **换目标 / 脱战归零**：丢目标即清 `targetHpPct`/`targetConnected`/`multi*`；脱战（`PLAYER_REGEN_ENABLED`）
-  再清 `danger`/`moving`/`hpPct`/`targetHpPct`/`targetConnected`/`aura*`。
-  `powerPct` 不清（自身资源读数脱战照样可读，清掉反而会先显示成"未知"）。
+  再清 `danger`/`moving`/`hpPct`/`targetHpPct`/`targetConnected`；`aura*` 与 `powerPct` **同拍重算**
+  （光环挂在玩家身上、资源脱战照常可读）：`clearDynamic` 先清、随后的 `commitUnits` 在同一拍重新扫描并覆盖，
+  所以"脱战后 `auraHits` 为 nil"只发生在**未声明追踪光环或扫描口缺失**时，不是"脱战一律清零"。
 
 ### 13.5 trackedAuras（`Data/SpecRole.lua`）
 
@@ -625,6 +643,8 @@ UI 主图标刷新(同拍或下一拍)
 | `hud.target` | `目标 <名字> <生命%>`（`%` 取自 `scene.targetHpPct`，单一真源） | 有有效目标 + `caps` 齐 + （职责布局要目标行 或 当前 S2） | 状态切换淡出；S4/内容消失立即清空 |
 | `hud.aura` | 声明过的命中光环（带层数，`· ` 分隔） | `auraTracked>0` 且 `#auraList>0` 且 S2 | 同上 |
 
+- **宿主面板**：`hud.target`/`hud.aura` 都是面板内 FontString，面板显隐由可见性层决定（见 13.2 面板归属）；
+  S4 只清本行内容，不动面板。
 - 行元素各 `Ensure` 一次复用（`stats.frames/regions` 不随刷新增长），默认贴信息带下方；
   职责布局要目标行时由 `HudLayout.layoutRole` 调 `HudPanels.placeTarget(spec, env)` 摆位，
   **显隐仍由本文件的模块条件决定**（单一所有者，避免两处各画一行）。
@@ -638,8 +658,12 @@ UI 主图标刷新(同拍或下一拍)
 - 18.8 单模块抛异常只计数、其它模块仍显示；18.9 trackedAuras 未声明不显示；18.10 每条声明都有仓库依据；
 - 18.11 光环命中进 S2 且行有内容；18.12 状态切换不推动槽位；18.13 合并窗口 4 事件 → 1 次提交 + 隐藏即注销；
   18.14 S4 立即清空、不出 0%。
+- 18.15 `hud.band.Hide/Show` 不得改变宿主面板显隐（D1 根因，直接打模块出口）；18.15c S0 结束后面板仍可见；
+  18.16 S0 悬停唤回（alpha→1 且面板可见）+ `hudFade=off` 时同样可见；18.17 S3 的 `hud.temp` 真的可见（父面板 + 行）；
+  18.18 S4 只藏受影响模块、面板不全黑；18.13i 单位事件注册路径与真实注册状态一致。
 - **负向注入**：① 让 S3 放行全部模块 → 18.4b 必须翻红；② 让 `hud.target` 在 `caps` 缺失时保留上一次文本
-  → 18.5e/18.14 必须翻红。两条都已在 2027-01-02 实跑验证（见 `HGD-P2-EVIDENCE.md`）。
+  → 18.5e/18.14 必须翻红；③ 把 `hud.band.Hide` 改回 `panel:Hide()`（D1 原状）→ 18.15 必须翻红。
+  三条都已在 2027-01-02 实跑验证（见 `HGD-P2-EVIDENCE.md`）。
 
 ### 13.8 已知取舍（待实机确认）
 
