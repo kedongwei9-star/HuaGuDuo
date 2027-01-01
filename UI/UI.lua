@@ -1827,10 +1827,21 @@ end
 
 --[2026-12-29 HUD最小化 信息带刷新: 只在推荐序列变化时重建 band 并逐槽写贴图;
 -- 槽位 frame 恒定, 一次调用内把所有槽位改完(不会出现"中心已换、左右还是空"的中间帧)]
+--[R1(D1 修复补漏): 推荐内容能不能画, 由状态层统一回答(HudManager.bandContentAllowed).
+-- updateDisplay 每 0.05s 都会走 bandApply, 若不问状态, S0 刚清掉的槽位会被"按 Executor
+-- 当前推荐重绘"重新填满(实测 50ms 后回填成 [0.54,1.00,0.54]), S3 也会和低血提示并列.
+-- 这里只做一个只读查询, 不缓存、不改任何状态, 开销是一次表查找]
 local function bandApply()
 --[面板不可见时一律清空槽位: 隐藏期间 ticker 停转, 若只在重建时改 alpha, 隐藏/重显之间
 --会保留上一拍的 0.54 残影(QA 读数 BAND hist=1 1:-:0.54)]
 if not panel:IsShown() then bandHideSlots() return end
+--[R1: 状态判定"推荐不该占屏"(S0/S3/暂停)时, 同一拍就把槽位清掉, 不留一次重绘窗口.
+-- 内联查询而不另立函数: UI.lua 主 chunk 的 local 数已到 200 上限]
+local hmc = HuaGuDuo.HudManager
+if hmc and type(hmc.bandContentAllowed) == "function" then
+local oko, allow = pcall(hmc.bandContentAllowed)
+if not (oko and allow == true) then bandHideSlots() return end
+end
 for i = 1, HUD_SLOTS do
 local f = slotFrames[i]
 local e = band[i]
