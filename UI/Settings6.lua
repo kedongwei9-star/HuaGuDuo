@@ -2124,6 +2124,12 @@ local function fbRefresh()
 	elseif segs > 0 then
 		lines[#lines + 1] = string.format("已停止 · 事件 %d · 丢弃 %d · 共 %d 段 · 第 %d 段 · 通道 %s",
 			tonumber(st.n) or 0, tonumber(st.drop) or 0, segs, idx, tostring(st.clip or "editbox"))
+		--[文本达预算上限时如实说明"只保留了最近一段", 避免用户以为前半段被吞]
+		if tonumber(st.truncated) == 1 then
+			lines[#lines + 1] = string.format(
+				"文本达上限，仅保留最近 %.0f 秒（截断起点 %.1fs；更早事件已丢弃）",
+				tonumber(st.keptSecs) or 0, tonumber(st.keptFrom) or 0)
+		end
 		lines[#lines + 1] = "已选中本段文本，请按 Ctrl+C（可反复点『复制本段(Ctrl+C)』重新选中）"
 	else
 		lines[#lines + 1] = "未采集 · 点『开始采集』复现问题，停手后点『停止并复制』"

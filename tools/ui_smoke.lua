@@ -5373,7 +5373,8 @@ do
 		local head20 = lines20[1] or ""
 		ok(head20:sub(1, 10) == "HGD-FB v=1", "20.4a: 首行是 HGD-FB 头(" .. head20:sub(1, 20) .. ")")
 		for _, k20 in ipairs({ " v=1", " addon=", " iface=", " flavor=", " proj=", " spec=",
-			" specname=", " apl=", " rec=", " clip=", " date=", " dur=", " n=", " drop=" }) do
+			" specname=", " apl=", " rec=", " clip=", " date=", " dur=", " n=", " drop=",
+			" truncated=", " kept_from=" }) do
 			ok(head20:find(k20, 1, true) ~= nil, "20.4b: 头部含" .. k20)
 		end
 		local byTag20, badLine20, nEvents20, lastT20 = {}, nil, 0, -1
@@ -5484,12 +5485,32 @@ do
 		end
 
 		-- ---- 20.6 预算上限: 全文 ≤12000 且尾行 truncated=1 drop>0
+		--[预算: 把每类环形上限灌满(940 条长名事件)才能越过 48000; 时间用假钟推进,
+		-- 这样头部 kept_from/dur 有意义(冻结时钟下全为 0)]
+		local realGT20a = GetTime
+		local clock20a = 1000
+		GetTime = function() return clock20a end
 		FB20.start()
 		for i20 = 1, 300 do
+			clock20a = clock20a + 0.1
 			FB20.add("R", { id = 8000000 + i20, name = string.rep("测", 30), row = i20,
 				src = "burst", gcd = 1500 })
 		end
+		for i20 = 1, 200 do
+			clock20a = clock20a + 0.1
+			FB20.add("C", { id = 8000100 + i20, name = string.rep("试", 30), st = "success" })
+		end
+		for i20 = 1, 200 do
+			clock20a = clock20a + 0.1
+			FB20.add("A", { u = "player", name = string.rep("光", 30), kind = "buff", st = 1, rem = 5 })
+		end
+		for i20 = 1, 120 do
+			clock20a = clock20a + 0.1
+			FB20.add("P", { pt = 0, cur = 50, max = 100, pct = 50 })
+			FB20.add("T", { ex = 1, lvl = 80, cls = "elite", hp = 90.0, dist = 2 })
+		end
 		FB20.stop("user_stop")
+		GetTime = realGT20a
 		local text20c = FB20.text() or ""
 		ok(#text20c <= FB20.MAX_CHARS, "20.6: 全文≤" .. tostring(FB20.MAX_CHARS) .. " 字符(实际 " .. #text20c .. ")")
 		local xLine20 = text20c:match("([^\n]+)$") or ""
@@ -5499,6 +5520,19 @@ do
 		local longest20 = 0
 		for ln in text20c:gmatch("[^\n]+") do longest20 = math.max(longest20, #ln) end
 		ok(longest20 <= 240, "20.6c: 截断后单行仍≤240(实际 " .. longest20 .. ")")
+		--[N-d1: 头部必须能让读者知道"这是什么时间窗": truncated=1 + kept_from=窗口起点,
+		-- 面板据此提示"仅保留最近 X 秒"(X = dur - kept_from)]
+		local head20c = text20c:match("^([^\n]+)") or ""
+		local keptFrom20 = tonumber(head20c:match("kept_from=(%d+%.%d)"))
+		local dur20c = tonumber(head20c:match("dur=(%d+%.%d)"))
+		ok(head20c:find("truncated=1", 1, true) ~= nil and head20c:find(" kept_from=", 1, true) ~= nil,
+			"20.6f: 头部写明 truncated=1 与 kept_from")
+		ok(keptFrom20 and keptFrom20 > 0 and dur20c and dur20c > keptFrom20,
+			"20.6g: kept_from 落在录制中段(kept_from=" .. tostring(keptFrom20)
+			.. " dur=" .. tostring(dur20c) .. ")")
+		local st20c = FB20.status() or {}
+		ok(tonumber(st20c.truncated) == 1 and (tonumber(st20c.keptSecs) or 0) > 0,
+			"20.6h: status 暴露 truncated/keptSecs(kept=" .. tostring(st20c.keptSecs) .. "s)")
 
 		-- 录制上限: 条数到顶自动停止(X reason=limit), 帧同时销毁
 		ok(type(FB20.MAX_SECONDS) == "number" and FB20.MAX_SECONDS > 0
@@ -5513,7 +5547,7 @@ do
 		ok(limitHit20 == "limit" and FB20.isRecording() == false and FB20.frameCount() == 0,
 			"20.6e: 条数上限触发自动停止(" .. tostring(limitHit20) .. ")")
 		local text20d = FB20.text() or ""
-		ok(text20d:match("reason=limit") ~= nil, "20.6f: 上限自停的 X 行 reason=limit")
+		ok(text20d:match("reason=limit") ~= nil, "20.6i: 上限自停的 X 行 reason=limit")
 
 		-- ---- 20.7 全文分段: 按 \n 切、每段≤4000、拼回与原文一致
 		local big20 = {}
@@ -5624,6 +5658,31 @@ do
 			_G.HuaGuDuoDB.feedbackExport = nil
 		end
 
+		-- ---- 20.9l 超预算结果: 面板明示"仅保留最近 X 秒"(N-d1)
+		if S620 and type(S620.feedbackUI) == "function" and S620.feedbackUI() then
+			local fui20d = S620.feedbackUI()
+			local realGT20e = GetTime
+			local clock20e = 6000
+			GetTime = function() return clock20e end
+			FB20.start()
+			for s20 = 1, 160 do
+				clock20e = clock20e + 0.1
+				for r20 = 1, 6 do
+					FB20.add("R", { id = 300 + r20, name = string.rep("测", 30), row = r20, src = "burst" })
+				end
+				FB20.add("A", { u = "player", name = string.rep("光", 30), kind = "buff", st = 1, rem = 5 })
+			end
+			for s20 = 1, 200 do
+				clock20e = clock20e + 0.1
+				FB20.add("C", { id = 9000 + s20, name = string.rep("试", 30), st = "success" })
+			end
+			FB20.stopAndPreview("user_stop")
+			GetTime = realGT20e
+			local stTxt20d = (fui20d.status and fui20d.status:GetText()) or ""
+			ok(stTxt20d:find("仅保留最近", 1, true) ~= nil,
+				"20.9l: 超预算时面板明示『仅保留最近 X 秒』(" .. stTxt20d:gsub("\n", " / ") .. ")")
+		end
+
 		-- ---- 20.9j/k 战斗中停止: 不立刻弹预览, 脱战后补弹一次(受保护调用安全)
 		if S620 and type(S620.feedbackUI) == "function" and S620.feedbackUI() then
 			local fui20c = S620.feedbackUI()
@@ -5729,24 +5788,32 @@ do
 			end
 
 			-- ---- 20.13 头部去敏: 导入方案名里的角色名/服务器名不得外泄; specname 空值写 '-'
+			--  N-d2: 服务器名形态错配(UnitName 给去空格 "Area52" / GetRealmName 给带空格 "Area 52")时,
+			--  导入名里的带空格写法也必须被剔掉(剔除集同时收原始值与去空格值)
 			do
 				local APL20c = _G.HuaGuDuo.APL
 				local oldN20, oldK20 = APL20c and APL20c.Name, APL20c and APL20c.key
-				local realm20 = (type(UnitName) == "function") and select(2, UnitName("player")) or nil
 				local realRealmFn20 = _G.GetRealmName
-				if type(realm20) ~= "string" or realm20 == "" then
-					_G.GetRealmName = function() return "测试服务器" end
-					realm20 = "测试服务器"
+				local realUnitName20 = _G.UnitName
+				local realmRaw20, realmTrim20 = "Area 52", "Area52"
+				_G.GetRealmName = function() return realmRaw20 end
+				_G.UnitName = function(u)
+					return (u == "target") and tName20 or pName20, realmTrim20
 				end
 				local realGT20c = GetTime
 				GetTime = function() return 9000 end
 				if APL20c then
 					APL20c.key = "MAGE:ARCANE"
-					APL20c.Name = tostring(pName20) .. "-" .. tostring(realm20) .. " 的冰霜方案"
+					APL20c.Name = tostring(pName20) .. "-" .. realmRaw20 .. " 的冰霜方案"
 				end
 				FB20.start()
 				FB20.stop("user_stop", true)
 				local tD20 = FB20.text() or ""
+				--[同一份名字再带一次去空格写法, 确认两种形态都在剔除集里]
+				FB20.start()
+				FB20.add("C", { id = 116, name = tostring(pName20) .. "@" .. realmTrim20 .. " 寒冰箭", st = "success" })
+				FB20.stop("user_stop", true)
+				local tD2b20 = FB20.text() or ""
 				if APL20c then APL20c.Name, APL20c.key = nil, oldK20 end
 				FB20.start()
 				FB20.stop("user_stop", true)
@@ -5754,23 +5821,28 @@ do
 				if APL20c then APL20c.Name, APL20c.key = oldN20, oldK20 end
 				GetTime = realGT20c
 				_G.GetRealmName = realRealmFn20
+				_G.UnitName = realUnitName20
 				ok(tD20:find(tostring(pName20), 1, true) == nil and tD20:find("<me>", 1, true) ~= nil,
 					"20.13: 头部方案名里的角色名替换为 <me>")
-				ok(tD20:find(tostring(realm20), 1, true) == nil and tD20:find("<realm>", 1, true) ~= nil,
-					"20.13b: 头部方案名里的服务器名替换为 <realm>")
+				ok(tD20:find(realmRaw20, 1, true) == nil and tD20:find(realmTrim20, 1, true) == nil
+					and tD20:find("<realm>", 1, true) ~= nil,
+					"20.13b: 带空格服务器名(" .. realmRaw20 .. ")与去空格写法都不残留")
+				ok(tD2b20:find(realmTrim20, 1, true) == nil and tD2b20:find("<realm>", 1, true) ~= nil,
+					"20.13d: UnitName 的去空格服务器名同样被剔除")
 				ok(tE20:find("specname=%-", 1) ~= nil and tE20:find("specname=%s", 1) == nil,
 					"20.13c: specname 空值写 '-' 不留空洞")
 			end
 
-			-- ---- 20.14 上限自洽: 120 秒真实强度不触发, 600 秒边界按时停, 头部 dur 记实际时长
+			-- ---- 20.14 上限/预算自洽: 120 秒真实强度不被截断, 更长只保留尾部窗口, 600 秒边界自停
 			do
 				local realGT20d = GetTime
 				local clock20d = 1000
 				GetTime = function() return clock20d end
+				--[真实强度口径: R 2/s(接近 GCD 上限) + P/T/A 1/s + C 0.5/s → 120 s 约 660 行]
 				FB20.start()
 				for s20 = 1, 120 do
 					clock20d = clock20d + 1
-					for r20 = 1, 6 do
+					for r20 = 1, 2 do
 						FB20.add("R", { id = 100 + r20, name = "寒冰箭", row = r20, src = "apl", gcd = 1500 })
 					end
 					FB20.add("P", { pt = 0, cur = 50, max = 100, pct = 50 })
@@ -5788,10 +5860,45 @@ do
 				FB20.stop("user_stop", true)
 				local tF20 = FB20.text() or ""
 				local durHead20 = tonumber(tF20:match("dur=(%d+%.%d)"))
-				ok(durHead20 and durHead20 >= 119.0, "20.14d: 头部 dur 记录实际时长("
+				--[N-d1: 预算必须覆盖 120 秒(不截断), 否则 600 秒上限与 12000 预算互相矛盾]
+				ok(tF20:match("truncated=0") ~= nil and #tF20 >= 30000,
+					"20.14d: 120 秒全文未被截断且体量达预算量级(实际 " .. #tF20
+					.. " 字符 / 上限 " .. tostring(FB20.MAX_CHARS) .. ")")
+				ok(durHead20 and durHead20 >= 119.0, "20.14e: 头部 dur 记录实际时长("
 					.. tostring(durHead20) .. "s)")
-				ok(tonumber(tF20:match("drop=(%d+)")) and tonumber(tF20:match("drop=(%d+)")) > 0,
-					"20.14e: 环形上限有丢旧事件(drop>0)")
+				print(string.format("  · 20.14 实测: 120 s 真实强度 → %d 字符(上限 %d, 未截断)",
+					#tF20, FB20.MAX_CHARS))
+
+				--[超过 120 秒: 高强度 160 s(R 6/s)必然越过预算, 只保留尾部窗口且头部写明起点]
+				clock20d = 2000
+				FB20.start()
+				for s20 = 1, 160 do
+					clock20d = clock20d + 1
+					for r20 = 1, 6 do
+						FB20.add("R", { id = 200 + r20, name = string.rep("测", 30), row = r20, src = "apl", gcd = 1500 })
+					end
+					FB20.add("P", { pt = 0, cur = 50, max = 100, pct = 50 })
+					FB20.add("T", { ex = 1, lvl = 80, cls = "elite", hp = 90.0, dist = 2 })
+					FB20.add("A", { u = "player", name = string.rep("光", 30), kind = "buff", st = 1, rem = 5 })
+					if s20 % 2 == 0 then
+						FB20.add("C", { id = 116, name = string.rep("试", 30), st = "success" })
+					end
+				end
+				FB20.checkLimits()
+				FB20.stop("user_stop", true)
+				local tH20 = FB20.text() or ""
+				local kf20 = tonumber(tH20:match("kept_from=(%d+%.%d)"))
+				local stH20 = FB20.status() or {}
+				ok(#tH20 <= FB20.MAX_CHARS and tH20:find("truncated=1", 1, true) ~= nil
+					and kf20 and kf20 > 0,
+					"20.14f: 160 秒高强度只保留尾部窗口(kept_from=" .. tostring(kf20)
+					.. " 字符=" .. #tH20 .. ")")
+				ok((tonumber(stH20.keptSecs) or 0) > 0 and (tonumber(stH20.keptSecs) or 0) < 160,
+					"20.14g: 保留下限 < 总时长(仅保留最近 " .. tostring(stH20.keptSecs) .. " 秒)")
+				print(string.format("  · 20.14f 实测: 160 s 高强度 → 保留 %d 字符 / 最近 %.0f s(起点 %.1f s)",
+					#tH20, tonumber(stH20.keptSecs) or 0, kf20 or 0))
+				ok((tonumber(tH20:match("drop=(%d+)")) or 0) > 0, "20.14h: 环形/预算有丢旧事件(drop>0)")
+
 				-- 600 秒边界: 命中即停并写 reason=limit
 				clock20d = 3000
 				FB20.start()
@@ -5800,8 +5907,8 @@ do
 				local tG20 = FB20.text() or ""
 				GetTime = realGT20d
 				ok(lim60020 == "limit" and FB20.isRecording() == false,
-					"20.14f: 600 秒边界触发自动停止(" .. tostring(lim60020) .. ")")
-				ok(tG20:find("reason=limit", 1, true) ~= nil, "20.14g: 时长自停写 X reason=limit")
+					"20.14i: 600 秒边界触发自动停止(" .. tostring(lim60020) .. ")")
+				ok(tG20:find("reason=limit", 1, true) ~= nil, "20.14j: 时长自停写 X reason=limit")
 			end
 			FB20.clear()
 	end

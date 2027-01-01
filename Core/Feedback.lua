@@ -13,7 +13,8 @@ Core/Feedback.lua  实机一键采集（/hgd feedback | /hgd fb）
   - 不写 SavedVariables（唯一例外: 连 EditBox 都不可用时, 落到 HuaGuDuoDB.feedbackExport 供退出游戏后取文件）;
   - 剪贴板: 四端都没有可核实的写剪贴板接口, 因此任何路径都不打印"已复制", 只报通道。
 
-数据格式: 首行 HGD-FB 头 + 单行一条 k=v 事件 + 末行 X 汇总, 全文 ≤ FB.MAX_CHARS, 按 FB.SEG_CHARS 切段。
+数据格式: 首行 HGD-FB 头 + 单行一条 k=v 事件 + 末行 X 汇总, 全文 ≤ FB.MAX_CHARS(48000),
+按 FB.SEG_CHARS(4000) 切段; 超预算时整行丢头、只保留最近窗口, 头部 truncated=1 且 kept_from=窗口起点(相对秒)。
 ]]
 local HuaGuDuo = HuaGuDuo
 if type(HuaGuDuo) ~= "table" then return end
@@ -24,7 +25,8 @@ local FB = {}
 HuaGuDuo.Feedback = FB
 
 FB.VERSION = 1          -- schema 版本（头部 v=）
-FB.MAX_CHARS = 12000    -- 全文硬上限（含头/尾行）
+FB.MAX_CHARS = 48000    -- 全文硬上限（含头/尾行）: 覆盖 120 s 真实战斗(~34k 字符), 再长只保留尾部窗口
+FB.SEG_CHARS = 4000     -- 单段上限（EditBox 安全值，老客户端也能整段选中）
 FB.SEG_CHARS = 4000     -- 单段上限（规避老客户端 EditBox 字符上限）
 --[录制上限(三者必须互相自洽: 环形缓冲先兜住, 聚合上限只做兜底, 不允许在 120 s 前触发).
 -- 每类环形上限合计 1040 条, 单条成本 ≈40+名字(≤40)+mods(≤120) → 满配保留成本上界 ≈72k 字符,
@@ -116,6 +118,40 @@ local function plainReplace(s, needle, repl)
 	return table.concat(out)
 end
 
+--[服务器名有两种常见形态: 客户端原样(可能带空格, 如 "Area 52")与归一化去空格("Area52").
+-- UnitName 第二返回值在部分客户端已是去空格形态, 只按它剔除会漏掉导入方案名里的带空格写法;
+-- 因此把 UnitName 第二返回值 / GetRealmName() / GetNormalizedRealmName() 的**原始值 + 去空格值**
+-- 都收进剔除集, 并按长度从长到短替换(先整串再去空格, 避免半截残留)]
+local function realmVariants()
+	local out, seen = {}, {}
+	local function add(v)
+		if type(v) ~= "string" or v == "" then return end
+		local stripped = v:gsub("%s+", "")
+		local cands = { v, stripped }
+		for i = 1, #cands do
+			local s = cands[i]
+			if s ~= "" and not seen[s] then
+				seen[s] = true
+				out[#out + 1] = s
+			end
+		end
+	end
+	if type(UnitName) == "function" then
+		local ok, _, realm = pcall(UnitName, "player")
+		if ok then add(realm) end
+	end
+	if type(GetRealmName) == "function" then
+		local ok, r = pcall(GetRealmName)
+		if ok then add(r) end
+	end
+	if type(GetNormalizedRealmName) == "function" then
+		local ok, r = pcall(GetNormalizedRealmName)
+		if ok then add(r) end
+	end
+	table.sort(out, function(a, b) return #a > #b end)
+	return out
+end
+
 --[隐私唯一出口: 名字类字段在序列化时统一走这里。
 -- 角色名/服务器名只在录制开始时取一次, 只参与剔除, 自身绝不进缓冲。
 -- 头部字段(尤其 specname= 导入方案名)也必须过这里: 导入方案常带"角色名-服务器"后缀]
@@ -124,7 +160,9 @@ local function scrub(v)
 	v = clipText(v, 240)
 	if state.playerName then v = plainReplace(v, state.playerName, "<me>") end
 	if state.targetName then v = plainReplace(v, state.targetName, "<target>") end
-	if state.realm then v = plainReplace(v, state.realm, "<realm>") end
+	if state.realms then
+		for i = 1, #state.realms do v = plainReplace(v, state.realms[i], "<realm>") end
+	end
 	return v
 end
 
@@ -701,7 +739,7 @@ local function formatEvent(e)
 	return clipText(table.concat(parts, " "), 240)
 end
 
-local function headLine(n, dropN, clipChannel)
+local function headLine(n, dropN, truncated, keptFrom, clipChannel)
 	local addonV = "unknown"
 	if type(Compat.AddonVersion) == "function" then
 		local ok, v = pcall(Compat.AddonVersion, "HuaGuDuo")
@@ -723,15 +761,16 @@ local function headLine(n, dropN, clipChannel)
 	local headSpec = clipText(scrub(tostring(state.spec or "none")), 40)
 	local headDate = clipText(scrub(dateStr), 24)
 	return string.format(
-		"HGD-FB v=%d addon=%s iface=%s flavor=%s proj=%s spec=%s specname=%s apl=%s rec=%s clip=%s date=%s dur=%.1f n=%d drop=%d",
+		"HGD-FB v=%d addon=%s iface=%s flavor=%s proj=%s spec=%s specname=%s apl=%s rec=%s clip=%s date=%s dur=%.1f n=%d drop=%d truncated=%d kept_from=%.1f",
 		FB.VERSION, headAddon, tostring(Compat.Interface or 0), headFlavor,
 		tostring(Compat.ProjectID or 0), headSpec, specname, aplKind(),
-		tostring(state.rec), tostring(clipChannel), headDate, state.dur or rel(), n, dropN)
+		tostring(state.rec), tostring(clipChannel), headDate, state.dur or rel(), n, dropN,
+		tonumber(truncated) or 0, tonumber(keptFrom) or 0)
 end
 
-local function assemble(body, dropN, truncated, clipChannel, reason)
+local function assemble(body, dropN, truncated, keptFrom, clipChannel, reason)
 	local n = #body
-	local lines = { headLine(n, dropN, clipChannel) }
+	local lines = { headLine(n, dropN, truncated, keptFrom, clipChannel) }
 	for i = 1, n do lines[#lines + 1] = body[i] end
 	lines[#lines + 1] = string.format("X t=%.2f n=%d drop=%d truncated=%d reason=%s",
 		state.dur or rel(), n, dropN, truncated, tostring(reason))
@@ -743,8 +782,11 @@ local function buildText(clipChannel, reason)
 	for i = 1, #state.events do body[#body + 1] = formatEvent(state.events[i]) end
 	local dropN = state.drop
 	local truncated = 0
-	local text = assemble(body, dropN, 0, clipChannel, reason)
+	local keptFrom = 0
+	local text = assemble(body, dropN, 0, 0, clipChannel, reason)
 	if #text > FB.MAX_CHARS then
+		--[超预算: 整行丢头, 保留尾部(最近的事件对复盘最有用).
+		-- 头部 truncated=1 + kept_from=窗口起点, 面板据此提示"仅保留最近 X 秒"]
 		truncated = 1
 		local over = #text - FB.MAX_CHARS
 		local i = 1
@@ -755,10 +797,12 @@ local function buildText(clipChannel, reason)
 		end
 		local rest = {}
 		for k = i, #body do rest[#rest + 1] = body[k] end
-		text = assemble(rest, dropN, truncated, clipChannel, reason)
+		local firstKept = state.events[i]
+		keptFrom = (firstKept and firstKept.t) or (state.dur or rel())
+		text = assemble(rest, dropN, truncated, keptFrom, clipChannel, reason)
 		if #text > FB.MAX_CHARS then text = text:sub(1, FB.MAX_CHARS) end
 	end
-	return text
+	return text, truncated, keptFrom
 end
 
 --[切段: 只在行边界切, 每段 ≤ maxBytes; 拼回必须与原文一致(预览"上一段/下一段"不丢内容)]
@@ -813,17 +857,10 @@ function FB.start()
 	auraPrev = {}
 	state.playerName = (type(UnitName) == "function") and select(1, UnitName("player")) or nil
 	state.targetName = (type(UnitName) == "function") and select(1, UnitName("target")) or nil
-	--[服务器名: UnitName 第二返回值优先(与名字同源, 不会误取), 取不到再问 GetRealmName]
-	state.realm = (type(UnitName) == "function") and select(2, UnitName("player")) or nil
-	if type(state.realm) ~= "string" or state.realm == "" then
-		if type(GetRealmName) == "function" then
-			local okR, r = pcall(GetRealmName)
-			if okR and type(r) == "string" then state.realm = r end
-		end
-	end
 	if type(state.playerName) ~= "string" or state.playerName == "" then state.playerName = nil end
 	if type(state.targetName) ~= "string" or state.targetName == "" then state.targetName = nil end
-	if type(state.realm) ~= "string" or state.realm == "" then state.realm = nil end
+	--[服务器名剔除集: 原始值 + 去空格值(见 realmVariants 注释)]
+	state.realms = realmVariants()
 	state.playerGUID = nil
 	if type(UnitGUID) == "function" then
 		local okG, g = pcall(UnitGUID, "player")
@@ -853,7 +890,7 @@ function FB.stop(reason, noCopy)
 	removeSink()
 	unhookEnable()
 	teardownFrames()
-	local text = buildText("editbox", state.reason)
+	local text, truncatedN, keptFrom = buildText("editbox", state.reason)
 	--[剪贴板: 先按调用期能力试一次; 成功则把头部 clip= 改成 api(并把同一份文本重写一次, 保持剪贴板与预览一致).
 	-- noCopy: 非用户主动"停止并复制"的收尾(登出/禁用/上限自停/清空)不碰用户剪贴板.
 	-- 无论成败都不打印"已复制": 没有回读手段, 只能告诉用户"走了哪个通道"]
@@ -875,6 +912,10 @@ function FB.stop(reason, noCopy)
 		dur = state.dur,
 		n = #state.events,
 		drop = state.drop,
+		truncated = truncatedN or 0,
+		keptFrom = keptFrom or 0,
+		--[面板提示用: 超预算时只保留最近这么长一段(秒)]
+		keptSecs = (truncatedN == 1) and ((state.dur or 0) - (keptFrom or 0)) or (state.dur or 0),
 	}
 	state.segIndex = 1
 	return true, state.result
@@ -1002,6 +1043,9 @@ function FB.status()
 		segments = FB.segmentCount(),
 		segIndex = state.segIndex or 1,
 		chars = state.result and #state.result.text or 0,
+		truncated = state.result and state.result.truncated or 0,
+		keptFrom = state.result and state.result.keptFrom or 0,
+		keptSecs = state.result and state.result.keptSecs or 0,
 	}
 end
 
