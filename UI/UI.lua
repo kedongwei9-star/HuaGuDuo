@@ -144,6 +144,10 @@ SETTINGS.keys = {
 	--[场景自动适配: 关闭后仅保留"不显示过期信息"硬规则]
 	{ key = "hudAutoAdapt", kind = "bool", def = true, group = "setting", page = 2,
 		ctl = "hudAutoAdaptCb", dep = "showIcon", spage = 3 },
+	--[2027-01-02 Adaptive HUD P1: 职责布局. classic=保持 P0 三槽(默认) / auto=按 Data/SpecRole 的
+	-- 职责选槽位模板(治疗另含队伍列); 只改显示组合, 不影响推荐与施法. 默认 classic 即 P0 行为]
+	{ key = "hudRoleLayout", kind = "enum", def = "classic", enum = { "classic", "auto" },
+		group = "setting", page = 2, spage = 3 },
 	--[治疗一键驱散: 默认关闭; P0-04 安全隔离 → 导入串不写回(imp=false), 只能设置页手动开.
 	--[版本隔离 A04: 经典旧世没有治疗专精 APL/驱散法术矩阵(Compat.DispelMatrix.VANILLA 为空),
 	-- 本端不适用 → 置灰并写明原因; 其它端默认值(false)与行为一字不改]
@@ -169,6 +173,10 @@ SETTINGS.keys = {
 	{ key = "disableAOE", kind = "bool", def = false, group = "setting", page = 3, ctl = "aoeCb", spage = 2 },
 	-- 按专精表(不导出; 恢复默认清空)
 	{ key = "hideAutoAttack", kind = "map", group = "spec", page = 2, ctl = "hideAutoCb", reset = true, spage = 3 },
+	--[2027-01-02 Adaptive HUD P1: 玩家职责覆盖(按专精表: CLASS:SPEC -> healer/tank/ranged/melee).
+	-- 不进设置串(跨端/跨专精的临时覆盖不该跟着导出串走), 也不参与恢复默认(避免误清玩家的熊德覆盖);
+	-- DRUID:FERAL 猫/熊同 token, 熊德只能靠这张表显式覆盖为 tank, 不做自动判定]
+	{ key = "hudRoleOverride", kind = "map", group = "spec", page = 2 },
 	-- 内部/调试/按专精调参: 登记在册(禁止再散写), 不参与设置串
 	{ key = "autoBurst", kind = "bool", def = true, group = "internal", page = 3 },
 	{ key = "useDirectDispatch", kind = "bool", def = true, group = "internal", page = 2, ctl = "ddCb", spage = 5 },
@@ -1629,6 +1637,13 @@ noopLabel:Hide()
 layoutHud = function()
 local v = db.scale or 1
 local w, h = hudPanelSize(v)
+local bandW, slot, side, gap, pad = hudMetrics(v)
+--[2027-01-02 Adaptive HUD P1: 职责布局只决定"槽位清单/队伍列", 3 槽几何仍由本函数按原路径执行.
+-- classic(默认)时 HudLayout.apply 只回一份 P0 描述符: 不建 Frame、不注册事件, 与 P0 逐项一致]
+if HuaGuDuo.HudLayout and HuaGuDuo.HudLayout.apply then
+HuaGuDuo.HudLayout.apply(db.hudRoleLayout, { w = w, h = h, bandW = bandW, slot = slot,
+side = side, gap = gap, pad = pad, scale = v })
+end
 panel:SetSize(w, h)
 layoutResBars()
 -- GCD 节奏圈跟随中心槽
@@ -5280,6 +5295,13 @@ else
 pcall(hm.sampleTick)
 pcall(function() hm.refresh(true) end)
 for _, line in ipairs(hm.report()) do print(line) end
+--[2027-01-02 P1: 职责布局读数(模式/职责/来源 override|declared|nil/槽位/队伍列), 实机排查用]
+do
+local hl = HuaGuDuo.HudLayout
+if hl and type(hl.report) == "function" then
+for _, line in ipairs(hl.report()) do print(line) end
+end
+end
 end
 elseif msg == "debugcast" or msg:sub(1, 10) == "debugcast " then
 --[2026-12-30 QA 只读调试: 真机建立不了真实读条时, 用同一套施法条帧跑 0→100% 预览;

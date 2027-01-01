@@ -2609,8 +2609,10 @@ if S12 and SET11 and ui11 then
 		"12.12: 重建销毁旧页帧并计数(旧帧已断父子)")
 
 	-- 12.15 P3-03: 两个面板重置范围口径可见且差异明确(不改经典行为)
+	--[2027-01-02 P1: 新增 hudRoleLayout(group=setting, spage=3) 后计数 +1(36→37 / 27→28);
+	-- 这两个数字仍是"注册表现算的硬编码对拍", 加键必须同步改, 否则 §12.15 立刻翻红]
 	local scope12 = S12.resetScope()
-	ok(scope12.count == 36 and scope12.classicCount == 27 and scope12.pins == true,
+	ok(scope12.count == 37 and scope12.classicCount == 28 and scope12.pins == true,
 		string.format("12.15: 重置范围 新面板 %d 键+置顶 / 经典 %d 键",
 			scope12.count, scope12.classicCount))
 	local cset12 = {}
@@ -2936,7 +2938,10 @@ if S12 and SET11 and ui11 then
 			end
 			-- (6) 已知旧错值不得残留
 			local stale13 = {}
-			for _, it in ipairs({ "| 56 | 134 |", "363 / 0", "43 | 50 | 53 | 57", "366 / 0",
+			--[2027-01-02 P1: 原清单里的 "43 | 50 | 53 | 57" 在新增 SpecRole/HudLayout 后已是**正确值**,
+			-- 不能再当"旧稿错值"守卫(会与 §1/§5/§6.1 的现算对拍自相矛盾), 故移除该条;
+			-- 历史快照行(集成基线 ac9e7a6 的 41/48/51/55/132)属档案, 不属于错值, 保持不动]
+			for _, it in ipairs({ "| 56 | 134 |", "363 / 0", "366 / 0",
 				"基线推荐 `10181`" }) do
 				if body13:find(it, 1, true) then stale13[#stale13 + 1] = it end
 			end

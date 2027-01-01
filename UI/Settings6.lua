@@ -33,7 +33,7 @@ UI/Settings6.lua  5.0.0 六页设置面板（feat/settings-6page）
 
 分级（feat/ui-vehicle A）：
   页面 → 折叠组 → 控件，最多两层，没有第三层窗口。组 = 原先的卡片(beginGroup/endGroup)，
-  默认只展开每页第 1 组，高级与诊断页(5)全折叠；展开态存 db.ui.groups["<页>:<组>"]（按角色）。
+  默认只展开每页第 1 组，高级与诊断页(5)全折叠；展开态存 db.ui.groups["<页>:<组>"]（按账号）。
   折叠只 Hide 组体：控件数量、搜索索引、重置清单、置顶跳转全部照旧。
 ]]
 
@@ -99,6 +99,8 @@ local META = {
 	lockPos = { "锁定位置", "锁定后主面板不可拖动（防误拖）；战斗中始终禁止拖动", "suoding lockpos sdwz" },
 	hudDensity = { "信息密度", "极简/标准/辅助：只改显示组合，不影响推荐与施法", "xinxmindu density xxmd" },
 	hudAutoAdapt = { "场景自动适配", "按战斗/目标/队伍/移动自动调整显示组合", "changjingzidong hudautoadapt cjzd" },
+	--[Adaptive HUD P1: 四职责布局. 只改"看什么"(槽位/队伍列), 不改推荐与施法; 默认经典=P0 三槽]
+	hudRoleLayout = { "职责布局", "经典=保持 P0 三槽（默认）/ 自动=按专精职责换槽位模板（治疗另含队伍列）", "zhizebuju role layout zzbb" },
 	hideAutoAttack = { "隐藏普攻兜底", "按专精保存：兜底回普攻时保持上一个技能图标", "yincangpugong hideautoattack ycpg" },
 	dispelEnabled = { "一键驱散（治疗）", "仅治疗专精生效；默认关闭；战斗中切换脱战后生效", "yijianqusan dispel yjqs" },
 	healThreshold_flash = { "快速治疗阈值", "血量低于该百分比才用快速治疗", "kuaisuzhiliao healflash kszl" },
@@ -121,6 +123,7 @@ local ENUM_TXT = {
 	targetMode = { smart = "智能", single = "单体", aoe = "多目标" },
 	perfTier = { full = "流畅（每帧）", balanced = "均衡（30ms）", economy = "省电（60ms）" },
 	vehicleMode = { autoOff = "暂停（默认）", keep = "保持本职循环", custom = "载具循环（只提示）" },
+	hudRoleLayout = { classic = "经典（P0 三槽）", auto = "自动（按职责）" },
 }
 local ENUM_ORDER = {
 	hudDensity = { "minimal", "standard", "assist" },
@@ -128,6 +131,7 @@ local ENUM_ORDER = {
 	targetMode = { "smart", "single", "aoe" },
 	perfTier = { "full", "balanced", "economy" },
 	vehicleMode = { "autoOff", "keep", "custom" },
+	hudRoleLayout = { "classic", "auto" },
 }
 
 -- ============================================================
@@ -159,6 +163,11 @@ function EFFECT.hudCorner() if UI.applyBadgeCorner then UI.applyBadgeCorner() en
 function EFFECT.targetMode() if UI.updateModeBadge then UI.updateModeBadge() end end
 function EFFECT.hudDensity() if HuaGuDuo.HudManager then HuaGuDuo.HudManager.refresh(true) end end
 function EFFECT.hudAutoAdapt() if HuaGuDuo.HudManager then HuaGuDuo.HudManager.refresh(true) end end
+--[Adaptive HUD P1: 职责布局改完立刻生效 —— 调度层重算(队伍列/模块显隐) + 布局入口重排(槽位描述)]
+function EFFECT.hudRoleLayout()
+	if HuaGuDuo.HudManager then HuaGuDuo.HudManager.refresh(true) end
+	if UI and UI.layoutHud then UI.layoutHud() end
+end
 function EFFECT.dispelEnabled() local d = HuaGuDuo.Dispel; if d and d.Sync then d.Sync() end end
 function EFFECT.useDirectDispatch(v) local ex = HuaGuDuo.Executor; if ex then ex.useDirectDispatch = v ~= false end end
 --[M7 载具: 档位改完立刻让 Vehicle 重算休眠/提示(可载具内切档, 不施法不选目标)]
@@ -338,7 +347,7 @@ end
 -- §4b 折叠分组（page → group → control，最多两层）
 -- ============================================================
 --[分级口径(feat/ui-vehicle A): 页面下面就是"卡片/组", 组下面是控件, 没有第三层窗口.
--- 展开状态存 db.ui.groups["<页>:<组id>"] = true/false, 按角色记住(SavedVariables 天然分角色).
+-- 展开状态存 db.ui.groups["<页>:<组id>"] = true/false, 按账号记住(SavedVariables 按账号存, 不分角色).
 -- 默认: 每页只展开第 1 组(=该页最高频那组), 其余折叠; 高级与诊断页(5)全部折叠.
 -- 搜索/置顶跳转命中时强制展开所在页与组(见 S6.jump), 但"全部展开"只是手动动作, 不作默认态.
 -- 控件不做惰性构建: 折叠只 Hide 组体, 行/搜索项/重置清单照常存在(旧控件全部可达)]
@@ -993,6 +1002,7 @@ local function buildPage3(pg)
 	end)
 	cy = addEnum(3, g.body, cy, "hudDensity", "密度")
 	cy = addBool(3, g.body, cy, "hudAutoAdapt", "密度")
+	cy = addEnum(3, g.body, cy, "hudRoleLayout", "密度")
 	cy = addBool(3, g.body, cy, "hideAutoAttack", "密度")
 	cy = addInfo(3, g.body, cy, "槽位", function() return "3 槽（中心 + 两侧，固定布局）" end, "密度", "caowei slots")
 	cy = addInfo(3, g.body, cy, "低血提示", function() return "常开（P0 由 HUD 调度层保证，不可关闭）" end, "密度", "dixue lowhp")
