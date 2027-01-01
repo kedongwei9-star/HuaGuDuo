@@ -1,0 +1,77 @@
+## Interface: 20506
+## Title: 花咕朵输出助手
+## Notes: 全职业全专精技能循环提示助手（燃烧远征 2.5.6）
+## Notes-zhCN: 全职业全专精技能循环提示助手（燃烧远征 2.5.6）
+## Author: 大咕咕
+## Version: 5.0.0
+## SavedVariables: HuaGuDuoDB
+## IconTexture: Interface\AddOns\HuaGuDuo\Media\HuaGuDuo.tga
+## OptionalDeps: LibStub
+## X-HGD-Flavor: TBC
+## X-HGD-APLPool: tbc
+## X-HGD-BaseToc: HuaGuDuo.toc
+
+# [2026-12-29 M5 多 TOC(方案 §6)]: 本文件是该 flavor 的装载清单, 与 HuaGuDuo.toc(兜底超集)
+# 共享段逐行一致, 只在 APL 池段落按端裁剪 —— 客户端只挑一个 TOC 加载, 不会重复装载.
+# 改动规则: 新增/移动运行文件必须同时改 5 个 TOC, 否则 tools/check_toc.py 判失败.
+
+Core\Compat.lua
+Core\APLEnv.lua
+Libs\LibStub\LibStub.lua
+Core\Engine.lua
+Core\AuraQuery.lua
+Data\BossLibrary.lua
+Data\Mechanism.lua
+Data\BurstPolicy.lua
+# 2026-12-30 版本隔离 A01: 治疗技能表按 flavor 分键, 加载期登记(TBC 五个治疗专精)
+Data\HealSpells.lua
+APL\HGD_APLUtil.lua
+APL\HGD_HealerCore.lua
+
+# 燃烧远征 2.5.6 — 27 专精, 池名 tbc (仅本端加载; 其它端由各自 TOC 装自己的池)
+
+APL\tbc\APL_AfflictionWarlock.lua
+APL\tbc\APL_ArcaneMage.lua
+APL\tbc\APL_ArmsWarrior.lua
+APL\tbc\APL_BMHunter.lua
+APL\tbc\APL_BalanceDruid.lua
+APL\tbc\APL_CombatRogue.lua
+APL\tbc\APL_DemoWarlock.lua
+APL\tbc\APL_DestroWarlock.lua
+APL\tbc\APL_DiscPriest.lua
+APL\tbc\APL_ElementalShaman.lua
+APL\tbc\APL_EnhancementShaman.lua
+APL\tbc\APL_FeralDruid.lua
+APL\tbc\APL_FireMage.lua
+APL\tbc\APL_FrostMage.lua
+APL\tbc\APL_FuryWarrior.lua
+APL\tbc\APL_HolyPaladin.lua
+APL\tbc\APL_HolyPriest.lua
+APL\tbc\APL_MarksmanHunter.lua
+APL\tbc\APL_MutilateRogue.lua
+APL\tbc\APL_ProtPaladin.lua
+APL\tbc\APL_ProtWarrior.lua
+APL\tbc\APL_RestoDruid.lua
+APL\tbc\APL_RestoShaman.lua
+APL\tbc\APL_RetPaladin.lua
+APL\tbc\APL_ShadowPriest.lua
+APL\tbc\APL_SubRogue.lua
+APL\tbc\APL_SurvivalHunter.lua
+
+APL\APL_Loader.lua
+APL\APL_ImportDecode.lua
+APL\APL_Importer.lua
+Core\Executor.lua
+# 2026-12-30 M6 治疗一键驱散: 只在治疗专精且 dispelEnabled 开启时, 把队伍可驱散debuff 提升为最高优先级动作
+# (预生成 [@unit] 宏行, 走既有安全按钮); 默认关闭时不注入任何行, 推荐逐拍零变化
+Core\Dispel.lua
+# 2026-12-30 M6 阶段1: HUD 只读数据层(场景快照/推荐快照/能力探测), 先于调度层与 UI
+Core\HudData.lua
+# 2026-12-30 M6 阶段1: HUD 统一调度层(模块注册/P0-P3/密度/场景/临时提示/性能账本)
+Core\Vehicle.lua
+# M7 载具战(feat/ui-vehicle): 载具检测(走 Core\Compat 三级级联) + autoOff/keep/custom 三档 +
+# 载具循环槽(复用 APL 导入链路). 不碰安全按钮/键位; UI\HudManager/UI\UI 读它的休眠标记
+UI\HudManager.lua
+UI\UI.lua
+# 2026-12-30 六页设置面板(feat/settings-6page): 新面板默认入口, 依赖 UI/UI.lua 的注册表与配色表
+UI\Settings6.lua

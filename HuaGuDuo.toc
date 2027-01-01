@@ -1,57 +1,194 @@
-## Interface: 38002
+## Interface: 11509,20506,38002,50504
 ## Title: 花咕朵输出助手
-## Notes: 全职业全专精技能循环提示助手
-## Notes-zhCN: 全职业全专精技能循环提示助手
+## Notes: 全职业全专精技能循环提示助手（兜底 TOC：未匹配到 flavor 时加载，含四端循环数据）
+## Notes-zhCN: 全职业全专精技能循环提示助手（兜底 TOC）
 ## Author: 大咕咕
-## Version: 4.9.0
+## Version: 5.0.0
 # [2026-11-24] 版本 4.8.0 -> 4.9.0: Titanium Aurora UI/HUD 视觉升级(表现层), 老配置只补不改.
+# [2026-12-29 M5 版本 4.9.0 -> 5.0.0]: 单包多端(一套源码 + 一包四 TOC)属分发层重大变更, 按语义化版本升主版本;
+# 方案原文未规定版本号, 四个 flavor TOC 与安装包名统一 5.0.0(依据见 docs/design/m5-multitoc-packaging.md §2).
 ## SavedVariables: HuaGuDuoDB
-## IconTexture: Interface\AddOns\HuaGuDuo\HuaGuDuo.tga
-## OptionalDeps: LibCustomGlow-1.0
+## SavedVariables: LianYunDB
+# [2026-12-29 M6 预检修复] 旧版迁移: UI\UI.lua 的 VARIABLES_LOADED 分支读全局 LianYunDB
+# (M0 基线 Vanilla TOC 就是这两行), 未在 TOC 声明则游戏不会回填该全局, 迁移恒不触发.
+# 独立成行、不与 HuaGuDuoDB 逗号合并: 老客户端对逗号列表的解析不一致, 保持基线写法.
+# 只有兜底与 Vanilla 声明它: TBC/MoP/Wrath 从没有过这个老插件, 不存在迁移来源.
+## IconTexture: Interface\AddOns\HuaGuDuo\Media\HuaGuDuo.tga
+## OptionalDeps: LibStub
+## X-HGD-Flavor: all
+## X-HGD-APLPool: titan,mop,tbc,vanilla
 
-# 2026-11-22 内嵌第三方库: 先 LibStub 后 LibCustomGlow, 锁 MINOR 25, 无库时代码降级为纹理闪烁
+# [2026-12-29 M5 多 TOC(方案 §6)]: 本文件是**兜底** TOC —— 客户端只有在四个 flavor TOC
+# (HuaGuDuo_Vanilla/_TBC/_Wrath/_Mists.toc) 都不匹配时才加载它; 正文刻意保留四端 APL 池**全量**
+# (与 M4 的装载清单逐条一致, 零回归), 由 APL\APL_Loader.lua 在装载末尾按 flavor 只挂本端那一池.
+# 逗号 Interface 保证任何漏网环境也不提示"插件过期"(方案 §6.2.3).
+
+# [2026-12-29 M4 目录归位(方案 §5)]: 核心进 Core\, 纯数据进 Data\, 表现层进 UI\, 贴图进 Media\.
+# 以下相对顺序与 M3 完全一致(只改路径, 不改装载次序), 避免影响任何加载期依赖.
+#
+# 2026-12-29 M1 兼容层(方案 §7): TOC 第一个加载, 先于 Libs/Core/APL;
+# 内部只读客户端 API, 不注入全局, 不依赖 LibStub
+Core\Compat.lua
+
+# 2026-12-29 M3 APL 运行环境(方案 §8): 紧跟兼容层加载, 先于所有 APL_*.lua;
+# 提供按 flavor 的注册池与缺失 API 桥接, 不写 _G
+Core\APLEnv.lua
+
+# 2026-11-22 内嵌第三方库: LibStub(APL 导入解码的可选 LibDeflate/LibSerialize 桥)
 Libs\LibStub\LibStub.lua
-Libs\LibCustomGlow-1.0\LibCustomGlow-1.0.lua
 
-Engine.lua
-AuraQuery.lua
-HGD_BossLibrary.lua
-HGD_Mechanism.lua
-HGD_BurstPolicy.lua
-APL_RetPaladin.lua
-APL_ProtPaladin.lua
-APL_HolyPaladin.lua
-APL_ArmsWarrior.lua
-APL_FuryWarrior.lua
-APL_SurvivalHunter.lua
-APL_MarksmanHunter.lua
-APL_BMHunter.lua
-APL_BloodDK.lua
-APL_FrostDK.lua
-APL_UnholyDK.lua
-APL_ElementalShaman.lua
-APL_EnhancementShaman.lua
-APL_RestoShaman.lua
-APL_ShadowPriest.lua
-APL_DiscPriest.lua
-APL_MutilateRogue.lua
-APL_CombatRogue.lua
-APL_SubRogue.lua
-APL_BalanceDruid.lua
-APL_FeralDruid.lua
-APL_RestoDruid.lua
-APL_DemoWarlock.lua
-APL_DestroWarlock.lua
-APL_FrostMage.lua
-APL_FireMage.lua
-APL_ArcaneMage.lua
-APL_AfflictionWarlock.lua
-APL_ProtWarrior.lua
-APL_HolyPriest.lua
-APL_Loader.lua
-APL_ImportDecode.lua
-APL_Importer.lua
-Executor.lua
-HGD_HudModules.lua
-HGD_Glow.lua
-UI.lua
+# 2026-12-29 M4: 引擎三件套归入 Core\ (全局名 HuaGuDuo.Engine/AuraQuery/Executor 不变)
+Core\Engine.lua
+Core\AuraQuery.lua
+# 2026-12-29 M4: 纯数据模块归入 Data\ (全局名 HuaGuDuo.BossLibrary/Mechanism/BurstPolicy 不变)
+Data\BossLibrary.lua
+Data\Mechanism.lua
+Data\BurstPolicy.lua
+# 2026-12-30 版本隔离 A01: 治疗技能表按 flavor 分键(titan/mop/tbc/vanilla), 加载期登记进引擎;
+# 必须先于任何治疗 APL(它们加载期就调 isTargetBeingHealed), 且晚于 Core\Engine.lua(registerHealSpell)
+Data\HealSpells.lua
+# 2026-12-29 M3 APL 按 flavor 分池(方案 §8): 四端数据互不覆盖, 由 APL\APL_Loader.lua
+# 在装载末尾只把本端对应的池挂到 HuaGuDuo.APLs; 未识别 flavor 按泰坦池兜底
+APL\HGD_APLUtil.lua
+# 2026-12-29 M3: 熊猫人治疗专精共用构建器(6 个治疗 APL 在加载期就要用)
+APL\HGD_HealerCore.lua
+
+# 泰坦 3.80.2(Interface 38002) — 30 专精, 顺序沿用 M2 的 TOC 顺序
+APL\titan\APL_RetPaladin.lua
+APL\titan\APL_ProtPaladin.lua
+APL\titan\APL_HolyPaladin.lua
+APL\titan\APL_ArmsWarrior.lua
+APL\titan\APL_FuryWarrior.lua
+APL\titan\APL_SurvivalHunter.lua
+APL\titan\APL_MarksmanHunter.lua
+APL\titan\APL_BMHunter.lua
+APL\titan\APL_BloodDK.lua
+APL\titan\APL_FrostDK.lua
+APL\titan\APL_UnholyDK.lua
+APL\titan\APL_ElementalShaman.lua
+APL\titan\APL_EnhancementShaman.lua
+APL\titan\APL_RestoShaman.lua
+APL\titan\APL_ShadowPriest.lua
+APL\titan\APL_DiscPriest.lua
+APL\titan\APL_MutilateRogue.lua
+APL\titan\APL_CombatRogue.lua
+APL\titan\APL_SubRogue.lua
+APL\titan\APL_BalanceDruid.lua
+APL\titan\APL_FeralDruid.lua
+APL\titan\APL_RestoDruid.lua
+APL\titan\APL_DemoWarlock.lua
+APL\titan\APL_DestroWarlock.lua
+APL\titan\APL_FrostMage.lua
+APL\titan\APL_FireMage.lua
+APL\titan\APL_ArcaneMage.lua
+APL\titan\APL_AfflictionWarlock.lua
+APL\titan\APL_ProtWarrior.lua
+APL\titan\APL_HolyPriest.lua
+
+# 熊猫人 5.5.4(50504) — 34 专精, 含武僧三系与守护德
+APL\mop\APL_AfflictionWarlock.lua
+APL\mop\APL_ArcaneMage.lua
+APL\mop\APL_ArmsWarrior.lua
+APL\mop\APL_BMHunter.lua
+APL\mop\APL_BalanceDruid.lua
+APL\mop\APL_BloodDK.lua
+APL\mop\APL_BrewmasterMonk.lua
+APL\mop\APL_CombatRogue.lua
+APL\mop\APL_DemoWarlock.lua
+APL\mop\APL_DestroWarlock.lua
+APL\mop\APL_DiscPriest.lua
+APL\mop\APL_ElementalShaman.lua
+APL\mop\APL_EnhancementShaman.lua
+APL\mop\APL_FeralDruid.lua
+APL\mop\APL_FireMage.lua
+APL\mop\APL_FrostDK.lua
+APL\mop\APL_FrostMage.lua
+APL\mop\APL_FuryWarrior.lua
+APL\mop\APL_GuardianDruid.lua
+APL\mop\APL_HolyPaladin.lua
+APL\mop\APL_HolyPriest.lua
+APL\mop\APL_MarksmanHunter.lua
+APL\mop\APL_MistweaverMonk.lua
+APL\mop\APL_MutilateRogue.lua
+APL\mop\APL_ProtPaladin.lua
+APL\mop\APL_ProtWarrior.lua
+APL\mop\APL_RestoDruid.lua
+APL\mop\APL_RestoShaman.lua
+APL\mop\APL_RetPaladin.lua
+APL\mop\APL_ShadowPriest.lua
+APL\mop\APL_SubRogue.lua
+APL\mop\APL_SurvivalHunter.lua
+APL\mop\APL_UnholyDK.lua
+APL\mop\APL_WindwalkerMonk.lua
+
+# 燃烧远征 2.5.6(20506) — 27 专精, 无 DK/武僧
+APL\tbc\APL_AfflictionWarlock.lua
+APL\tbc\APL_ArcaneMage.lua
+APL\tbc\APL_ArmsWarrior.lua
+APL\tbc\APL_BMHunter.lua
+APL\tbc\APL_BalanceDruid.lua
+APL\tbc\APL_CombatRogue.lua
+APL\tbc\APL_DemoWarlock.lua
+APL\tbc\APL_DestroWarlock.lua
+APL\tbc\APL_DiscPriest.lua
+APL\tbc\APL_ElementalShaman.lua
+APL\tbc\APL_EnhancementShaman.lua
+APL\tbc\APL_FeralDruid.lua
+APL\tbc\APL_FireMage.lua
+APL\tbc\APL_FrostMage.lua
+APL\tbc\APL_FuryWarrior.lua
+APL\tbc\APL_HolyPaladin.lua
+APL\tbc\APL_HolyPriest.lua
+APL\tbc\APL_MarksmanHunter.lua
+APL\tbc\APL_MutilateRogue.lua
+APL\tbc\APL_ProtPaladin.lua
+APL\tbc\APL_ProtWarrior.lua
+APL\tbc\APL_RestoDruid.lua
+APL\tbc\APL_RestoShaman.lua
+APL\tbc\APL_RetPaladin.lua
+APL\tbc\APL_ShadowPriest.lua
+APL\tbc\APL_SubRogue.lua
+APL\tbc\APL_SurvivalHunter.lua
+
+# 经典旧世 1.15.9(11509) — 20 专精, 无 DK/武僧
+APL\vanilla\APL_AfflictionWarlock.lua
+APL\vanilla\APL_ArcaneMage.lua
+APL\vanilla\APL_ArmsWarrior.lua
+APL\vanilla\APL_BMHunter.lua
+APL\vanilla\APL_BalanceDruid.lua
+APL\vanilla\APL_CombatRogue.lua
+APL\vanilla\APL_DemoWarlock.lua
+APL\vanilla\APL_DestroWarlock.lua
+APL\vanilla\APL_ElementalShaman.lua
+APL\vanilla\APL_EnhancementShaman.lua
+APL\vanilla\APL_FeralDruid.lua
+APL\vanilla\APL_FireMage.lua
+APL\vanilla\APL_FrostMage.lua
+APL\vanilla\APL_FuryWarrior.lua
+APL\vanilla\APL_MarksmanHunter.lua
+APL\vanilla\APL_MutilateRogue.lua
+APL\vanilla\APL_RetPaladin.lua
+APL\vanilla\APL_ShadowPriest.lua
+APL\vanilla\APL_SubRogue.lua
+APL\vanilla\APL_SurvivalHunter.lua
+
+# 装载器与导入器: 必须在全部 APL 数据之后(装载器要把本端的池挂到 HuaGuDuo.APLs)
+APL\APL_Loader.lua
+APL\APL_ImportDecode.lua
+APL\APL_Importer.lua
+
+# 2026-12-29 M4: 执行器归入 Core\; 表现层三件套归入 UI\ (文件改名去掉 HGD_ 前缀, 全局名不变)
+Core\Executor.lua
+# 2026-12-30 M6 治疗一键驱散: 只在治疗专精且 dispelEnabled 开启时, 把队伍可驱散debuff 提升为最高优先级动作
+# (预生成 [@unit] 宏行, 走既有安全按钮); 默认关闭时不注入任何行, 推荐逐拍零变化
+Core\Dispel.lua
+# 2026-12-30 M6 阶段1: HUD 只读数据层(场景快照/推荐快照/能力探测), 先于调度层与 UI
+Core\HudData.lua
+# 2026-12-30 M6 阶段1: HUD 统一调度层(模块注册/P0-P3/密度/场景/临时提示/性能账本)
+Core\Vehicle.lua
+# M7 载具战(feat/ui-vehicle): 载具检测(走 Core\Compat 三级级联) + autoOff/keep/custom 三档 +
+# 载具循环槽(复用 APL 导入链路). 不碰安全按钮/键位; UI\HudManager/UI\UI 读它的休眠标记
+UI\HudManager.lua
+UI\UI.lua
+# 2026-12-30 六页设置面板(feat/settings-6page): 新面板默认入口, 依赖 UI/UI.lua 的注册表与配色表
+UI\Settings6.lua

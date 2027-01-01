@@ -1,0 +1,134 @@
+层级纪律检查：扫描 130 个 .lua（跳过 Core/Compat.lua / Libs / tools）
+  加载顺序：HuaGuDuo.toc 第 31 行加载 Core/Compat.lua（Engine.lua 第 42 行）
+  允许项：36 处（诊断只读探测 + 已登记例外）
+    - APL/APL_Importer.lua: APL 导入沙箱：为被导入的 APL 构造客户端环境，属解码边界
+  APL 数据文件越界项：6 处（APL 池走 Core/APLEnv 环境注入，保留白名单）
+
+直调原生 API 清单（14 个跨版本敏感 API，M2 Step 0 冻结口径）：
+  合计 617 处（冻结基线 551，较基线 +66）
+    APL 数据/导入层 611 处（基线 446，较基线 +165）→ M3 处理
+    核心层 Engine/AuraQuery/Executor 0 处（基线 81）→ M2 清零目标
+    其余 UI/HGD_* 6 处 → M4/后续处理
+  按文件：
+    APL/titan/APL_ShadowPriest.lua: 35 [APL·M3]
+    APL/mop/APL_ShadowPriest.lua: 26 [APL·M3]
+    APL/titan/APL_ProtWarrior.lua: 24 [APL·M3]
+    APL/titan/APL_ArmsWarrior.lua: 23 [APL·M3]
+    APL/titan/APL_BMHunter.lua: 23 [APL·M3]
+    APL/titan/APL_FrostMage.lua: 23 [APL·M3]
+    APL/titan/APL_DemoWarlock.lua: 22 [APL·M3]
+    APL/titan/APL_FuryWarrior.lua: 22 [APL·M3]
+    APL/titan/APL_HolyPaladin.lua: 22 [APL·M3]
+    APL/titan/APL_BloodDK.lua: 19 [APL·M3]
+    APL/titan/APL_FireMage.lua: 19 [APL·M3]
+    APL/titan/APL_RestoDruid.lua: 19 [APL·M3]
+    APL/titan/APL_DestroWarlock.lua: 18 [APL·M3]
+    APL/titan/APL_DiscPriest.lua: 18 [APL·M3]
+    APL/titan/APL_AfflictionWarlock.lua: 14 [APL·M3]
+    APL/titan/APL_RestoShaman.lua: 14 [APL·M3]
+    APL/titan/APL_ArcaneMage.lua: 13 [APL·M3]
+    APL/titan/APL_BalanceDruid.lua: 13 [APL·M3]
+    APL/titan/APL_HolyPriest.lua: 11 [APL·M3]
+    APL/titan/APL_MutilateRogue.lua: 11 [APL·M3]
+    APL/titan/APL_FrostDK.lua: 10 [APL·M3]
+    APL/titan/APL_MarksmanHunter.lua: 10 [APL·M3]
+    APL/titan/APL_SurvivalHunter.lua: 10 [APL·M3]
+    APL/titan/APL_SubRogue.lua: 9 [APL·M3]
+    APL/titan/APL_CombatRogue.lua: 8 [APL·M3]
+    APL/titan/APL_ElementalShaman.lua: 8 [APL·M3]
+    APL/titan/APL_UnholyDK.lua: 8 [APL·M3]
+    APL/mop/APL_ProtPaladin.lua: 6 [APL·M3]
+    APL/titan/APL_EnhancementShaman.lua: 6 [APL·M3]
+    APL/HGD_APLUtil.lua: 5
+    APL/mop/APL_BalanceDruid.lua: 5 [APL·M3]
+    APL/tbc/APL_HolyPaladin.lua: 5 [APL·M3]
+    APL/titan/APL_ProtPaladin.lua: 5 [APL·M3]
+    APL/tbc/APL_DiscPriest.lua: 4 [APL·M3]
+    APL/tbc/APL_HolyPriest.lua: 4 [APL·M3]
+    APL/tbc/APL_RestoShaman.lua: 4 [APL·M3]
+    APL/titan/APL_FeralDruid.lua: 4 [APL·M3]
+    APL/titan/APL_RetPaladin.lua: 4 [APL·M3]
+    APL/mop/APL_BloodDK.lua: 3 [APL·M3]
+    APL/mop/APL_FrostDK.lua: 3 [APL·M3]
+    APL/mop/APL_FrostMage.lua: 3 [APL·M3]
+    APL/mop/APL_UnholyDK.lua: 3 [APL·M3]
+    APL/tbc/APL_AfflictionWarlock.lua: 3 [APL·M3]
+    APL/tbc/APL_BalanceDruid.lua: 3 [APL·M3]
+    APL/tbc/APL_DemoWarlock.lua: 3 [APL·M3]
+    APL/tbc/APL_DestroWarlock.lua: 3 [APL·M3]
+    APL/tbc/APL_RestoDruid.lua: 3 [APL·M3]
+    APL/tbc/APL_ShadowPriest.lua: 3 [APL·M3]
+    APL/vanilla/APL_AfflictionWarlock.lua: 3 [APL·M3]
+    APL/vanilla/APL_BalanceDruid.lua: 3 [APL·M3]
+    APL/vanilla/APL_DemoWarlock.lua: 3 [APL·M3]
+    APL/vanilla/APL_DestroWarlock.lua: 3 [APL·M3]
+    APL/vanilla/APL_ElementalShaman.lua: 3 [APL·M3]
+    APL/vanilla/APL_ShadowPriest.lua: 3 [APL·M3]
+    APL/mop/APL_BrewmasterMonk.lua: 2 [APL·M3]
+    APL/mop/APL_DestroWarlock.lua: 2 [APL·M3]
+    APL/mop/APL_ElementalShaman.lua: 2 [APL·M3]
+    APL/mop/APL_FireMage.lua: 2 [APL·M3]
+    APL/mop/APL_GuardianDruid.lua: 2 [APL·M3]
+    APL/mop/APL_ProtWarrior.lua: 2 [APL·M3]
+    APL/mop/APL_SurvivalHunter.lua: 2 [APL·M3]
+    APL/mop/APL_WindwalkerMonk.lua: 2 [APL·M3]
+    APL/tbc/APL_EnhancementShaman.lua: 2 [APL·M3]
+    APL/tbc/APL_FireMage.lua: 2 [APL·M3]
+    APL/APL_Importer.lua: 1
+    APL/mop/APL_AfflictionWarlock.lua: 1 [APL·M3]
+    APL/mop/APL_ArcaneMage.lua: 1 [APL·M3]
+    APL/mop/APL_ArmsWarrior.lua: 1 [APL·M3]
+    APL/mop/APL_BMHunter.lua: 1 [APL·M3]
+    APL/mop/APL_CombatRogue.lua: 1 [APL·M3]
+    APL/mop/APL_DemoWarlock.lua: 1 [APL·M3]
+    APL/mop/APL_DiscPriest.lua: 1 [APL·M3]
+    APL/mop/APL_EnhancementShaman.lua: 1 [APL·M3]
+    APL/mop/APL_FeralDruid.lua: 1 [APL·M3]
+    APL/mop/APL_FuryWarrior.lua: 1 [APL·M3]
+    APL/mop/APL_HolyPriest.lua: 1 [APL·M3]
+    APL/mop/APL_MarksmanHunter.lua: 1 [APL·M3]
+    APL/mop/APL_MutilateRogue.lua: 1 [APL·M3]
+    APL/mop/APL_RetPaladin.lua: 1 [APL·M3]
+    APL/mop/APL_SubRogue.lua: 1 [APL·M3]
+    APL/tbc/APL_ArcaneMage.lua: 1 [APL·M3]
+    APL/tbc/APL_ArmsWarrior.lua: 1 [APL·M3]
+    APL/tbc/APL_BMHunter.lua: 1 [APL·M3]
+    APL/tbc/APL_CombatRogue.lua: 1 [APL·M3]
+    APL/tbc/APL_ElementalShaman.lua: 1 [APL·M3]
+    APL/tbc/APL_FeralDruid.lua: 1 [APL·M3]
+    APL/tbc/APL_FrostMage.lua: 1 [APL·M3]
+    APL/tbc/APL_FuryWarrior.lua: 1 [APL·M3]
+    APL/tbc/APL_MarksmanHunter.lua: 1 [APL·M3]
+    APL/tbc/APL_MutilateRogue.lua: 1 [APL·M3]
+    APL/tbc/APL_ProtPaladin.lua: 1 [APL·M3]
+    APL/tbc/APL_ProtWarrior.lua: 1 [APL·M3]
+    APL/tbc/APL_RetPaladin.lua: 1 [APL·M3]
+    APL/tbc/APL_SubRogue.lua: 1 [APL·M3]
+    APL/tbc/APL_SurvivalHunter.lua: 1 [APL·M3]
+    APL/vanilla/APL_ArcaneMage.lua: 1 [APL·M3]
+    APL/vanilla/APL_ArmsWarrior.lua: 1 [APL·M3]
+    APL/vanilla/APL_BMHunter.lua: 1 [APL·M3]
+    APL/vanilla/APL_CombatRogue.lua: 1 [APL·M3]
+    APL/vanilla/APL_EnhancementShaman.lua: 1 [APL·M3]
+    APL/vanilla/APL_FeralDruid.lua: 1 [APL·M3]
+    APL/vanilla/APL_FireMage.lua: 1 [APL·M3]
+    APL/vanilla/APL_FrostMage.lua: 1 [APL·M3]
+    APL/vanilla/APL_FuryWarrior.lua: 1 [APL·M3]
+    APL/vanilla/APL_MarksmanHunter.lua: 1 [APL·M3]
+    APL/vanilla/APL_MutilateRogue.lua: 1 [APL·M3]
+    APL/vanilla/APL_RetPaladin.lua: 1 [APL·M3]
+    APL/vanilla/APL_SubRogue.lua: 1 [APL·M3]
+    APL/vanilla/APL_SurvivalHunter.lua: 1 [APL·M3]
+  按 API：
+    GetSpellTexture: 391
+    GetSpellInfo: 63
+    UnitChannelInfo: 43
+    UnitCastingInfo: 46
+    GetSpellCooldown: 21
+    IsSpellInRange: 32
+    IsSpellKnown: 13
+    UnitDebuff: 5
+    GetItemSpell: 1
+    GetInventoryItemCooldown: 2
+  直调 API：除白名单 2 个文件外均为 0 处 — 通过
+  违规：0 处 — 通过

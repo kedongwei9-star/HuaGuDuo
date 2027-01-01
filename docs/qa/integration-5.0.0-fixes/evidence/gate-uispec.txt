@@ -1,0 +1,6 @@
+== 9) 表现层加载冒烟（兜底 + 四 flavor TOC）==
+  titan/HuaGuDuo exit=0 结果: 434 通过, 0 失败
+  mop/HuaGuDuo_Mists exit=0 结果: 434 通过, 0 失败
+  tbc/HuaGuDuo_TBC exit=0 结果: 434 通过, 0 失败
+  vanilla/HuaGuDuo_Vanilla exit=0 结果: 435 通过, 0 失败
+  titan/HuaGuDuo_Wrath exit=0 结果: 434 通过, 0 失败

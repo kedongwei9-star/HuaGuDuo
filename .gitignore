@@ -26,8 +26,15 @@ docs/qa/api_factbase/.cache/
 tools/.cache/
 node_modules/
 
+# ---- Python 缓存（tools/ 脚本运行产生的字节码，不入库也不进包）----
+__pycache__/
+*.pyc
+
 # ---- 本机路径配置（每人一份，不入库）----
 sync.config.ps1
+
+# ---- 会话附件（任务上传的方案/截图，不入库）----
+.attachments/
 
 # ---- 编辑器与系统缓存 ----
 .vscode/
@@ -42,6 +49,8 @@ desktop.ini
 *.zip
 *.7z
 *.rar
+# [2026-12-29 M5] 白名单打包输出目录（tools/package.py 默认 --out dist）：包与清单都可重新生成
+dist/
 
 # ---- 同步脚本导出的临时目录 ----
 _sync_export/

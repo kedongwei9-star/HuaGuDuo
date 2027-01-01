@@ -1,0 +1,4 @@
+titan ticks=3000
+mop ticks=3400
+tbc ticks=2700
+vanilla ticks=2000

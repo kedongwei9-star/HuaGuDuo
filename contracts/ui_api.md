@@ -8,7 +8,7 @@
 | Owner | 系统架构师（@architect） |
 | 实现方 | UI 框架工程师（@ui-framework） |
 | 消费方 | 视觉设计师、QA、专精开发（只读） |
-| 最后更新 | 2026-12-07 |
+| 最后更新 | 2026-12-30 |
 
 ## 0. 范围与实现映射
 
@@ -16,11 +16,10 @@
 
 | 逻辑模块 | 真实实现路径 |
 | --- | --- |
-| 面板、设置页、主图标、队列、资源条 | `UI.lua` |
-| HUD 模块宿主 | `HGD_HudModules.lua` |
-| 发光库封装 | `HGD_Glow.lua` |
-| 贴图资源 | `HGD_*.tga`、`HuaGuDuo.tga` |
-| 数据来源 | `Executor.lua` 快照 + `Engine.*` 只读接口 |
+| 面板、设置页、主图标、队列、资源条 | `UI/UI.lua` |
+| HUD 调度层（模块注册/显隐/密度/临时提示） | `UI/HudManager.lua` |
+| 贴图资源 | `Media/HGD_*.tga`、`Media/HuaGuDuo.tga` |
+| 数据来源 | `Core/Executor.lua` 快照 + `Engine.*` 只读接口 |
 
 约定：
 
@@ -28,66 +27,22 @@
 - UI 不得绕过模块宿主自行新增 `OnUpdate`。
 - 新增 UI 数据字段先改本契约。
 
-## 1. 组件注册
+## 1. 组件注册（`HudManager`）
 
-### 1.1 `HudModules.Register(id, def)`
+> [2026-12-30 5.0.1 P0-03] 旧模块宿主 `UI/HudModules.lua` 已停用：5 个 TOC 曾加载它，但全仓
+> `Register` 调用点为 0，加载期照样建驱动帧 + 0.08s 空跑。现该文件已删除、5 个 TOC 摘除该行，
+> 唯一宿主是 `UI/HudManager.lua`（接口见 §9.2）。历史实现可回溯 `ff58b02:UI/HudModules.lua`。
 
-```lua
-HudModules.Register("hud.mainslot", {
-  default = true,
-  lockEnabled = true,
-  Create = function(host) end,
-  Enable = function() end,
-  Disable = function() end,
-  Layout = function(scale) end,
-  Update = function() end,
-})
-```
-
-- 路径：[HGD_HudModules.lua](../HGD_HudModules.lua) `Register`。
-- 返回 `true` 表示注册成功；重复 id、非表 def、缺任一接口均返回 `false` 且不抛错。
-- `Update` 由宿主统一调度，禁止模块内部再建驱动帧。
-
-| 字段 | 类型 | 必填 | 说明 |
-| --- | --- | --- | --- |
-| `id` | string | 是 | 命名规范 `hud.<区域>.<名称>`，小写，稳定不复用 |
-| `def.Create` | function | 是 | 只执行一次；受保护帧创建必须在非战斗 |
-| `def.Enable` | function | 是 | 开启时调用，允许重复调用 |
-| `def.Disable` | function | 是 | 关闭时调用，必须可重入 |
-| `def.Layout` | function(scale) | 是 | 幂等重排，战斗中允许调用 |
-| `def.Update` | function | 是 | 0.08s 节拍内执行，必须轻量 |
-| `def.default` | boolean | 否 | 缺省开关，默认 `true` |
-| `def.lockEnabled` | boolean | 否 | 为 `true` 时不可关闭（主槽必须锁） |
-
-### 1.2 生命周期
-
-```text
-加载期: Register(仅登记，不创建帧)
-登录/非战斗: Bootstrap → Create → Enable → Layout(scale)
-运行期: 每 0.08s UpdateAll；开关切换 SetEnabled
-面板隐藏: SetActive(false) → 驱动帧 Hide，彻底停表
-面板显示: SetActive(true) → 立即补一拍
-战斗中: 只允许 Layout / Update；禁止 Create / Disable 受保护帧重建
-```
-
-### 1.3 宿主接口
-
-| 接口 | 返回 | 说明 |
-| --- | --- | --- |
-| `HudModules.Bootstrap()` | boolean | 非战斗调用；战斗中返回 false |
-| `HudModules.UpdateAll()` | 无 | 仅调度已启用且已创建模块，单模块 `pcall` 隔离 |
-| `HudModules.LayoutAll(scale)` | 无 | 统一重排 |
-| `HudModules.SetActive(on)` | 无 | 显隐门控，隐藏即停表 |
-| `HudModules.SetEnabled(id, on)` | boolean | 持久化到 `HuaGuDuoDB.hud.modules[id]` |
-| `HudModules.IsRegistered/IsEnabled/IsCreated/IsActive(id)` | boolean | 状态查询 |
-| `HudModules.ListModules()` | table | 调试用：id/enabled/created/default |
-| `HudModules.ResetToDefaults()` | boolean | 清空持久化开关并重放 |
+- 注册入口 `HudManager.register(id, def)`；`def` 必填 `Show` / `Hide`，可选 `priority`(P0–P3)、
+  `densities`、`Ensure`、`Layout`、`Refresh`、`cond`、`autoCond`、`temp`。
+- 元素创建一次复用，禁止「每拍重建 frame」；模块不做职业判断，只消费 `HudData` / `Executor` 快照。
+- 每个模块回调独立 `pcall` 隔离，出错只计数（`HudManager.stats.errors`），不拖垮推荐链路。
 
 ## 2. 刷新频率
 
 | 对象 | 频率 | 来源 | 约束 |
 | --- | --- | --- | --- |
-| HUD 模块 `Update` | 0.08s | 宿主驱动帧 | 单模块 ≤ 0.1 ms，全模块 ≤ 0.5 ms |
+| HUD 模块 `Show`/`Hide`/`Refresh` | 场景/推荐变化（事件 + 0.5s 采样） | `HudManager.refresh` | 签名未变直接跳过；无常驻 0.08s 驱动帧 |
 | 主图标 | 与推荐求值同步 + 0.08s 兜底 | `Executor` 快照 | 不得单独触发 APL 求值 |
 | 队列轨 | ≥ 0.5s | `Executor.getRecommendationChain(3)` | 高开销，禁止每拍调用 |
 | 资源条 | 面板显示时 `OnUpdate` + 0.08s 门控 | `Engine.manaPct/targetHpPct` | 隐藏时停表 |
@@ -97,7 +52,7 @@ HudModules.Register("hud.mainslot", {
 
 禁止：
 
-- 新增第二个 0.08s 级驱动帧。
+- 新增常驻 0.08s 级驱动帧（旧 `HudModules` 宿主已停用，节拍统一由 `HudManager` 场景驱动）。
 - 在 `OnUpdate` 中调用 `getRecommendationChain` 或完整 APL。
 - 面板隐藏后继续空转。
 
@@ -105,10 +60,9 @@ HudModules.Register("hud.mainslot", {
 
 | 状态位 | 位置 | 类型 | 语义 |
 | --- | --- | --- | --- |
-| `HuaGuDuoDB.hud.modules[id]` | SavedVariables | boolean | 单模块开关，缺省取 `def.default` |
-| `HudModules.IsActive()` | 运行时 | boolean | 面板是否可见、宿主是否调度 |
-| `HudModules._lastError` | 运行时 | string \| nil | 最近一次模块错误，调试读 |
-| `lastScale` | 宿主内部 | number | 最近一次布局缩放 |
+| `HudManager.active` | 运行时 | table | 本拍活跃模块 id 列表（只读） |
+| `HudManager.isSuspended()` | 运行时 | boolean | 暂停（隐藏/死亡）时不再跑任何模块回调 |
+| `HudManager.stats` / `HudManager.lastError` | 运行时 | table / string \| nil | 性能账本与最近一次模块错误 |
 | `Executor.lastSpellID` | 运行时快照 | number | 当前推荐，0 = 无 |
 | `Executor.lastIcon` | 运行时快照 | string \| nil | 图标 |
 | `Executor.lastMacro` | 运行时快照 | string \| nil | 宏体 |
@@ -119,7 +73,8 @@ HudModules.Register("hud.mainslot", {
 
 状态位变更规则：
 
-- 开关类只经 `SetEnabled` / `ResetToDefaults` 写入，禁止直接改表后不重放。
+- 开关类只经 `SetEnabled` / `UI.resetSettings()` 写入，禁止直接改表后不重放。
+- 设置键的写入口径由设置键注册表 `UI.SETTINGS.keys` 统一定义（见 §10），"恢复默认/导出/导入/迁移"共用同一份清单。
 - 引擎快照只读；UI 不得为了「让显示不闪」回写 `lastSpellID`。
 
 ## 4. 数据来源
@@ -152,7 +107,7 @@ HudModules.Register("hud.mainslot", {
 
 ### 4.4 跑马灯（术语映射）
 
-- 历史：跑马灯为环绕主图标的霓虹巡边，已于 2026-11-04 整体移除，改为图标四边四向资源条（见 [UI.lua](../UI.lua) `layoutResBars` 注释）。
+- 历史：跑马灯为环绕主图标的霓虹巡边，已于 2026-11-04 整体移除，改为图标四边四向资源条（见 [UI/UI.lua](../UI/UI.lua) `layoutResBars` 注释）。
 - 现行契约中「跑马灯」= 四边资源条轨道 + 高亮，数据源与 §4.3 相同。
 - 如需恢复巡边效果：必须提 RFC，说明渲染开销与可关闭开关，且默认关闭。
 
@@ -164,7 +119,7 @@ HudModules.Register("hud.mainslot", {
   ▼
 UI 主图标刷新(同拍或下一拍)
   │
-  ├─ 0.08s 宿主节拍 → 各模块 Update：
+  ├─ 场景/推荐变化 → HudManager.refresh → 各模块 Show/Hide/Refresh：
   │     · 主槽读快照
   │     · 资源条读 Engine（命中帧内缓存）
   │     · CD 读 GetSpellCooldown/SERVER_CD
@@ -178,11 +133,11 @@ UI 主图标刷新(同拍或下一拍)
 
 | 场景 | 行为 |
 | --- | --- |
-| 模块 `Create` 抛错 | 宿主 `pcall` 捕获，写 `_lastError`，其余模块继续 |
-| 模块 `Update` 抛错 | 同上，单次报错不注销模块 |
+| 模块 `Ensure`/`Show` 抛错 | `HudManager` 的 `pcall` 捕获，写 `lastError` 并计数，其余模块继续 |
+| 模块 `Refresh` 抛错 | 同上，单次报错不注销模块 |
 | 缺贴图 | `probeFile` 探测后回退纯色/默认图标，不报错 |
 | 存档缺 `hud` 表 | 惰性创建，不覆盖旧字段 |
-| 战斗中开关受保护模块 | `SetEnabled` 返回 false，不排队重试 |
+| 战斗中开关受保护模块 | `HudManager.refresh` 只做 Hide/Show 与布局，不在战斗中重建受保护帧 |
 | 缩放到极端值 | `Layout` 钳制最小/最大尺寸，保持可点击 |
 | API 缺失（客户端差异） | 特性探测 + 降级，禁止写 `_G` 兜底 |
 
@@ -195,8 +150,8 @@ UI 主图标刷新(同拍或下一拍)
 ## 7. 红线约束
 
 1. 四专精冻结：UI 不得为「让某专精看起来更好」改动四个冻结 APL 文件。
-2. 禁区注释：UI 不得触碰 [Executor.lua](../Executor.lua) 顶部 1–5 条释放层禁区。
-3. 性能预算：0.08s 节拍总耗时 ≤ 0.5 ms；面板隐藏必须停表。
+2. 禁区注释：UI 不得触碰 [Core/Executor.lua](../Core/Executor.lua) 顶部 1–5 条释放层禁区。
+3. 性能预算：单次 `refresh` 总耗时 ≤ 0.5 ms；面板隐藏/死亡必须暂停且停采样帧。
 4. 只推荐不代打：UI 不得模拟点击、不得调用 `CastSpellByName`、不得自动选目标。
 
 ## 8. 变更记录
@@ -204,3 +159,270 @@ UI 主图标刷新(同拍或下一拍)
 | 版本 | 日期 | 变更 | 作者 |
 | --- | --- | --- | --- |
 | c1.0 | 2026-12-07 | 首版，冻结模块宿主接口、刷新频率与快照字段 | 系统架构师 |
+| c1.1 | 2026-12-30 | P0-03：停用并删除 `UI/HudModules.lua`（0 Register / 加载期建帧 + 0.08s 空跑），宿主统一为 `HudManager` | 系统架构师 |
+| c1.2 | 2026-12-30 | 总览修复：设置键注册表（§10）、`showPage` 页号归位、删除死资产 `UI/Glow.lua` + `LibCustomGlow-1.0` | 开发工程师 |
+| c1.3 | 2026-12-31 | 语音/朗读整体下线：删除音频目录、索引表与播放器模块，删 `tts*` 键/命令/面板页（六页→五页）；`CONFIG_VERSION` 保持 30 | 开发工程师 |
+
+## 8. 2026-12-29 HUD 增强轮（信息带/角标/去主题）
+
+本轮只动表现层与设置/音频，不改推荐逻辑与任何 APL 数据。
+
+### 8.1 三槽信息带（替代原五槽）
+
+| 项 | 契约 |
+| --- | --- |
+| 槽数 | `HUD_SLOTS = 3`，中心槽下标 `HUD_MID = 2`：左=已释放（上一推荐）、中=当前、右=将释放（后继） |
+| 数据源 | 左来自 UI 侧历史（最多 1 项），中来自 `Executor.getLastSpell()`，右来自 `Executor.getRecommendationChain(2)` 的第 2 项（≥0.5s 节流） |
+| 尺寸 | 中心槽 `40*scale`；两侧槽 `40*scale*hudSideScale`（默认 0.75，合法 0.5–1.0） |
+| 整槽 alpha | `max(0.08, 1-0.46d)`，d=距中心格数：中心 1.00、两侧 0.54；落在**槽 frame**（图标/文字/边框整体继承），空槽 0 |
+| 布局 | 三槽中心同一水平线，中心槽居中，两侧以中心槽左右边各留 `HUD_GAP` 锚定；面板宽 = 中心 + 2*(侧+gap) + 2*pad，随缩放与 `hudSideScale` 重算，不重叠 |
+| GCD 圈 | 仍锚中心槽（`layoutHud`） |
+| 对外审计口 | `UI.hudBand = { slots, mid=2, total=3, alphaAt(i), slotAlpha(i), current() }`；`UI.layoutHud()` 幂等重排 |
+
+### 8.2 信息带渐隐 `hudFade`（只作用于信息带）
+
+- `HuaGuDuoDB.hudFade`（默认 `true`）：非战斗且鼠标不在信息带热区 → 目标 alpha 0；鼠标移入或进战 → 1；`OnUpdate` 线性插值 0.25s，只 `SetAlpha` 不 `Hide`，`EnableMouse(true)` 全程保持（非点击穿透）。
+- 热区 = 主面板整块（`OnEnter/OnLeave`）；拖动期间强制可见，松手按 `IsMouseOver` 复位。
+- 角标**不参与**本状态机（见 8.3），`applyHudAlpha` 只写主面板。
+- 对外审计口：`UI.hudFade = { state(), tick(dt), setHover(v), refreshHover() }`。
+
+### 8.3 角标可见性与菜单
+
+- 可见性：默认 alpha 0（frame 仍 Show，alpha 0 也能命中）；**仅非战斗且鼠标经过角标热区**时 alpha 1，离开淡出（0.15s）；战斗中强制 alpha 0 且 `EnableMouse(false)`，脱战后 `EnableMouse(true)` 并按 `IsMouseOver` 恢复；菜单打开期间保持可见。
+- 交互：左键打开五项菜单（切换 APL / 自定义技能 / 切换模式 / 打开主界面 / 设置），右键直接开主界面；菜单点外部（全屏透明 catcher）或 Esc 关闭；不新增第二个常驻按钮；朝内箭头保留。
+- 菜单复用现有入口：`UI.openAPLPicker`（基本页 APL 方案下拉）、`UI.openSpellList`（输出页技能自动释放列表）、`UI.openSettings`（显示页）。
+- 对外审计口：`UI.badgeVis = { state(), tick(dt), refresh(), setHover(v) }`、`UI.badgeMenu = { count, labels, open/close/isOpen }`、`UI.cycleTargetMode()`。
+
+### 8.4 `hideHud`（默认 false）
+
+- 开启后只隐藏信息带（`Hide`，不占视觉），推荐计算、按键施放、模式切换全部继续；角标仍按 8.3 可访问菜单。
+- 与 `showIcon` 并存：任一为关闭即不显示信息带；可见性统一走 `UI.applyHudVisibility()`。
+- 存档键 `HuaGuDuoDB.hideHud`，参与设置页/恢复默认/导出导入/syncUI。
+
+### 8.5 音频播报（2026-12-31 整体下线）
+
+- 原子系统（构建期合成的技能名口播音频、索引表 `Data/VoiceIndex.lua`、播放器 `UI/Voice.lua`、
+  `tts*` 存档键、设置页分区、`/hgd` 子命令）已整体删除，主包不再分发任何音频。
+- 对外契约：`HuaGuDuo.Voice` / `HuaGuDuo.VoiceIndex` **不存在**；任何代码不得再引用，
+  出现即被 `tools/check_toc.py`（TOC/源码/音频卫生）与 `tools/check_audio_removed.py`（含负向对照）判失败。
+- 旧存档里的 `tts*` 键不迁移、不清理、不消费，`CONFIG_VERSION` 保持 30。
+
+### 8.6 主题/皮肤下架（只保留默认外观）
+
+- 删除：`UI.skins`（默认/暗夜/金辉）、`UI.applySkin`、`UI.skinWidgets`、`UI.skinAdd` 的"换肤重绘"语义、设置页"皮肤"选择行、`db.skin`/`db.skinCustom` 默认值与导出键。
+- 保留：`UI.C` 默认配色表、`UI.paintDefault(fn)`（创建时按默认配色画一次）、`Media/HGD_*.tga` 浮雕素材、主面板/HUD 基础布局。
+- 迁移：旧存档 `skin`/`skinCustom` 在 `applyDefaults` 中一次性清为 `nil`（幂等）。
+- 结论：插件只有一套默认外观，不再有主题切换/预览/按主题重刷入口；`git grep -i skin` 不应命中活代码。
+
+## 9. HUD 统一调度层（M6 阶段1，方案 §8.1/§8.2，2026-12-30）
+
+> 本节只新增**只读消费接口**与调度规则，不改变既有推荐/施法链路；`UI.lua` 里已有的信息带/角标/渐隐接口（§8）不变。
+
+### 9.1 数据层 `HuaGuDuo.HudData`（`Core/HudData.lua`）
+
+只读快照，禁止写入；`UI`/`HudManager` 只能读。
+
+| 接口 | 返回 | 说明 |
+| --- | --- | --- |
+| `HudData.sceneRef` | table | 场景快照（唯一实例，只读）：`combat / hasTarget / hostileTarget / targetDead / targetGUID / groupSize / groupKind / multi / multiCount / moving / danger / hpPct / dead / encounter / rev` |
+| `HudData.sample(full)` | boolean | 采样并提交；`full=true` 同时采动态量（多目标/移动/危险）。返回"这一拍是否有变化" |
+| `HudData.sampleNow()` | boolean | 跳过去抖，立即提交静态+动态（诊断/测试用） |
+| `HudData.onChange(fn)` | number | 注册场景变化回调 `fn(kinds, scene)`；`kinds = {combat/target/group/dynamic/dead}` |
+| `HudData.recommend()` | table | 推荐快照（复用实例）：`id / name / icon / isNoop / history / chain` |
+| `HudData.capabilities()` | table | 本客户端接口可用性（供 `/hgd hudstats` 与差距报告引用，不写猜的） |
+| `HudData.clearDynamic()` | — | 脱战/进出世界时把多目标/移动/危险归零 |
+
+数据来源与可信度：
+
+- 战斗：`InCombatLockdown()` / `UnitAffectingCombat("player")`；目标：`UnitExists/UnitCanAttack/UnitIsDeadOrGhost/UnitGUID`；队伍：`GetNumGroupMembers`（缺失回落 `GetNumPartyMembers+1`）。
+- 单/多目标：`Engine.getAOECount(9.9)`（与 APL 同一数据源，自带 `targetMode`/`disableAOE` 口径）；取不到则 `multiCount=nil`（未知），**不推断**。
+- 移动：`Engine.isMoving()`（内部优先 `GetUnitSpeed`），拿不到 `moving=nil`。
+- 危险：`Engine.targetHpPct("player")`，滞回 35% 进 / 45% 出；不做机制预测、不做首领技能预警。
+- 去抖：目标 0.15s、队伍 0.30s（一次性延时帧，事件后自停）；战斗/生死即时提交。
+
+### 9.2 调度层 `HuaGuDuo.HudManager`（`UI/HudManager.lua`）
+
+| 接口 | 说明 |
+| --- | --- |
+| `HudManager.register(id, def)` | 注册模块；`def` 必填 `Show`/`Hide`，可选 `priority`(P0–P3=0–3)、`densities`、`Ensure`、`Layout`、`Refresh`、`cond(scene,ctx)`（硬规则）、`autoCond`（仅 `hudAutoAdapt` 开时生效）、`temp` |
+| `HudManager.attach(frame)` | 绑定信息带主面板（宿主），只调一次 |
+| `HudManager.setHudShown(v)` | 基础可见性入口（总开关 & 技能带 & `!hideHud`），值变化才重算 |
+| `HudManager.refresh(force)` | 重算显隐；签名未变时直接跳过（不计应用） |
+| `HudManager.push(key,text,priority,duration)` / `clearTemp(key)` | 临时提示层（P0/P1/P3），到期自动淡出；同时最多 2 条 |
+| `HudManager.onRecommendationChanged()` | 推荐变化通知：仅"辅助"密度推一条 P3 诊断摘要（3s 消退） |
+| `HudManager.layout()` | 字号/锚点随缩放重排（由 `UI.layoutHud` 调用） |
+| `HudManager.stats` / `HudManager.report()` | 性能账本与 `/hgd hudstats` 输出行 |
+
+规则：
+
+- **分级与限额**：模块按 `priority` 升序；常驻模块上限 `极简 3 / 标准 4 / 辅助 5`，临时提示层不计入（自动消退）。低优先级不得挤占高优先级。
+- **密度**：`hudDensity`（`minimal|standard|assist`，默认 `minimal`）；只决定"显示哪些模块的组合"，**不参与任何推荐/施法判定**。P3 只作短暂提示，不存在常驻 P3 模块。
+- **自动适配**：`hudAutoAdapt`（默认 `true`）。关闭后 `autoCond` 不生效，但规范 §4.2 的"不显示过期信息"硬规则（`cond`）仍生效——玩家手动配置优先于自动规则，因此 `hudFade=false`（用户显式要求常显）时信息带常显。
+- **性能**：元素创建一次复用；`refresh` 只在密度/自动适配/场景/可见性/临时提示变化时真正执行；隐藏/死亡时全部 `Hide` 且不跑模块回调、停掉 0.5s 采样帧（隐藏不空转）；不新增高频 `OnUpdate`。
+- **隔离**：每个模块 `cond/Ensure/Show/Hide/Refresh/Layout` 均 `pcall` 包裹，报错只计数并跳过该模块，不影响推荐链路与其它模块恢复。
+- **场景清理**：脱战/换目标时 `UI` 通过 `HudManager.onScene` 清空"已释放/后继链"并作废上一拍显示缓存，不留上一目标的残留信息。
+- **审计口**：`HudManager.{count,orderedIds,get,active,activeCount,tempCount,tempKeys,bestTemp,tempText,auxText,auxShown,tickerActive,isSuspended,density,autoAdapt,cycleDensity,LIMIT,DENSITIES,DENSITY_LABEL}`。
+
+### 9.3 设置项（新增）
+
+`hudDensity`、`hudAutoAdapt`：写入 `applyDefaults`（默认 `minimal` / `true`，非法值回落），参与设置页"显示"页、恢复默认、`/hgd export` / `/hgd import` 白名单、`syncUI` 回填与 `HudManager.refresh(true)`。
+
+
+## 10. 设置面板对外出口与设置键注册表（2026-12-30 总览修复）
+
+> 本节只收敛"对外出口表述"与"设置键清单来源"，不改设置页视觉与控件位置（6 页视觉重排不在本轮范围）。
+
+### 10.1 对外依赖面（唯一口径）
+
+| 入口 | 位置 | 外部是否可依赖 | 说明 |
+| --- | --- | --- | --- |
+| `UI.openConfig()` | `UI/UI.lua` | **是（唯一）** | 面板外部唯一被调用的入口：`APL/APL_Importer.lua`（外部方案导入成功后打开面板）；`/hgd` 命令与角标菜单里的同名调用都在 `UI/UI.lua` 内部，不属于外部依赖 |
+| `UI.config` | `UI/UI.lua` | **否（写入后零读取）** | 构建期写入面板 Frame 句柄；全仓无任何读取点（`grep -n "UI\.config"` 只命中赋值）。保留是因为内部仍用它做句柄落位，**不得作为依赖** |
+| `UI.openSettings()` | `UI/Settings6.lua`（覆盖 `UI/UI.lua` 同名） | **否（内部）** | 角标菜单/右键"设置"：默认打开六页面板的 HUD 页（见 §11） |
+| `UI.showPage(i)` | `UI/Settings6.lua`（覆盖） | **否（内部）** | 1–4 按 §11.2 映射到新页，5/6 直通；经典面板页签独立为 `UI.showPageClassic(i)` |
+
+- 之前文档里把 `UI.config` 与 `UI.openConfig()` 并列成"对外接口"的表述是**错的**，以本表为准。
+- 本节只约束"设置面板"的出口；HUD 只读接口（§8/§9）与引擎快照（§4）不受影响。
+
+### 10.2 `showPage` 页号契约
+
+- 公开页：`1 基本 / 2 显示 / 3 输出 / 4 治疗`，与内部页帧下标**一一对应**（`UI.pageMap = {1,2,3,4}` 恒等映射）。
+- 历史问题：曾建 7 个页帧、公开页映射到内部 `{1,2,4,5}`，另有 3 个空页帧（档案/工具/说明）无人使用。现只建 4 帧，空帧已删。
+- 兼容：`/hgd`（无参数）默认打开六页面板（见 §11）；经典面板用 `/hgd classic`；`UI.showPageClassic(1..4)` 保持原四页签语义，非法页号回落基本页。
+- 2026-12-30 六页改造后：`UI.showPage(1..4)` 是**映射**而非恒等（§11.2），经典页签不再占用该出口。
+- 审计口：`UI.pages`（4 个页帧）、`UI.pageMap`。
+
+### 10.3 设置键注册表（唯一来源）
+
+`UI.SETTINGS.keys` 是"恢复默认 / `/hgd export` / `/hgd import` / `migrateConfig` / 控件映射"共用的唯一逐键清单：
+
+| 字段 | 含义 |
+| --- | --- |
+| `key` | 存档键名（`HuaGuDuoDB.<key>`） |
+| `kind` | `bool / str / num / enum / corner / map / legacy` |
+| `def` | 默认值；`SETTINGS.unset` 表示"默认为删除该键"（`keybind2`/`keybindCycle`） |
+| `group` | `setting`（用户设置，参与 reset/export/import） / `spec`（按专精表） / `internal`（内部/调试） / `legacy`（已删功能残键，仅幂等清理） |
+| `page` / `ctl` | 设置页号（0=无页面控件）与 `UI.ctl` 控件键 |
+| `dep` | 依赖键（覆盖守卫断言用；本轮只登记，不改视觉） |
+| `export` / `reset` / `imp` / `migrate` | 四类清单的开关（`group=="setting"` 时前三者默认 `true`） |
+
+约束（由 `tools/ui_smoke.lua` §11.1–11.3 离线断言）：
+
+1. `export` 键集 == 用户 `reset` 键集（28 个标量键），额外重置项只有 `hideAutoAttack`（按专精表）与
+   `perfTier`（内部性能档，不进设置串）；
+2. `enabled / autoRacial / autoTrinket / autoPotion / disableAOE / hudCorner / x / y` 这 8 个"能导出却不能恢复默认"的键已全部纳入 reset；
+3. 源码里出现的所有 `db.* / gdb.* / HuaGuDuoDB.*` 键都必须在注册表登记（旧键无遗漏），反之注册表里没有死键；
+4. `applyDefaults` 的标量默认值、限幅、枚举回落全部由注册表驱动，空表跑一遍与注册表默认值逐键一致；
+5. `migrateConfig` 重置的键由注册表 `migrate=true` 标记驱动（`decisionFlags/burstFlags/healFlags/throttleInterval/envReport`）。
+
+### 10.4 控件覆盖守卫
+
+- `UI.ctl` 在 `buildConfig` 末尾回填"注册表 ctl 名 → 真控件"，`UI.settingsAudit()` 返回
+  `{ total, setting, internal, spec, legacy, exportKeys, resetKeys, importKeys, migrateKeys, withCtl, missingCtl, controls, deps }`。
+- 断言口径：`missingCtl` 必须为空、`controls ≥ 20`、信息带三项依赖 `showIcon`、四页均有键映射。
+- 本轮**不做**6 页视觉重排，也不新增/移动控件；依赖条件只登记不改变外观。
+
+### 10.5 音频播报出口（已下线）
+
+- `/hgd` 不再有播报相关子命令（原 `voice` / `tts` 及 `status/list/test/stop`）；未知子命令只打印用法并返回，
+  不报错、不抛 Lua 错误。
+- 设置面板不再有音色/音量/范围/试听控件，也没有对应的帮助与补全条目。
+
+## 11. 设置面板（2026-12-30 六页；2026-12-31 起五页）
+
+> 默认设置面板由 `UI/Settings6.lua` 提供；经典四页签面板（`UI/UI.lua` 的 `HuaGuDuoConfig`）**保留一版**，
+> 两者共用同一份 `UI.SETTINGS.keys` 注册表、同一份 `HuaGuDuoDB`、同一套即时生效出口
+> （`UI.applyScale / applyHudVisibility / applyHudAlpha / applyBadgeCorner / Executor.set* / Dispel.Sync …`）。
+> 不复制推荐逻辑与 APL 数据；不改 APL 推荐链路、皮肤系统与四端实机差异。
+
+### 11.1 布局与信息架构
+
+| 区域 | 约束 |
+| --- | --- |
+| 左导航 | 宽 132px（任务要求 120–140），6 页：常用 / 循环与推荐 / HUD 显示 / 语音播报 / 治疗与驱散 / 高级与诊断 |
+| 右侧内容 | `ScrollFrame` + 竖向滑条 + 鼠标滚轮；**页 → 可折叠组 → 控件**，最多两级（组=原分区卡片），无嵌套页签、无第三层窗口 |
+| 顶部 | 搜索框（中文 / 英文 / 拼音首字母）+ 全部展开/收起 + 关闭按钮；拖动区在标题栏 |
+| 常用页 | 可增删改置顶项（`db.ui.pinned`，默认 10 个高频项），空状态显示引导 |
+| 缩放 | 打开时按屏幕尺寸 `min(1, 0.92H/H, 0.92W/W)` 自适应；内容滚动，72%/4K 不横向溢出 |
+
+### 11.2 `showPage` 映射（旧页号 → 新页）
+
+| 旧公开页 | 新页 | 新页名 |
+| --- | --- | --- |
+| 1 | 1 | 常用 |
+| 2 | 3 | HUD 显示 |
+| 3 | 2 | 循环与推荐 |
+| 4 | 5 | 治疗与驱散 |
+
+- `UI.showPage(5)` / `UI.showPage(6)` 直通语音 / 高级页；新页号直达用 `UI.Settings6.open(n)`（n=1..6）。
+- `UI.showPageClassic(1..4)` 仍驱动经典页帧（`UI.pages` / `UI.pageMap` 恒等）；键盘 ↑↓、Home/End 只作用于新面板。
+- 该映射是 `Settings6.legacyPageMap = {1,3,2,5}` 单一来源，冒烟含"旧页 2 不得落到新页 2"的负向对照。
+
+### 11.3 分区重置与全量重置
+
+- 注册表每个装修键新增 `spage`（六页页号）：分区重置遍历 `SETTINGS.keys`，只处理 `spage==n and reset~=false` 的键，
+  逐键写回默认值并调用对应 `EFFECT`（缩放/显隐/透明度/角标/键位/驱散/阈值/性能档），**不触碰其它页**。
+- 第 1 页（常用）重置 = 恢复默认置顶 `db.ui.pinned`；全量重置 = **所有有 `spage` 且未显式 `reset=false` 的键**
+  （含 `targetMode`、5 个 `healThreshold_*`、`debugPower/debugMT`、`useDirectDispatch`）+ 置顶，
+  UI 按钮二次确认（`S6.showDialog`）。
+- 重置清单由注册表驱动，不在面板里手抄；冒烟断言"重置 HUD 页不误伤语音/治疗/循环页"，
+  并逐键断言全量重置覆盖所有面板可见键。
+- `perfTier` 与 `throttleInterval` 的映射只在 `UI.perfTierMs` 定义一次：重置/经典重置/旧档归一
+  统一走 `UI.normalizePerf(d)`（旧档 0.1/0.05 归 `full/0`，0.06 识别 `economy`）。
+
+### 11.4 新增存档键（只加不改，不升 `CONFIG_VERSION`）
+
+| 键 | 类型 | 默认 | 说明 |
+| --- | --- | --- | --- |
+| `ui` | map | `{}` | 面板偏好；`ui.pinned` 为置顶项数组 `{kind="key\|action", id, label?}` |
+| `hudAlpha` | num | `1.0` | HUD 透明度 0.3–1.0，乘在渐隐状态机上（渐隐目标仍是 0/1） |
+| `hideInCombat` | bool | `false` | 战斗中隐藏信息带；进出战斗由 `PLAYER_REGEN_*` 重算可见性 |
+| `perfTier` | enum | `full` | 性能档 `full/balanced/economy` → 既有 `throttleInterval` 0/30/60ms（内部键，不进设置串，参与重置） |
+
+### 11.5 音频播报下线（原「音色位」一节撤销）
+
+- 面板页序（五页）：`1 常用 / 2 循环与推荐 / 3 HUD 显示 / 4 治疗与驱散 / 5 高级与诊断`。
+- `showPage(1..4)` 旧页号映射：`1→1, 2→3, 3→2, 4→4`；`UI.openSettings()` 落到第 3 页（HUD 显示）。
+- 旧存档的 `tts*` 键不迁移、不清理、不消费；注册表 `UI.SETTINGS.keys` 不再登记这些键，
+  导入白名单/导出键/分区重置集合里也不再出现。
+- 搜索索引只覆盖现存五页：`语音/yuyin/voice/朗读/tts/音色` 等关键词零命中，也不会跳到已删页。
+
+### 11.6 测试与审计口
+
+`tools/ui_smoke.lua` §12（四端 + 预置存档）覆盖：6 页切换与构建、每页可搜索项 ≥3、
+中文/英文/拼音首字母搜索与跳转高亮、置顶默认 8/增删改/空状态/重置恢复、
+`showPage(1..4)` 映射（含"旧页 2 不得落到新页 2"负向）、分区重置键集与"不误伤"负向、
+全量重置（含 9 个可见键）、性能档 → 节流与旧档归一、HUD 透明度即时生效、战斗中隐藏、
+首开全量搜索索引与页名/同义词、五页滚动范围、切页/重建销毁旧页帧、
+语音关键词零命中负向、`/hgd` 默认新面板与 `/hgd classic` 经典入口。
+
+面板审计口：`HuaGuDuo.Settings6.state()`（页/构建/行数/置顶/搜索计数/搜索重复数/销毁计数/高亮/下拉/分组展开数）、`pins()`、`search(q)`、
+`jump(page,key[,gid])`、`resetPage(n)`、`resetAll()`、`pageOf(key)`、`groups(page)`、`groupOpen(page,gid)`、
+`groupSummaryText(page,gid)`、`setGroup(page,gid,open)`、`expandAll(page)`、`collapseAll(page)`、`resetGroups(page)`。
+
+### 11.7 分级折叠（`feat/ui-vehicle` A）
+
+- 结构固定为 **页 → 组 → 控件**；组即原"分区卡片"（`beginGroup/endGroup`），组头可点击展开/收起，**不做第三层窗口**。
+- 默认只展开每页第 1 组（该页最高频那组）；`高级与诊断`页的 4 个组（性能/诊断/恢复与兼容/关于）默认全部折叠。
+- 折叠头 = 组名 + 一行摘要（`已开启 N/M 项`，或该组自定义关键值如"大小/透明度""档位 + 载具循环是否已配置"）。
+- 展开状态存 `db.ui.groups["<页>:<组>"]`（按角色；属 UI 偏好，不进设置串、不参与导出/导入/分区重置）。
+- 搜索命中 / 置顶跳转：自动切页 → 展开所在组 → 高亮该行（不会"命中却看不见"）；
+  顶部"全部展开/收起"只作用当前页，且**只写显式值**，因此永远不是默认状态。
+- 折叠只 `Hide` 组体，不销毁控件：控件总数、搜索索引、重置清单、置顶跳转、滚动范围口径全部不变；
+  `db` 键与 `CONFIG_VERSION` 不变（新增键只有 `vehicleMode`，见 §11.8）。
+
+### 11.8 载具战（`feat/ui-vehicle` B）
+
+- 检测只在兼容层：`Compat.VehicleSupport()` / `Compat.InVehicle(unit)`，按 `UnitHasVehicleUI` → `UnitInVehicle` →
+  `UnitUsingVehicle` 级联降级；本端三条 API 全无时 `caps.VehicleAPI=false`，`Core/Vehicle.lua` 不注册载具事件，按"不在载具"处理。
+- 三档 `db.vehicleMode`：`autoOff`（默认，进载具即休眠）/ `keep`（保持本职循环）/ `custom`（载具循环）。
+  载具内可手动切档（面板 `/hgd vehicle autoOff|keep|custom`）；切档只写存档 + 重算休眠，**不施法、不选目标**。
+- 休眠只用一个标记 `Executor._vehiclePaused`：`updateRecommend` 在 APL 求值**之前**按"关闭插件"同一口径清载荷并返回，
+  `UI.applyHudVisibility` 按 `Vehicle.hidesHud()` 隐藏信息带，`Executor.clickGate` 返回 `S20_载具暂停` 吞掉推荐按键。
+  不写 `db.enabled`、不重建安全按钮/键位 → 出载具只清标记，**原来关着的不会被打开**，也不需要 `/reload`。
+- 轻量提示是 `Core/Vehicle.lua` 自己的一行 FontString（HUD 隐藏时仍可见），文案：`载具战：插件已暂停` /
+  `载具循环：未配置（不推荐，不回落本职循环）` / `载具循环：<技能名>`。
+- 载具循环槽 = `HuaGuDuo.APLs.VEHICLE.DEFAULT`（注册键 `VEHICLE:DEFAULT`），复用 `APLImporter` 的导入/持久化/选择链路与
+  `db.importedAPLs`；**不内置任何载具循环**（仓库没有可离线验证的奥杜尔载具技能数据），未配置时明确显示"未配置"。
+- `custom` 档**只提示、不代打**：安全按钮的动作行仍属于本职 APL，载具内重新注入需要重建受保护帧（本轮红线禁止），
+  因此载具循环走独立提示行，推荐按键在 `custom` 与 `autoOff` 下都被吞掉（`keep` 不吞）。

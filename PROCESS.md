@@ -6,6 +6,10 @@
 
 建库时的实测结论（2026-12-21）：
 
+> [2026-12-29 M5] **本节是历史记录**：单包多端已落地（一套源码 + 5 个 TOC + 一个安装包，
+> `client/*` 转只读归档，只在 `main` 主线维护）。现行发布口径见 README「支持哪些客户端」与
+> [docs/design/m5-multitoc-packaging.md](docs/design/m5-multitoc-packaging.md)。
+
 | 客户端 | 安装目录 | TOC 接口 / 版本 | 文件数 | 本仓库中的位置 |
 | --- | --- | --- | --- | --- |
 | 泰坦（Titan） | `_classic_titan_\Interface\AddOns\HuaGuDuo` | 38002 / 4.9.0 | 92 | `main` 分支（**源码真身，就在这个目录里改**） |
@@ -90,7 +94,7 @@ Textures: 新增 HGD_Glow 发光切图 — 无逻辑变更
 | `Policy` | `HGD_BurstPolicy.lua`、`HGD_CDTimeline.lua` | 爆发判定、冷却时间线 | 阈值可配置，不硬编码专精判断 |
 | `Executor` | `Executor.lua` | 动作执行、序列推进 | 只消费 Engine/Query 的结果，不回写 APL 数据 |
 | `APL` | `APL_*.lua` | 各专精循环数据（一个专精一个文件） | 每个文件只改本专精；法术 ID 必须核对客户端实际 ID |
-| `APL.Load` | `APL_Loader.lua`、`APL_Importer.lua`、`APL_ImportDecode.lua`、`HGD_StringDecode.lua` | 循环数据装载、导入导出、字符串编解码 | 导入格式变更必须同步 `contracts/apl_schema.md` |
+| `APL.Load` | `APL/APL_Loader.lua`、`APL/APL_Importer.lua`、`APL/APL_ImportDecode.lua`、`HGD_StringDecode.lua` | 循环数据装载、导入导出、字符串编解码 | 导入格式变更必须同步 `contracts/apl_schema.md` |
 | `HUD` | `HGD_HudModules.lua`、`HGD_Glow.lua`、`Shadow.lua` | HUD 模块与高亮表现 | 只做表现，不算循环 |
 | `UI` | `UI.lua`、`HGD_APLEditor.lua`、`HGD_APLUtil.lua` | 主界面、APL 编辑器 | 业务判断不得写进 UI |
 | `Compat` | `HGD_Expansion.lua`、`VFCompat.lua`、`HuaGuDuoIDCheck.lua` | 客户端版本识别与 API 差异适配 | **版本分支只允许写在这里**，禁止散落到业务文件 |
@@ -98,7 +102,7 @@ Textures: 新增 HGD_Glow 发光切图 — 无逻辑变更
 | `Targeting` | `HGD_BehindFinder.lua` | 背身 / 朝向判定 | 只读世界状态，不改循环 |
 | `Profiles` | `HGD_Profiles.lua` | 配置档案与 SavedVariables 结构 | 改结构必须带迁移，老配置只补不改 |
 | `TOC` | `HuaGuDuo.toc` | 接口号、版本号、加载顺序 | 新增文件必须同时改 toc；加载顺序不许随意调整 |
-| `Libs` | `Libs\**` | 第三方库（LibStub / LibCustomGlow） | **只读，禁止手改**，升级需整份替换并记录版本 |
+| `Libs` | `Libs\**` | 第三方库（LibStub） | **只读，禁止手改**，升级需整份替换并记录版本 |
 | `Tools` | `tools\*.js`、`tools\*.lua` | API 校验、事实库构建 | 改动需能复现工具自身输出（产物本地生成，不入库） |
 | `Contracts` | `contracts\*.md` | 引擎/UI/APL/遥测接口契约 | 契约先行，代码后行；改接口先改契约 |
 | `Textures` | `*.tga` | 素材 | 只增不改名，改图另起新名字 |

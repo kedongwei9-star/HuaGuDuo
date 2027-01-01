@@ -12,21 +12,23 @@
 
 ## 支持哪些客户端
 
-四个客户端上的 HuaGuDuo **不是同一份代码**，在本仓库里各占一个分支：
+四个客户端通用**一套源码、一个安装包**（2026-12-29 M5 起，单包多端）：包内放 5 个 TOC，客户端按自身版本自动挑一个加载，APL 循环数据按端裁剪。
 
-| 客户端 | 安装目录 | TOC Interface | TOC 版本 | 本仓库位置 |
+| 客户端 | 安装目录 | Interface | 使用的 TOC | 循环数据 |
 | --- | --- | --- | --- | --- |
-| 泰坦（Titan） | `_classic_titan_\Interface\AddOns\HuaGuDuo` | 38002 | 4.9.0 | `main`（主线） |
-| 熊猫人之谜 5.5.4 | `_classic_\Interface\AddOns\HuaGuDuo` | 50504 | 4.6.1-mop | `client/mop` 快照 |
-| 燃烧的远征 2.5.6 | `_anniversary_\Interface\AddOns\HuaGuDuo` | 20506 | — | `client/tbc` 快照 |
-| 经典旧世 1.15.9 | `_classic_era_\Interface\AddOns\HuaGuDuo` | 11509 | 2.0 | `client/vanilla` 快照 |
+| 泰坦（Titan）3.80.2 | `_classic_titan_\Interface\AddOns\HuaGuDuo` | 38002 | `HuaGuDuo_Wrath.toc` | `APL\titan\`（30 专精） |
+| 熊猫人之谜 5.5.4 | `_classic_\Interface\AddOns\HuaGuDuo` | 50504 | `HuaGuDuo_Mists.toc` | `APL\mop\`（34 专精） |
+| 燃烧的远征 2.5.6 | `_anniversary_\Interface\AddOns\HuaGuDuo` | 20506 | `HuaGuDuo_TBC.toc` | `APL\tbc\`（27 专精） |
+| 经典旧世 1.15.9 | `_classic_era_\Interface\AddOns\HuaGuDuo` | 11509 | `HuaGuDuo_Vanilla.toc` | `APL\vanilla\`（20 专精） |
+| 兜底（未识别的版本） | — | `11509,20506,38002,50504` | `HuaGuDuo.toc` | 四端全量 |
 
-`main` 分支只保证在泰坦（38002）客户端可用。各分支的文件集合与功能不同（`main` 多 `Libs\`、`tools\`、`contracts\`、`docs\`，MoP 分支多 APL 编辑器与治疗核心等），差异清单见 [PROCESS.md](PROCESS.md) 第 0 节。
+当前版本 **5.0.0**：五个 TOC 的 `## Version` 与安装包名（`HuaGuDuo-5.0.0.zip`）一致。
+旧 `client/*` 分支只读归档，只在 `main` 主线维护（历史差异见 [PROCESS.md](PROCESS.md) 第 0 节）。
 
 ## 安装
 
-1. 取得本仓库对应分支的代码（`main` 用于泰坦客户端，其余客户端见上表）。
-2. 把 `HuaGuDuo` 整个文件夹放进客户端的 `Interface\AddOns\`，最终路径形如 `Interface\AddOns\HuaGuDuo\HuaGuDuo.toc`。
+1. 取得安装包 `HuaGuDuo-5.0.0.zip`（或本仓库 `refactor/unified` 分支的代码）。
+2. 解压后把 `HuaGuDuo` 整个文件夹放进客户端的 `Interface\AddOns\`，最终路径形如 `Interface\AddOns\HuaGuDuo\HuaGuDuo.toc`。
 3. 文件夹必须叫 `HuaGuDuo`，压缩包解压后的根目录不能多一层嵌套。
 4. 进游戏后 `/reload`（或重启客户端）。
 
@@ -36,7 +38,7 @@
 
 | 命令 | 作用 |
 | --- | --- |
-| `/hgd`、`/ly` | 打开配置面板 |
+| `/hgd`、`/ly` | 打开设置面板（五页；`/hgd classic` 打开保留一版的经典四页签面板） |
 | `/hgd help` | 打印全部子命令 |
 | `/hgd diag` / `detect` / `data` / `status` / `rec` / `mech` / `cd` | 专精诊断、施放对比、数据诊断、实时状态、推荐刷新记录、机制诊断、冷却圈判定 |
 | `/hgd test`、`/hgd test w` | 查看 APL 状态、监控推荐 10 秒 |
@@ -49,7 +51,10 @@
 
 ## 配置与存档
 
-- 配置面板分四个标签：**基本 / 显示 / 输出 / 治疗**。
+- 设置面板默认五页：**常用 / 循环与推荐 / HUD 显示 / 治疗与驱散 / 高级与诊断**，
+  左导航 + 可滚动内容，顶部支持中文 / 英文 / 拼音首字母搜索；常用页为可增删改的置顶项（默认 8 个）。
+- 经典四页签面板（基本 / 显示 / 输出 / 治疗）保留一版：高级与诊断页的「经典设置入口」或 `/hgd classic`，
+  两套界面共用同一份设置键注册表、存档与即时生效出口。
 - 存档变量：`HuaGuDuoDB`（SavedVariables）。
 - 面板上的设置可用 `/hgd export` 导出成字符串、`/hgd import <串>` 导入。
 - 外部 APL 方案通过 `/hgd apl` 命令组管理，格式契约见 [contracts/apl_schema.md](contracts/apl_schema.md)。
@@ -59,9 +64,7 @@
 | 库 | 位置 | 许可证 |
 | --- | --- | --- |
 | LibStub（MAJOR `LibStub`，MINOR 2） | `Libs\LibStub\LibStub.lua` | Public Domain（源文件头声明） |
-| LibCustomGlow-1.0（锁 MINOR 25） | `Libs\LibCustomGlow-1.0\` | MIT，Copyright (c) 2022 Benjamin Staneck；含 nevcairiel「LibButtonGlow-1.0」的 MIT 授权代码 |
 
-- `HuaGuDuo.toc` 中声明 `## OptionalDeps: LibCustomGlow-1.0`。库缺失时代码自动降级为纹理闪烁，不会报错。
 - `Libs\` 视为只读：不手改，升级时整份替换并记录版本。
 
 ## 目录结构
@@ -69,18 +72,15 @@
 | 路径 | 内容 |
 | --- | --- |
 | `HuaGuDuo.toc` | 接口号、版本、加载顺序 |
-| `Engine.lua` | 状态机、事件驱动、主循环调度 |
-| `AuraQuery.lua` | 光环 / 单位快照查询与缓存 |
-| `Executor.lua` | 动作执行、序列推进、安全按钮 |
-| `APL_*.lua` | 30 个专精的循环数据（一个专精一个文件） |
-| `APL_Loader.lua` / `APL_Importer.lua` / `APL_ImportDecode.lua` | 循环装载、导入导出、字符串编解码 |
-| `HGD_BossLibrary.lua` | 首领战时间轴与阶段数据（纯数据） |
-| `HGD_BurstPolicy.lua` / `HGD_Mechanism.lua` | 爆发判定、机制判定 |
-| `UI.lua` / `HGD_HudModules.lua` / `HGD_Glow.lua` | 主界面、HUD 模块、高亮表现 |
-| `Libs\` | 内嵌第三方库（LibStub / LibCustomGlow-1.0） |
+| `Core\` | `Compat.lua`（跨端兼容层，最先加载）、`APLEnv.lua`（APL 运行环境）、`Engine.lua`、`AuraQuery.lua`、`Executor.lua` |
+| `Data\` | `BossLibrary.lua`（首领时间轴）、`BurstPolicy.lua` / `Mechanism.lua`（爆发与机制判定），均为纯数据/只读判定 |
+| `APL\` | `APL_Loader.lua` / `APL_Importer.lua` / `APL_ImportDecode.lua` 三个入口 + 按客户端分池的专精循环数据 |
+| `APL\titan\` `APL\mop\` `APL\tbc\` `APL\vanilla\` | 四端各自的 `APL_<职业><专精>.lua`（一专精一文件，装载器只挂本端那一池） |
+| `UI\` | `Settings6.lua` 五页设置面板（默认）、`UI.lua` 主面板与经典设置页、`HudManager.lua` HUD 调度层（唯一宿主） |
+| `Media\` | 面板与 HUD 贴图（九宫格窗框、蚀刻边框、徽记、图标 logo） |
+| `Libs\` | 内嵌第三方库（LibStub） |
 | `contracts\` | 引擎 / UI / APL / 遥测接口契约 |
-| `tools\` | API 静态检查与事实库构建脚本（Node.js） |
-| `*.tga` | 面板与 HUD 素材 |
+| `tools\` | API 静态检查、兼容层冒烟、核心/APL 逐拍对拍、UI 加载冒烟脚本 |
 | `LICENSE` / `THIRD_PARTY_NOTICES.md` | 许可证与第三方组件声明 |
 | `CONTRIBUTING.md` / `DEVELOPMENT.md` / `ROADMAP.md` / `SPEC_OWNERS.md` | 贡献流程、开发指南、路线图、专精认领表 |
 
@@ -114,4 +114,4 @@ GNU General Public License v3.0，全文见 [LICENSE](LICENSE)。
 
 - 允许他人通过 Pull Request 提交修改，合并与否由仓库作者决定（见 [CONTRIBUTING.md](CONTRIBUTING.md)）。
 - 任何分发的修改版本或衍生作品必须以 GPL-3.0 开源。
-- 内嵌的 LibStub（Public Domain）与 LibCustomGlow-1.0（MIT）的版权归属与许可证见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+- 内嵌的 LibStub（Public Domain）的版权归属与许可证、以及附加媒体素材的撤下记录见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
