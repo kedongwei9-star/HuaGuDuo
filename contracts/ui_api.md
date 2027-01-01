@@ -801,7 +801,8 @@ HGDP1 ver=1 density=minimal adaptive=true roleLayout=classic scale=1 sideScale=0
 
 ### 14.6 设置面板与命令入口
 
-- `UI/Settings6.lua` 的 **HUD 显示页（第 3 页）**、既有「信息密度与场景」分组**末尾追加**：
+- `UI/Settings6.lua` 的 **HUD 显示页（第 3 页）**、既有「信息密度与场景」分组**组内**
+  （`1128–1134` 行，紧接密度/自适应/职责行之后、`hideAutoAttack` 行之前）追加：
   一条"模块开关"汇总信息行 + 6 个模块开关行（`hud.band/resource/cast/target/aura/party`）+
   「导入配置档」「导出配置档」两个操作行。
   **不新增分组、不重排 `PAGES`、不改折叠结构**（`§19.10b` 源码级断言）。
