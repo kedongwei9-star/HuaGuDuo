@@ -610,6 +610,7 @@ m.stateTag = nil
 end
 activeIds = {}
 HudManager.active = activeIds
+HudManager.s4List = {}
 HudManager.stopTicker()
 if tempTicker then tempTicker:Hide() end
 return true
