@@ -4723,6 +4723,20 @@ do
 		HD18.capabilities = real18.caps
 		build({ combat = true })
 
+		-- 18.19 战斗状态判不出: 按"非战斗"口径(S0, code=combat-unknown), 不再整条判 S4
+		local prevICT, prevUAC = _G.InCombatLockdown, _G.UnitAffectingCombat
+		_G.InCombatLockdown, _G.UnitAffectingCombat = nil, nil
+		HD18.reset()
+		HD18.sampleNow()
+		HM18.refresh(true)
+		ok(HD18.stateRef.level == 0 and HD18.stateRef.code == "combat-unknown",
+			"18.19: 战斗判不出 → 按非战斗 S0(实际 S" .. tostring(HD18.stateRef.level) .. "/"
+			.. tostring(HD18.stateRef.code) .. ")")
+		ok(hp15 ~= nil and hp15:IsShown() == true and isActive("hud.cast"),
+			"18.19b: 战斗判不出时不整条关掉(面板可见 + 常驻项仍在)")
+		_G.InCombatLockdown, _G.UnitAffectingCombat = prevICT, prevUAC
+		build({ combat = true })
+
 		--[收尾: 全部桩与存档回到 §18 之前]
 		for id, dens in pairs(muted18) do
 			if HM18.modules[id] then HM18.modules[id].densities = dens end
