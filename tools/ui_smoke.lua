@@ -3716,7 +3716,9 @@ do
 			"16.4e: melee 的 resource 与 core 同组且 secondary 上限 1(实际 group="
 			.. tostring(meleeResGroup16) .. ", max=" .. tostring(meleeSec16) .. ")")
 
-		-- 16.5 classic 与 P0 逐项一致(槽位/尺寸/锚点), 且 classic 不建帧/不注册事件
+		-- 16.5 classic 与 P0 **公式**逐项一致: 参照物是 HudLayout.p0Template()(复刻 layoutResBars 的
+		-- 三槽尺寸/锚点公式) + 当前 classic 活 frame 的实测值; 不是 P0(339fcfc) 代码的运行产物,
+		-- 真正的 P0 基线对拍靠 gates.sh 第 5/6 组的逐拍 diff(见 P1-REPORT §6)
 		--[参照值取 P0 活 frame(不是自证): 面板尺寸 + 三槽实际宽高]
 		local band16 = ui16.hudBand
 		local liveSlots16 = band16 and band16.slots or nil
@@ -3801,7 +3803,7 @@ do
 			return true
 		end
 		local same16, why16 = sameAsP0_16(d0_16, p0Ref16)
-		ok(same16, "16.5c: classic 布局与 P0 逐项一致(槽位/尺寸/锚点)"
+		ok(same16, "16.5c: classic 布局与 P0 三槽公式一致(参照 p0Template, 并与活 frame 交叉; 非 P0 产物对拍)"
 			.. (same16 and "" or ("; " .. tostring(why16))))
 		-- 负向对照: 同一比较器喂 healer 模板必须判不一致(否则 16.5c 恒真)
 		local neg16, negWhy16 = sameAsP0_16(T16.healer, p0Ref16)
@@ -4238,6 +4240,39 @@ do
 		ok(body17:find('SetScript("OnUpdate"', 1, true) == nil
 			and body17:find("SetScript('OnUpdate'", 1, true) == nil,
 			"17.8: HudLayout 未新增任何 OnUpdate 回调")
+
+		-- 17.9 切专精即时重算：模拟 SPELLS_CHANGED（不新增 OnUpdate，只监听既有事件）
+		setRole17("ranged")
+		local watcher19 = HL17.specWatcher and HL17.specWatcher()
+		ok(watcher19 ~= nil and watcher19:IsEventRegistered("SPELLS_CHANGED") == true,
+			"17.9: auto 下注册了 SPELLS_CHANGED（切专精即时重算的触发口）")
+		local ev19 = watcher19 and watcher19._scripts and watcher19._scripts["OnEvent"]
+		ok(type(ev19) == "function", "17.9a: 监听帧带 OnEvent 处理器")
+		local APL19 = _G.HuaGuDuo.APL
+		local savedKey19 = APL19 and APL19.key
+		if type(ev19) == "function" and APL19 then
+			local sigBefore19 = sig17()
+			APL19.key = "PRIEST:DISCIPLINE"          -- 模拟切到治疗专精
+			ev19(watcher19, "SPELLS_CHANGED")
+			local st19 = HL17.state()
+			local sigAfter19 = sig17()
+			ok(st19.role == "healer" and st19.key == "PRIEST:DISCIPLINE" and sigAfter19 ~= sigBefore19,
+				"17.9b: SPELLS_CHANGED 一拍后 role 与几何切到新专精("
+				.. tostring(st19.role) .. "/" .. tostring(st19.key) .. ")")
+			ok(HL17.partyOn() == true, "17.9c: 切到治疗专精后队伍列随布局启用")
+			ok(HL17.handleSpecChanged() == false,
+				"17.9d: 同一专精键重复触发不重排（防抖，不会把布局来回抖）")
+			-- classic 下同事件不得改变布局
+			gdb17.hudRoleLayout = "classic"
+			HL17.apply("classic")
+			ui17.layoutHud()
+			APL19.key = "WARRIOR:PROTECTION"
+			ev19(watcher19, "SPELLS_CHANGED")
+			ok(HL17.state().mode == "classic" and HL17.state().role == nil,
+				"17.9e: classic 下 SPELLS_CHANGED 不改职责、不改布局")
+			APL19.key = savedKey19
+			gdb17.hudRoleLayout = "auto"
+		end
 
 		-- 收尾复位(默认仍为 classic)
 		gdb17.hudRoleLayout = prevMode17 or "classic"
