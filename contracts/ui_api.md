@@ -405,7 +405,7 @@ UI 主图标刷新(同拍或下一拍)
 - 结构固定为 **页 → 组 → 控件**；组即原"分区卡片"（`beginGroup/endGroup`），组头可点击展开/收起，**不做第三层窗口**。
 - 默认只展开每页第 1 组（该页最高频那组）；`高级与诊断`页的 4 个组（性能/诊断/恢复与兼容/关于）默认全部折叠。
 - 折叠头 = 组名 + 一行摘要（`已开启 N/M 项`，或该组自定义关键值如"大小/透明度""档位 + 载具循环是否已配置"）。
-- 展开状态存 `db.ui.groups["<页>:<组>"]`（按角色；属 UI 偏好，不进设置串、不参与导出/导入/分区重置）。
+- 展开状态存 `db.ui.groups["<页>:<组>"]`（按账号；属 UI 偏好，不进设置串、不参与导出/导入/分区重置）。
 - 搜索命中 / 置顶跳转：自动切页 → 展开所在组 → 高亮该行（不会"命中却看不见"）；
   顶部"全部展开/收起"只作用当前页，且**只写显式值**，因此永远不是默认状态。
 - 折叠只 `Hide` 组体，不销毁控件：控件总数、搜索索引、重置清单、置顶跳转、滚动范围口径全部不变；
@@ -426,3 +426,82 @@ UI 主图标刷新(同拍或下一拍)
   `db.importedAPLs`；**不内置任何载具循环**（仓库没有可离线验证的奥杜尔载具技能数据），未配置时明确显示"未配置"。
 - `custom` 档**只提示、不代打**：安全按钮的动作行仍属于本职 APL，载具内重新注入需要重建受保护帧（本轮红线禁止），
   因此载具循环走独立提示行，推荐按键在 `custom` 与 `autoOff` 下都被吞掉（`keep` 不吞）。
+
+## 12. 四职责布局（Adaptive HUD P1，2027-01-02）
+
+> 只做 P1：**职责声明 + 槽位模板 + classic 默认不变**。P1 不改推荐链路、不新增 `OnUpdate`、不升
+> `CONFIG_VERSION`，`APL/**`、`Core/Engine.lua`、`Core/Executor.lua`、`Libs/**` 一行不动。
+
+### 12.1 `Data/SpecRole.lua`（纯数据 + 单一解析函数）
+
+| 项 | 契约 |
+| --- | --- |
+| 键 | `CLASS:SPEC`（与 `HuaGuDuo.APL.key` 同口径），全仓并集 **34 键**：熊猫人 34（超集）/ 泰坦 30 / TBC 27 / 经典旧世 20 |
+| 条目 | `{ role, resource, trackedAuras, confidence }`；`role ∈ healer/tank/ranged/melee` |
+| `resource` | `{ default = "<所有端一致的资源>", MOP = "<熊猫人覆盖>", … }`，只声明"存在什么资源"，不推断数值 |
+| `trackedAuras` | 只登记"已确认要展示"的光环；**P1 全部为空表**（空表 = 不展示，未声明即不显示，不填猜测） |
+| `confidence` | `declared`（声明表显式声明）/ `inferred` / `unavailable`（保留位）；P1 全部 `declared` |
+| 解析 | `SpecRole.resolve(key) -> role, source, entry`：**玩家覆盖 `db.hudRoleOverride[key]` > 声明表 > `nil`**；`source ∈ override/declared/nil` |
+| 非法覆盖 | 覆盖值拼错/未知职责一律当没写（回落声明表），不因一个错字把布局降级成通用 |
+| 端差异 | 只落在 `resource` 的 flavor 键与 `SpecRole.resourceFor(key, flavor)`；不出现任何客户端探测标识 |
+| 红线 | **不做自动职责判定**：`DRUID:FERAL`（猫/熊同 token）默认 `melee`，熊德只能由玩家覆盖成 `tank`；声明表不读形态/角色 API |
+
+职责分布（34 键）：healer 6 / tank 5 / ranged 12 / melee 11。
+
+### 12.2 `UI/HudLayout.lua`（布局管理器）
+
+| 项 | 契约 |
+| --- | --- |
+| `template(role)` | 返回槽位模板副本；`role=nil` 或未知 → `generic`（只有 `core`），**不报错、不推测** |
+| healer | `core + party + resource`、`secondaryMax=0`（治疗队伍列独立成组，不吃 `core` 名额） |
+| tank | `self + target + defensive`（`self/target` 属 `core` 组，`defensive` 属 `aux` 组） |
+| ranged | `core + secondary + resource + targetRow`、`secondaryMax=2` |
+| melee | `core` 与 `resource` **同组** + `secondary`、`secondaryMax=1` |
+| `p0Template([geom])` | P0 三槽描述符：`left/center/right`，中心锚面板中心、两侧以中心槽左右边为基准各留 `gap`，尺寸取 `UI.lua` 的 `hudMetrics`（**几何唯一来源**，不在本文件复制常量） |
+| `apply(mode[, geom])` | `classic`（默认）→ 只回 P0 描述符，**不建 Frame、不注册事件**；`auto` → 解析职责并落 `state`，`geom` 由 `UI.layoutHud` 传入 |
+| `state()` | `{ mode, role, source, key, templateId, party }`（只读审计口） |
+| `partyOn()` | 队伍列应可见 = `auto` + `role=healer` + `hudShown` + 信息带已挂载 + `groupKind ∈ party/raid` |
+| `report()` | `/hgd hudstats` 追加两行：`职责=… 来源=override|declared|nil 布局=… 模板=… 槽位=…`、队伍列状态 |
+| classic 一致性 | `hudRoleLayout="classic"` 时布局输出与 P0 **逐项相等**（槽位名/尺寸/锚点），由 `ui_smoke §16.5` 用 P0 活 frame 现算对拍 |
+
+### 12.3 治疗队伍列（新的性能热点，按简报口径收）
+
+- **只在"小队/团队 + HUD 可见 + `auto` + `healer`"注册 `UNIT_HEALTH`**：单人、HUD 隐藏、`classic` 三种情况都不订阅事件；
+  注册/注销只发生在 `hud.party` 模块的 `Show/Hide`（复用调度层的显隐与隐藏不空转规则）。
+- **0.2s 合并**：`UNIT_HEALTH` 只在"距上次重绘 ≥0.2s"时重绘，窗口内事件只累计（`skipped` 可读），**不引入任何 `OnUpdate`**。
+- **单元格只 `Ensure` 一次**：按 `groupKind` 分档取成员数（小队 ≤5 / 团队 ≤10），只追加缺的 FontString，之后全部复用；
+  新建的 Frame/区域计入 `HudManager.stats.frames/regions`。
+- **只显示状态、不给建议**：`名字 + 生命百分比`；血量读不到时只写名字，**不编造百分比**；不做"该治疗谁"的推断（红线）。
+- 密度口径：`densities = { "standard", "assist" }`（极简密度不显示队伍列）。
+- 位置：贴信息带左侧（`RIGHT → host LEFT`），不遮中央视野；缩放跟随 `db.scale`。
+
+### 12.4 设置项（两处新增，只加不改）
+
+| 键 | 类型/组 | 默认 | 说明 |
+| --- | --- | --- | --- |
+| `hudRoleLayout` | enum `classic/auto`，`group="setting"`，`page=2`，`spage=3` | `classic` | 职责布局：`classic`=保持 P0 三槽（**默认即 P0 行为**，配置级回退）；`auto`=按职责选模板。进设置串、参与分区/全量重置 |
+| `hudRoleOverride` | map，`group="spec"`，`page=2` | `{}` | `CLASS:SPEC → role` 玩家覆盖；**不进设置串、不参与恢复默认**（避免导出串带走跨端临时覆盖、避免一键重置误清熊德覆盖） |
+
+- 面板控件：**只在 HUD 页"密度"分区追加一行**（`addEnum(3, …, "hudRoleLayout", "密度")`，标签是「职责布局」）：
+  不重排 `PAGES`、不改 `legacyPageMap`、不改折叠结构、不新增页面。
+- `EFFECT.hudRoleLayout` = `HudManager.refresh(true)` + `UI.layoutHud()`（与 `hudDensity` 同一出口，切换即时生效）。
+- 注册表三处一致由 `ui_smoke §16.6` 断言：`SETTINGS.keys`（enum/默认值/分组/`spage`）、`applyDefaults` 逐键默认、
+  导出键集（含 `hudRoleLayout`、不含 `hudRoleOverride`）与恢复默认键集。
+  新增键使 `S6.resetScope()` 的计数从 36/27 变为 **37/28**，`ui_smoke §12.15` 的硬编码对拍已同步。
+
+### 12.5 装载与纪律
+
+- 5 个 TOC **同一提交**登记：`Data\SpecRole.lua` 紧接 `Data\HealSpells.lua` 之后；
+  `UI\HudLayout.lua` 紧接 `UI\HudManager.lua` 之后（满足 `check_toc.py` 规则 6/8：`Executor` 先于 `UI`，共享段逐行一致）。
+- 两个新文件不含任何客户端探测标识；`tools/ui_smoke.lua` 的 `scanFiles` 已纳入两文件，`§11.1` 的 `db.` 键扫描覆盖新代码。
+- 文档读数同步：`docs/release/compatibility-matrix.md` 的「TOC 内 .lua」列与包体文件数按现算值更新
+  （43 / 50 / 53 / 57 / 134，包体 **153 文件** = 134 lua + 12 tga + 5 TOC + 2 合规物）。
+
+### 12.6 测试与回退
+
+- 离线断言 `tools/ui_smoke.lua §16`（四端 + 兜底 TOC 全绿）：34 键完整性（含"删一个键必须报缺"的负向对照）、
+  条目字段与按 flavor 资源、解析优先级、四套模板槽位两两不同、`role=nil → generic`、
+  classic 与 P0 活 frame 逐项一致（含"healer 模板必须通不过比较"的负向对照）、注册表三处一致、
+  5 TOC 各登记一次、新文件无探测标识、队伍列只在队伍且可见时订阅事件 + 0.2s 合并 + 单元格只 Ensure 一次。
+- 回退：① 配置级 `hudRoleLayout="classic"` 立即回到 P0 行为（不需改代码）；② 代码级
+  `Data/SpecRole.lua` + `UI/HudLayout.lua` 可单独 revert（不被其它模块依赖，UI.lua 侧只有一个 `if` 调用点）。
