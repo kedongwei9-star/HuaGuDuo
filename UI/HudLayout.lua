@@ -182,6 +182,10 @@ function HudLayout.apply(mode, geom)
 		desc = HudLayout.p0Template(lastGeom)
 		state.role, state.source, state.key, state.templateId = nil, HudLayout.SOURCE_NONE, nil, "classic"
 		state.party = false
+		state.partyAnchor = nil
+		state.geom = nil
+		--[切回 classic 不能留 auto 的味道: 侧槽全部恢复显示、目标行隐藏(P0 本来就没有它)]
+		HudLayout.restoreClassic()
 	else
 		local key = currentSpecKey()
 		local role, source = nil, HudLayout.SOURCE_NONE
@@ -301,9 +305,12 @@ function HudLayout.layoutParty()
 	local w = math.max(90, math.floor(COL_BASE_W * scale + 0.5))
 	partyFrame:SetWidth(w)
 	partyFrame:ClearAllPoints()
+	--[职责计划给了锚点就按计划(治疗布局把队伍列画在面板内右侧), 否则退回"贴信息带左侧"]
+	local pa = state.partyAnchor
 	local host = HudManager and type(HudManager.host) == "function" and HudManager.host() or nil
-	if host then
-		--[贴在信息带左侧: 不遮中央视野(简报"不遮中央"的红线)]
+	if pa and host then
+		partyFrame:SetPoint(pa.anchor, host, pa.ref, pa.dx, pa.dy or 0)
+	elseif host then
 		partyFrame:SetPoint("RIGHT", host, "LEFT", -8, 0)
 	else
 		partyFrame:SetPoint("CENTER", UIParent, "CENTER", 0, 0)
@@ -423,6 +430,249 @@ if HudManager and type(HudManager.register) == "function" then
 	})
 end
 
+
+-- ============================================================
+-- §7 四职责实际布局（auto 模式；复用已有 frame，不新建常驻元素、不加装饰）
+--   几何口径: 以 slot/side/gap/pad(P0 的 hudMetrics)为基准, 每个职责给出自己的
+--   "面板尺寸 + 各元素锚点/尺寸"。classic 不进入本段 → P0 逐项一致。
+-- ============================================================
+local function elements()
+	local ui = HuaGuDuo.UI
+	return ui and ui._hudElements or nil
+end
+HudLayout.elements = elements
+
+--[引用名 -> frame/锚点: 只允许下面这些固定引用, 避免把任意字符串当锚点传进 SetPoint]
+local function resolveRef(ref, env)
+	local fkey, point = tostring(ref):match("^(%w+)%.(%w+)$")
+	if not fkey or not point then return env.panel, "CENTER" end
+	local frame = env[fkey] or env.panel
+	return frame, point
+end
+
+local function place(frame, spec, env)
+	if not frame or not spec then return end
+	local target, point = resolveRef(spec.ref, env)
+	frame:ClearAllPoints()
+	frame:SetPoint(spec.anchor, target, point, spec.dx or 0, spec.dy or 0)
+	if spec.w then frame:SetSize(spec.w, spec.h or spec.w) end
+end
+
+--[职责几何: 纯计算, 便于离线断言"四套锚点/尺寸集合两两不同"。
+-- 单位全部由 m(槽位尺寸/间距/留白/缩放) 派生, 不写死像素, 缩放跟 P0 同一条路径]
+function HudLayout.roleGeom(role, m)
+	m = m or lastGeom or {}
+	local slot = tonumber(m.slot) or 40
+	local side = tonumber(m.side) or (slot * 0.75)
+	local gap = tonumber(m.gap) or 2
+	local pad = tonumber(m.pad) or 5
+	local bandW = tonumber(m.bandW) or (slot + 2 * (side + gap))
+	local scale = tonumber(m.scale) or 1
+	local row = math.max(10, math.floor(12 * scale + 0.5))
+	local resH = math.max(2, math.floor(4 * scale + 0.5))
+	local partyW = math.max(90, math.floor(COL_BASE_W * scale + 0.5))
+	local t = {
+		role = role, slot = slot, side = side, gap = gap, pad = pad, rowH = row, resH = resH,
+		slots = {}, target = { show = false }, party = { show = false },
+	}
+	if role == "healer" then
+		--[治疗: 核心带缩到左侧一格 + 右侧队伍状态列 + 资源紧贴核心上方]
+		local w = slot + partyW + 3 * pad
+		local h = slot + 2 * pad + resH + 4
+		t.panelW, t.panelH = w, h
+		t.mid = { anchor = "LEFT", ref = "panel.LEFT", dx = pad, dy = 0, w = slot, h = slot }
+		t.res = { anchor = "BOTTOM", ref = "mid.TOP", dx = 0, dy = 2, w = slot, h = resH }
+		t.cast = { anchor = "TOP", ref = "mid.BOTTOM", dx = 0, dy = -2, w = slot, h = resH }
+		t.slots.left = { show = false }
+		t.slots.right = { show = false }
+		t.party = { show = true, anchor = "RIGHT", ref = "RIGHT", dx = -pad, dy = 0, w = partyW }
+	elseif role == "tank" then
+		--[坦克: 自身生存(放大核心 + 资源)贴底, 目标状态行贴顶, 防御区=核心组本身(不填无数据区)]
+		local mw = math.floor(slot * 1.2 + 0.5)
+		local w = mw + 2 * pad
+		local h = mw + 2 * pad + resH + row + 8
+		t.panelW, t.panelH = w, h
+		t.mid = { anchor = "BOTTOM", ref = "panel.BOTTOM", dx = 0, dy = pad, w = mw, h = mw }
+		t.res = { anchor = "BOTTOM", ref = "mid.TOP", dx = 0, dy = 2, w = mw, h = resH }
+		t.cast = { anchor = "TOP", ref = "mid.BOTTOM", dx = 0, dy = -2, w = mw, h = resH }
+		t.slots.left = { show = false }
+		t.slots.right = { show = false }
+		t.target = { show = true, anchor = "TOP", ref = "TOP", dx = 0, dy = -pad, w = mw, h = row }
+	elseif role == "ranged" then
+		--[远程: 目标状态行贴顶 + 资源带其下 + 核心居中 + 两个次级槽分列左右]
+		local w = bandW + 2 * pad
+		local h = slot + 2 * pad + row + resH + 8
+		t.panelW, t.panelH = w, h
+		t.mid = { anchor = "CENTER", ref = "panel.CENTER", dx = 0, dy = -(row + resH) / 2, w = slot, h = slot }
+		t.slots.left = { show = true, anchor = "RIGHT", ref = "mid.LEFT", dx = -gap, dy = 0, w = side, h = side }
+		t.slots.right = { show = true, anchor = "LEFT", ref = "mid.RIGHT", dx = gap, dy = 0, w = side, h = side }
+		t.res = { anchor = "TOP", ref = "TOP", dx = 0, dy = -(pad + row + 2), w = bandW, h = resH }
+		t.cast = { anchor = "BOTTOM", ref = "BOTTOM", dx = 0, dy = pad, w = bandW, h = resH }
+		t.target = { show = true, anchor = "TOP", ref = "TOP", dx = 0, dy = -pad, w = bandW, h = row }
+	elseif role == "melee" then
+		--[近战: 核心与资源同组相邻(资源贴核心右侧) + 次级最多 1 个(右侧)]
+		local w = slot + 2 * side + 3 * gap + 2 * pad
+		local h = slot + 2 * pad + resH + 4
+		t.panelW, t.panelH = w, h
+		t.mid = { anchor = "CENTER", ref = "panel.CENTER", dx = -(side + gap) / 2, dy = 0, w = slot, h = slot }
+		t.slots.left = { show = false }
+		t.slots.right = { show = true, anchor = "LEFT", ref = "mid.RIGHT", dx = gap, dy = 0, w = side, h = side }
+		t.res = { anchor = "LEFT", ref = "mid.RIGHT", dx = gap, dy = 0, w = side, h = resH }
+		t.cast = { anchor = "TOP", ref = "mid.BOTTOM", dx = 0, dy = -2, w = slot, h = resH }
+	else
+		--[generic: 只留核心(资源/施法贴边), 不显示职责专属区]
+		t.role = "generic"
+		local w = bandW + 2 * pad
+		local h = slot + 2 * pad + resH + 4
+		t.panelW, t.panelH = w, h
+		t.mid = { anchor = "CENTER", ref = "panel.CENTER", dx = 0, dy = 0, w = slot, h = slot }
+		t.slots.left = { show = false }
+		t.slots.right = { show = false }
+		t.res = { anchor = "TOP", ref = "TOP", dx = 0, dy = -(pad + 2), w = bandW, h = resH }
+		t.cast = { anchor = "BOTTOM", ref = "BOTTOM", dx = 0, dy = pad, w = bandW, h = resH }
+	end
+	return t
+end
+
+--[目标状态行(auto 的 ranged/tank 才用): 只显示"名字 + 生命%", 拿不到就隐藏, 不编造]
+local targetRow
+local function ensureTargetRow(panel)
+	if targetRow or not panel then return targetRow end
+	targetRow = panel:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+	targetRow:SetJustifyH("LEFT")
+	targetRow:SetTextColor(0.92, 0.92, 0.92)
+	targetRow:SetText("")
+	targetRow:Hide()
+	bumpRegions()
+	return targetRow
+end
+HudLayout.targetRow = function() return targetRow end
+
+local function targetText()
+	local HD = HuaGuDuo.HudData
+	local sc = HD and HD.sceneRef or nil
+	if not sc or not sc.hasTarget or sc.targetDead then return nil end
+	local name
+	if type(UnitName) == "function" then
+		local okn, vn = pcall(UnitName, "target")
+		if okn and type(vn) == "string" and vn ~= "" then name = vn end
+	end
+	if not name then return nil end
+	local pct
+	if type(UnitHealth) == "function" and type(UnitHealthMax) == "function" then
+		local okh, hp = pcall(UnitHealth, "target")
+		local okm, mx = pcall(UnitHealthMax, "target")
+		if okh and okm and type(hp) == "number" and type(mx) == "number" and mx > 0 then
+			pct = math.floor(hp / mx * 100 + 0.5)
+		end
+	end
+	if pct then return string.format("目标 %s %d%%", name, pct) end
+	return "目标 " .. name
+end
+HudLayout.targetText = targetText
+
+--[按当前职责把已有 frame 摆到位; 只动锚点/尺寸/显隐, 不新建常驻元素、不加装饰]
+function HudLayout.layoutRole()
+	local e = elements()
+	if not e or not e.panel or not e.slots then return nil end
+	local role = state.role
+	local plan = HudLayout.roleGeom(role, lastGeom)
+	local env = { panel = e.panel, mid = e.slots[e.mid or 2] }
+	if not env.mid then return nil end
+	e.panel:SetSize(plan.panelW, plan.panelH)
+	place(env.mid, plan.mid, env)
+	--[GCD 圈与待机字跟着核心槽走(与 P0 同锚点口径)]
+	if e.cooldown then
+		e.cooldown:ClearAllPoints()
+		e.cooldown:SetPoint("CENTER", env.mid, "CENTER", 0, 0)
+	end
+	if e.noopLabel then
+		e.noopLabel:ClearAllPoints()
+		e.noopLabel:SetPoint("CENTER", env.mid, "CENTER", 0, 0)
+	end
+	--[安全按钮锚在核心槽上; 战斗中不动受保护帧(留给下一次非战斗重排)]
+	local cb = nil
+	if type(e.castBtn) == "function" then cb = e.castBtn() end
+	if cb and not (type(InCombatLockdown) == "function" and InCombatLockdown()) then
+		cb:ClearAllPoints()
+		cb:SetPoint("CENTER", env.mid, "CENTER", 0, 0)
+		cb:SetSize(plan.mid.w, plan.mid.h)
+	end
+	--[次级槽: 不用的必须隐藏并清锚点, 否则切职责会留上一套的槽位(残留)]
+	for i = 1, #e.slots do
+		local slotFrame = e.slots[i]
+		if slotFrame and i ~= (e.mid or 2) then
+			local spec = (i < (e.mid or 2)) and plan.slots.left or plan.slots.right
+			if spec and spec.show then
+				place(slotFrame, spec, env)
+				slotFrame:Show()
+			else
+				slotFrame:ClearAllPoints()
+				slotFrame:Hide()
+			end
+		end
+	end
+	--[资源带 / 施法条 / 目标行]
+	if e.topTrack then place(e.topTrack, plan.res, env) end
+	if e.castTrack then place(e.castTrack, plan.cast, env) end
+	if e.castFill then
+		e.castFill:ClearAllPoints()
+		e.castFill:SetPoint("CENTER", e.castTrack, "CENTER", 0, 0)
+		e.castFill:SetSize(plan.cast.w, math.max(1, plan.cast.h - 1))
+	end
+	if e.castText then
+		e.castText:ClearAllPoints()
+		e.castText:SetPoint("CENTER", e.castTrack, "CENTER", 0, 0)
+	end
+	local tr = ensureTargetRow(e.panel)
+	if tr then
+		if plan.target.show then
+			place(tr, plan.target, env)
+			local txt = targetText()
+			if txt then
+				tr:SetText(txt)
+				tr:Show()
+			else
+				tr:SetText("")
+				tr:Hide()
+			end
+		else
+			tr:SetText("")
+			tr:Hide()
+		end
+	end
+	--[队伍列只由治疗计划摆放; 其余职责不碰它的显隐(交给 hud.party 模块的 cond)]
+	if plan.party.show then
+		state.partyAnchor = { anchor = plan.party.anchor, ref = plan.party.ref, dx = plan.party.dx, dy = plan.party.dy }
+		HudLayout.layoutParty()
+	else
+		state.partyAnchor = nil
+	end
+	state.geom = plan
+	return plan
+end
+
+--[给 UI.lua 的两个几何出口调用: classic 直接返回(保持 P0 逐项一致)]
+function HudLayout.reapply()
+	if state.mode ~= MODE_AUTO then return nil end
+	return HudLayout.layoutRole()
+end
+
+--[切回 classic: 只恢复"被 auto 改过"的显隐, 锚点/尺寸由 layoutResBars 原路径恢复]
+function HudLayout.restoreClassic()
+	local e = elements()
+	if not e then return end
+	if e.slots then
+		for i = 1, #e.slots do
+			if e.slots[i] then e.slots[i]:Show() end
+		end
+	end
+	if targetRow then
+		targetRow:SetText("")
+		targetRow:Hide()
+	end
+end
+
 -- ============================================================
 -- §6 诊断读数（/hgd hudstats 追加两行, 供实机排查 role/roleSource）
 -- ============================================================
@@ -449,7 +699,16 @@ local HD = HuaGuDuo.HudData
 if HD and type(HD.onChange) == "function" then
 	HD.onChange(function()
 		if state.mode ~= MODE_AUTO then return end
-		if currentSpecKey() ~= state.key then HudLayout.apply(MODE_AUTO) end
+		if currentSpecKey() ~= state.key then
+			HudLayout.apply(MODE_AUTO)
+			HudLayout.layoutRole()
+			return
+		end
+		--[目标行文案随场景(换目标/生死)更新; 只改文字, 不动其它模块的位置]
+		if targetRow and targetRow:IsShown() then
+			local txt = targetText()
+			if txt then targetRow:SetText(txt) else targetRow:Hide() end
+		end
 	end)
 end
 

@@ -914,6 +914,9 @@ local function layoutResBars()
     for i = 1, 6 do runePips[i]:Hide() end
     for i = 1, 5 do comboPips[i]:Hide() end
   end
+  --[2027-01-02 P1: auto 模式下由职责模板接管实际布局(只改已有 frame 的锚点/尺寸/显隐, 不新建常驻元素);
+  -- classic(默认)时 reapply 直接返回, 本函数的 P0 几何就是最终结果 → 与 P0 逐项一致]
+  if HuaGuDuo.HudLayout and HuaGuDuo.HudLayout.reapply then HuaGuDuo.HudLayout.reapply() end
 end
 
 --[2026-12-30 QA 只读调试入口: 预览态. 仅用于在没有真实读条时驱动同一套施法条帧,
@@ -1634,6 +1637,14 @@ noopLabel:Hide()
 
 --[2026-12-29 HUD最小化: 技能名标签与 layoutTexts 一并删除(showName 设置项已清理);
 -- 版式只剩信息带+上下功能带, 缩放时统一由 layoutHud 重排]
+--[2027-01-02 P1: 职责布局的几何出口 —— 交给 HudLayout 的全部是"已有 frame", 它只改锚点/尺寸/显隐]
+UI._hudElements = {
+panel = panel, slots = slotFrames, mid = HUD_MID,
+topTrack = topTrack, castTrack = castTrack, castFill = castFill, castText = castText,
+cooldown = cooldown, noopLabel = noopLabel,
+castBtn = function() return _G.HuaGuDuoCastButton end,
+pad = HUD_PAD,
+}
 layoutHud = function()
 local v = db.scale or 1
 local w, h = hudPanelSize(v)
@@ -1655,6 +1666,9 @@ noopLabel:ClearAllPoints()
 noopLabel:SetPoint("CENTER", mid, "CENTER", 0, 0)
 fitNoop()
 resizeCastBtn()
+--[2027-01-02 P1: auto 模式在这里收口(核心槽可能已被放大/移位, GCD 圈与安全按钮要跟着走);
+-- classic 直接返回, P0 的锚点结果保持不变]
+if HuaGuDuo.HudLayout and HuaGuDuo.HudLayout.reapply then HuaGuDuo.HudLayout.reapply() end
 --[2026-12-30 M6 阶段1: 缩放/侧槽变化后把辅助信息与临时提示层一起重排(字号随缩放)]
 if HuaGuDuo.HudManager then HuaGuDuo.HudManager.layout() end
 end
