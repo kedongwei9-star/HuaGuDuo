@@ -67,7 +67,8 @@ Core\Executor.lua
 # 2026-12-30 M6 治疗一键驱散: 只在治疗专精且 dispelEnabled 开启时, 把队伍可驱散debuff 提升为最高优先级动作
 # (预生成 [@unit] 宏行, 走既有安全按钮); 默认关闭时不注入任何行, 推荐逐拍零变化
 # 2027-01-02 实机反馈(feat/feedback-snapshot): 一键采集当前专精的推荐/施放/光环/资源/目标/战斗/专精/载具/HUD,
-# 只读消费(不施法不选目标); 关闭态零帧零事件, 停止后由设置页预览窗选中文本(用户自行 Ctrl+C), 不写 SavedVariables
+# 只读消费(不施法不选目标); 关闭态零帧零事件, 停止后由设置页预览窗选中文本(用户自行 Ctrl+C);
+# 常规路径不写 SavedVariables, 唯一例外: 预览窗不可用时落 HuaGuDuoDB.feedbackExport(退出游戏后取文件)
 Core\Feedback.lua
 Core\Dispel.lua
 # 2026-12-30 M6 阶段1: HUD 只读数据层(场景快照/推荐快照/能力探测), 先于调度层与 UI

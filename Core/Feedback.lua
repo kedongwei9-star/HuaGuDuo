@@ -26,10 +26,13 @@ HuaGuDuo.Feedback = FB
 FB.VERSION = 1          -- schema 版本（头部 v=）
 FB.MAX_CHARS = 12000    -- 全文硬上限（含头/尾行）
 FB.SEG_CHARS = 4000     -- 单段上限（规避老客户端 EditBox 字符上限）
---[录制上限: 到顶自动停止并走预览(不让一次误开的采集把内存/预算吃满).
--- 与 DESIGN.md 的 X reason 枚举相比多一个 "limit"(上限自动停止), 不是用户主动停, 便于数据分析区分]
+--[录制上限(三者必须互相自洽: 环形缓冲先兜住, 聚合上限只做兜底, 不允许在 120 s 前触发).
+-- 每类环形上限合计 1040 条, 单条成本 ≈40+名字(≤40)+mods(≤120) → 满配保留成本上界 ≈72k 字符,
+-- 因此 MAX_BYTES=80000 只会在"名字/mods 异常长"时兜底; MAX_EVENTS=1200 高于 1040, 同样只兜底.
+-- 结论: 正常战斗里时长(600 s)才是唯一可达上限; 120 s 战斗必然不会被条数/字节提前掐断]
 FB.MAX_SECONDS = 600    -- 单次录制最长 10 分钟
-FB.MAX_EVENTS = 1200    -- 事件条数上限(各类环形上限合计 1040, 这里留余量)
+FB.MAX_EVENTS = 1200    -- 事件条数兜底(高于每类环形上限合计 1040)
+FB.MAX_BYTES = 80000    -- 保留集成本兜底(高于满配理论上界 ≈72k)
 FB.OWNER = "HuaGuDuo.Feedback"
 
 -- ============================================================
@@ -114,12 +117,14 @@ local function plainReplace(s, needle, repl)
 end
 
 --[隐私唯一出口: 名字类字段在序列化时统一走这里。
--- UnitName 的返回值只在录制开始时取一次, 只参与剔除, 自身绝不进缓冲]
+-- 角色名/服务器名只在录制开始时取一次, 只参与剔除, 自身绝不进缓冲。
+-- 头部字段(尤其 specname= 导入方案名)也必须过这里: 导入方案常带"角色名-服务器"后缀]
 local function scrub(v)
 	if type(v) ~= "string" then return v end
 	v = clipText(v, 240)
 	if state.playerName then v = plainReplace(v, state.playerName, "<me>") end
 	if state.targetName then v = plainReplace(v, state.targetName, "<target>") end
+	if state.realm then v = plainReplace(v, state.realm, "<realm>") end
 	return v
 end
 
@@ -179,9 +184,12 @@ local function push(tag, fields)
 	local cap = CAP[tag] or 50
 	local n = (state.counts[tag] or 0) + 1
 	if n > cap then
+		-- 丢同类最旧一条, 同时把它的成本从保留集里扣掉(否则预算会被已丢事件虚占, 提前 trigger limit)
 		for i = 1, #state.events do
-			if state.events[i].tag == tag then
+			local old = state.events[i]
+			if old.tag == tag then
 				table.remove(state.events, i)
+				if old.cost then state.cost = (state.cost or 0) - old.cost end
 				break
 			end
 		end
@@ -190,12 +198,12 @@ local function push(tag, fields)
 	end
 	state.counts[tag] = n
 	state.seq = state.seq + 1
-	state.events[#state.events + 1] = { tag = tag, t = rel(), f = fields }
-	-- 预算粗估(按名字长度): 到顶由 checkLimits 自动停, 最终仍以序列化后的 12000 硬上限为准
+	-- 保留集成本估算: 固定行开销 + 名字长度 + mods 长度(与 formatEvent 的输出量同量级)
 	local cost = 40
 	if type(fields.name) == "string" then cost = cost + #fields.name end
 	if type(fields.mods) == "string" then cost = cost + #fields.mods end
 	state.cost = (state.cost or 0) + cost
+	state.events[#state.events + 1] = { tag = tag, t = rel(), f = fields, cost = cost }
 	return true
 end
 --[审计/测试口: 与各事件处理器同一个写入函数, 保证"断言的就是真实路径"]
@@ -454,7 +462,7 @@ function FB.checkLimits()
 		FB.stopAndPreview("limit", true)
 		return "limit"
 	end
-	if #state.events >= FB.MAX_EVENTS or (state.cost or 0) > FB.MAX_CHARS then
+	if #state.events >= FB.MAX_EVENTS or (state.cost or 0) > FB.MAX_BYTES then
 		FB.stopAndPreview("limit", true)
 		return "limit"
 	end
@@ -542,6 +550,45 @@ local function buildFrames()
 		end)
 	end
 
+	--[施放: 自建帧采集, 不再依赖 HuaGuDuo.Trace.cast.
+	-- 理由: Trace 可能被其它观测层占用(此时我们按约定不抢占), 但施放不能静默丢;
+	-- 这里覆盖 Executor 的三个读点(读条 casting / 成功 success / 打断 interrupted) + CLEU 的 failed]
+	local castF = newFrame()
+	pcall(function() castF:RegisterUnitEvent("UNIT_SPELLCAST_START", "player") end)
+	pcall(function() castF:RegisterUnitEvent("UNIT_SPELLCAST_CHANNEL_START", "player") end)
+	pcall(function() castF:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", "player") end)
+	pcall(function() castF:RegisterUnitEvent("UNIT_SPELLCAST_STOP", "player") end)
+	pcall(function() castF:RegisterUnitEvent("UNIT_SPELLCAST_CHANNEL_STOP", "player") end)
+	pcall(function() castF:RegisterUnitEvent("UNIT_SPELLCAST_INTERRUPTED", "player") end)
+	castF:SetScript("OnEvent", function(_, event, unit, ...)
+		if unit and unit ~= "player" then return end
+		if event == "UNIT_SPELLCAST_SUCCEEDED" then
+			--[3.3.5 (unit, spellName, rank, lineID, spellID) 取第4; BFA+ (unit, castGUID, spellID) 取第2]
+			local id = select(4, ...)
+			if type(id) ~= "number" then id = select(2, ...) end
+			recordC(id, "success")
+		elseif event == "UNIT_SPELLCAST_START" or event == "UNIT_SPELLCAST_CHANNEL_START" then
+			local id = select(4, ...)
+			if type(id) ~= "number" then id = select(2, ...) end
+			recordC(id, "casting")
+		else
+			-- 打断/停止事件不携带 ID, 与 Executor 口径一致: 只记回执
+			recordC(nil, "interrupted")
+		end
+	end)
+
+	--[失败回执: 与 Executor 同口径只认 CLEU 的 SPELL_CAST_FAILED, 且必须是本人;
+	-- 取参差异(3.3.5 事件带参 / 现代端调 CombatLogGetCurrentEventInfo)统一交给 Compat]
+	local cleuF = newFrame()
+	pcall(function() cleuF:RegisterEvent("COMBAT_LOG_EVENT_UNFILTERED") end)
+	cleuF:SetScript("OnEvent", function(_, _, _timestamp, ...)
+		if not state.active then return end
+		local sub, src, spell = Compat.CombatLogEvent(...)
+		if sub ~= "SPELL_CAST_FAILED" then return end
+		if state.playerGUID and src ~= state.playerGUID then return end
+		recordC(spell, "failed")
+	end)
+
 	local tickF = newFrame()
 	tickF:SetScript("OnUpdate", function(_, elapsed)
 		if not state.active then return end
@@ -581,13 +628,16 @@ end
 
 -- ============================================================
 -- §9 Trace 挂钩（只占用 nil, 只清自己的）
+-- 施放数据已改为自建帧采集, 这里只借 decide 拿"每拍推荐";
+-- cast 必须保留但空实现: Executor 只判 HuaGuDuo.Trace 非 nil 就调 .cast, 缺字段会直接报错,
+-- 而我们自己再收一次会与自建施放帧重复计数。
 -- ============================================================
 local function installSink()
 	if HuaGuDuo.Trace ~= nil then return false end
 	state.sink = {
 		owner = FB.OWNER,
 		decide = function(id) recordR(id) end,
-		cast = function(id, st) recordC(id, st) end,
+		cast = function() end,
 	}
 	HuaGuDuo.Trace = state.sink
 	return true
@@ -661,13 +711,22 @@ local function headLine(n, dropN, clipChannel)
 	local okD, d = pcall(os.date, "%Y-%m-%d %H:%M")
 	if okD and type(d) == "string" then dateStr = d end
 	local APL = HuaGuDuo.APL
-	local specname = (APL and type(APL.Name) == "string") and clipText(APL.Name, 60) or ""
+	--[specname 空值写 "-"(不写空串): 空值会让 k=v 行出现孤立 "specname=" 破坏解析;
+	-- 导入方案名一律先去敏再截断, 防止角色名/服务器从头部泄漏]
+	local specname = "-"
+	if APL and type(APL.Name) == "string" and APL.Name ~= "" then
+		specname = clipText(scrub(APL.Name), 60)
+		if specname == "" then specname = "-" end
+	end
+	local headAddon = clipText(scrub(addonV), 24)
+	local headFlavor = clipText(scrub(tostring(Compat.Flavor or "UNKNOWN")), 24)
+	local headSpec = clipText(scrub(tostring(state.spec or "none")), 40)
+	local headDate = clipText(scrub(dateStr), 24)
 	return string.format(
 		"HGD-FB v=%d addon=%s iface=%s flavor=%s proj=%s spec=%s specname=%s apl=%s rec=%s clip=%s date=%s dur=%.1f n=%d drop=%d",
-		FB.VERSION, clipText(addonV, 24), tostring(Compat.Interface or 0),
-		tostring(Compat.Flavor or "UNKNOWN"), tostring(Compat.ProjectID or 0),
-		tostring(state.spec or "none"), specname, aplKind(), tostring(state.rec),
-		tostring(clipChannel), dateStr, state.dur or rel(), n, dropN)
+		FB.VERSION, headAddon, tostring(Compat.Interface or 0), headFlavor,
+		tostring(Compat.ProjectID or 0), headSpec, specname, aplKind(),
+		tostring(state.rec), tostring(clipChannel), headDate, state.dur or rel(), n, dropN)
 end
 
 local function assemble(body, dropN, truncated, clipChannel, reason)
@@ -754,8 +813,22 @@ function FB.start()
 	auraPrev = {}
 	state.playerName = (type(UnitName) == "function") and select(1, UnitName("player")) or nil
 	state.targetName = (type(UnitName) == "function") and select(1, UnitName("target")) or nil
+	--[服务器名: UnitName 第二返回值优先(与名字同源, 不会误取), 取不到再问 GetRealmName]
+	state.realm = (type(UnitName) == "function") and select(2, UnitName("player")) or nil
+	if type(state.realm) ~= "string" or state.realm == "" then
+		if type(GetRealmName) == "function" then
+			local okR, r = pcall(GetRealmName)
+			if okR and type(r) == "string" then state.realm = r end
+		end
+	end
 	if type(state.playerName) ~= "string" or state.playerName == "" then state.playerName = nil end
 	if type(state.targetName) ~= "string" or state.targetName == "" then state.targetName = nil end
+	if type(state.realm) ~= "string" or state.realm == "" then state.realm = nil end
+	state.playerGUID = nil
+	if type(UnitGUID) == "function" then
+		local okG, g = pcall(UnitGUID, "player")
+		if okG and type(g) == "string" then state.playerGUID = g end
+	end
 
 	buildFrames()
 	if not installSink() then

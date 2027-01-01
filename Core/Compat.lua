@@ -41,7 +41,8 @@ HuaGuDuo.Compat = Compat
 --          既有接口口径不变(业务只读"在不在载具里", 不关心用的是哪条 API)
 -- v6 (2027-01-02 实机反馈): 新增 Caps.ClipboardApi / ClipboardWrite / AddonVersion;
 --          只增函数与能力位, 既有接口口径不变(ClipboardWrite 只报通道, 不承诺已写入)
-Compat.VERSION = 6
+-- v7 (2027-01-02 复验 N-3): 新增 CombatLogEvent(新旧端 CLEU 取参归一); 只增函数
+Compat.VERSION = 7
 
 -- ============================================================
 -- §0 原始 API 快照
@@ -1068,6 +1069,20 @@ function Compat.ClipboardWrite(text)
 		if ok and res ~= false then return "api" end
 	end
 	return "editbox"
+end
+
+--[2027-01-02 实机反馈: 战斗日志取参归一.
+-- 3.3.5/经典端 COMBAT_LOG_EVENT_UNFILTERED 直接把参数递给事件回调(回调已剥掉 event 与时间戳,
+-- 所以第1个变参是 subEvent, 第3个是 sourceGUID, 第11个是 spellID); 现代端事件不带参,
+-- 必须调 CombatLogGetCurrentEventInfo() 且下标整体后移一位(2/4/12)。这里只回三个采集需要的字段]
+function Compat.CombatLogEvent(...)
+	local sub, src, spellId = select(1, ...), select(3, ...), select(11, ...)
+	if type(sub) ~= "string" and rawCombatLogGetCurrentEventInfo then
+		local ok, _ts, a2, _hc, a4, _sn, _sf, _srf, _dg, _dn, _df, _drf, a12 =
+			pcall(rawCombatLogGetCurrentEventInfo)
+		if ok then sub, src, spellId = a2, a4, a12 end
+	end
+	return sub, src, spellId
 end
 
 function Compat.AddonVersion(name)

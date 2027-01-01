@@ -5266,17 +5266,21 @@ do
 		print("  （跳过 §20 其余断言：Feedback 模块缺失）")
 	else
 		--[只把事件喂给采集帧: 其它模块的 PLAYER_TALENT_UPDATE/UNIT_AURA 处理与本功能无关,
-		-- 一起派发会把"采集帧是否真注册"这件事淹没在旁路副作用里]
+		-- 一起派发会把"采集帧是否真注册"这件事淹没在旁路副作用里。
+		-- 注意: 同一事件可能有多个采集帧注册(主帧/脱战补弹帧), 必须全部派发, 否则会漏掉后者]
 		local function fireFeedback(event, ...)
-			for _, w in ipairs(ALL) do
+			local hits = 0
+			local list = {}
+			for _, w in ipairs(ALL) do list[#list + 1] = w end
+			for _, w in ipairs(list) do
 				if w._hgdFeedback and w._events and w._events[event]
 					and w._scripts and type(w._scripts.OnEvent) == "function" then
 					local okc, e = pcall(w._scripts.OnEvent, w, event, ...)
 					if not okc then err("Feedback 帧事件 " .. event .. " 报错: " .. tostring(e)) end
-					return true
+					hits = hits + 1
 				end
 			end
-			return false
+			return hits > 0, hits
 		end
 
 		ok(type(FB20.start) == "function" and type(FB20.stop) == "function"
@@ -5296,7 +5300,8 @@ do
 		ok(FB20.frameCount() > 0, "20.1c: 录制期建立事件帧(" .. tostring(FB20.frameCount()) .. " 个)")
 		local Trace20 = _G.HuaGuDuo.Trace
 		ok(type(Trace20) == "table" and type(Trace20.decide) == "function"
-			and type(Trace20.cast) == "function", "20.1d: 推荐/施放通道挂在既有 HuaGuDuo.Trace 上")
+			and type(Trace20.cast) == "function",
+			"20.1d: 推荐挂既有 HuaGuDuo.Trace(cast 保留空实现, 防止 Executor 直接调空)")
 		local again20, whyAgain20 = FB20.start()
 		ok(again20 == false, "20.1e: 重复开始被拒(" .. tostring(whyAgain20) .. ")")
 
@@ -5307,10 +5312,17 @@ do
 		local oldName20 = APL20 and APL20.Name
 		ex20._displayPos = 7
 		Trace20.decide(116)
-		Trace20.cast(116, "success")
+		--[施放改为自建帧: 走真实 UNIT_SPELLCAST_* 事件, 不再依赖 Trace.cast]
+		ok(fireFeedback("UNIT_SPELLCAST_SUCCEEDED", "player", "cast-guid-1", 116),
+			"20.2a: 施放成功事件命中采集帧")
 		ex20._displayPos = 9
 		Trace20.decide(133)
-		Trace20.cast(133, "failed")
+		ok(fireFeedback("UNIT_SPELLCAST_START", "player", "寒冰箭", nil, nil, 133),
+			"20.2a2: 读条开始事件命中采集帧(casting)")
+		--[失败回执: CLEU 的 SPELL_CAST_FAILED, 只认本人 GUID]
+		local pguid20 = (type(UnitGUID) == "function") and UnitGUID("player") or "0x1"
+		fireFeedback("COMBAT_LOG_EVENT_UNFILTERED", 1000, "SPELL_CAST_FAILED", false,
+			pguid20, "X", 0, 0, "", "", 0, 0, 133)
 
 		--[光环: 只替换取数函数(四端布局仍由 Compat.AuraScan 归一), 事件走采集帧真实注册]
 		local Compat20 = _G.HuaGuDuo.Compat
@@ -5412,6 +5424,64 @@ do
 			"20.5c: 技能名里的玩家名替换为 <me>")
 		ok(text20b:find(tostring(tName20), 1, true) == nil and text20b:find("<target>", 1, true) ~= nil,
 			"20.5d: 光环名里的目标名替换为 <target>")
+
+		-- ---- 20.5e Trace 被其它消费者占用: 不抢占、施放不丢、停止不误清
+		do
+			local foreign20 = { owner = "ForeignConsumer", decide = function() end, cast = function() end }
+			_G.HuaGuDuo.Trace = foreign20
+			FB20.start()
+			ok(_G.HuaGuDuo.Trace == foreign20, "20.5e: Trace 被占时不抢占(仍是外部 sink)")
+			fireFeedback("UNIT_SPELLCAST_SUCCEEDED", "player", "cast-guid-2", 116)
+			FB20.stop("user_stop", true)
+			local tA20 = FB20.text() or ""
+			ok(tA20:find("\nC ", 1, true) ~= nil, "20.5f: Trace 被占时施放 C 行仍由自建帧记录")
+			ok(tA20:find("rec=poll", 1, true) ~= nil, "20.5g: 推荐通道被占 → 头部如实写 rec=poll")
+			ok(_G.HuaGuDuo.Trace == foreign20, "20.5h: 停止不误清别人的 Trace")
+			_G.HuaGuDuo.Trace = nil
+		end
+
+		-- ---- 20.5i 推荐通道 3 秒零条 → 自检降级 rec=poll, 并轮询 lastSpellID 自愈
+		do
+			local realGT20 = GetTime
+			local clock20 = 7000
+			GetTime = function() return clock20 end
+			local lastID20 = ex20.lastSpellID
+			FB20.start()
+			local tick20
+			for _, w in ipairs(ALL) do
+				if w._hgdFeedback and w._scripts and type(w._scripts.OnUpdate) == "function" then
+					tick20 = w._scripts.OnUpdate
+				end
+			end
+			ok(tick20 ~= nil, "20.5i: 录制期存在 1 Hz 采样帧 OnUpdate")
+			clock20 = clock20 + 3.2
+			ex20.lastSpellID = 133
+			if tick20 then pcall(tick20, nil, 1.0) end
+			clock20 = clock20 + 0.2
+			if tick20 then pcall(tick20, nil, 0.2) end
+			FB20.stop("user_stop", true)
+			ex20.lastSpellID = lastID20
+			GetTime = realGT20
+			local tB20 = FB20.text() or ""
+			ok(tB20:find("rec=poll", 1, true) ~= nil, "20.5j: 3 秒零推荐自检降级 rec=poll")
+			ok(tB20:find("id=133", 1, true) ~= nil, "20.5k: poll 轮询补上推荐 R 行(id=133)")
+		end
+
+		-- ---- 20.5l 无目标降级: T 行只写 ex=0, 不写 lvl/cls/hp/dist
+		do
+			local realUE20 = _G.UnitExists
+			_G.UnitExists = function(u) return u == "player" end
+			FB20.start()
+			FB20.sampleNow()
+			FB20.stop("user_stop", true)
+			_G.UnitExists = realUE20
+			local tC20 = FB20.text() or ""
+			local tLine20 = tC20:match("\nT ([^\n]+)") or ""
+			ok(tLine20:find("ex=0", 1, true) ~= nil and tLine20:find("lvl=", 1, true) == nil
+				and tLine20:find("cls=", 1, true) == nil and tLine20:find("hp=", 1, true) == nil
+				and tLine20:find("dist=", 1, true) == nil,
+				"20.5l: 无目标时 T 行降级 ex=0(" .. tLine20 .. ")")
+		end
 
 		-- ---- 20.6 预算上限: 全文 ≤12000 且尾行 truncated=1 drop>0
 		FB20.start()
@@ -5554,6 +5624,23 @@ do
 			_G.HuaGuDuoDB.feedbackExport = nil
 		end
 
+		-- ---- 20.9j/k 战斗中停止: 不立刻弹预览, 脱战后补弹一次(受保护调用安全)
+		if S620 and type(S620.feedbackUI) == "function" and S620.feedbackUI() then
+			local fui20c = S620.feedbackUI()
+			FB20.start()
+			FB20.add("C", { id = 116, name = "寒冰箭", st = "success" })
+			local realICL20 = _G.InCombatLockdown
+			_G.InCombatLockdown = function() return true end
+			fui20c.frame:Hide()
+			FB20.stopAndPreview("user_stop")
+			local shownInCombat20 = fui20c.frame:IsShown() and true or false
+			_G.InCombatLockdown = realICL20
+			ok(shownInCombat20 == false, "20.9j: 战斗中停止不弹预览窗")
+			local hitRegen20 = fireFeedback("PLAYER_REGEN_ENABLED")
+			ok(hitRegen20 == true and fui20c.frame:IsShown() == true,
+				"20.9k: 脱战后补弹预览窗一次(命中补弹帧=" .. tostring(hitRegen20) .. ")")
+		end
+
 		-- ---- 20.10 关闭态零帧零事件: 连续开停 10 次 + logout/禁用清理
 		local peak20 = 0
 		for i20 = 1, 10 do
@@ -5609,11 +5696,114 @@ do
 			ok(txt21:find("/hgd fb", 1, true) ~= nil or txt21:find("/hgd feedback", 1, true) ~= nil,
 				"20.11d: help 列出 fb 命令")
 			ok(txt21:find("已复制", 1, true) == nil, "20.11e: 命令通道同样不打印『已复制』")
-		else
-			print = realPrint21
-			ok(false, "20.11: 找不到 /hgd 斜杠命令执行体")
-		end
-		FB20.clear()
+			else
+				print = realPrint21
+				ok(false, "20.11: 找不到 /hgd 斜杠命令执行体")
+			end
+
+			-- ---- 20.12 角标菜单第 6 项 + /hgd feedback 长别名
+			do
+				local ui20 = _G.HuaGuDuo.UI
+				local bm20 = ui20 and ui20.badgeMenu
+				ok(bm20 ~= nil and bm20.count >= 6, "20.12: 角标菜单含第 6 项(实际 "
+					.. tostring(bm20 and bm20.count) .. " 项)")
+				local lastLb20 = bm20 and bm20.labels and bm20.labels[#bm20.labels] or ""
+				ok(tostring(lastLb20):find("实机采集", 1, true) ~= nil,
+					"20.12b: 第 6 项是『实机采集…』(实际 " .. tostring(lastLb20) .. ")")
+				local realPrintFb20 = print
+				local outFb20 = {}
+				print = function(...)
+					local t20 = {}
+					for i20 = 1, select("#", ...) do t20[i20] = tostring(select(i20, ...)) end
+					outFb20[#outFb20 + 1] = table.concat(t20, " ")
+				end
+				local okAlias20 = true
+				if type(slashFn) == "function" then
+					local okc20, e20 = pcall(slashFn, "feedback status")
+					if not okc20 then okAlias20 = false; err("feedback status 报错: " .. tostring(e20)) end
+				end
+				print = realPrintFb20
+				local aliasTxt20 = table.concat(outFb20, "\n")
+				ok(okAlias20 and aliasTxt20:find("采集", 1, true) ~= nil,
+					"20.12c: /hgd feedback 长别名可用且输出采集状态")
+			end
+
+			-- ---- 20.13 头部去敏: 导入方案名里的角色名/服务器名不得外泄; specname 空值写 '-'
+			do
+				local APL20c = _G.HuaGuDuo.APL
+				local oldN20, oldK20 = APL20c and APL20c.Name, APL20c and APL20c.key
+				local realm20 = (type(UnitName) == "function") and select(2, UnitName("player")) or nil
+				local realRealmFn20 = _G.GetRealmName
+				if type(realm20) ~= "string" or realm20 == "" then
+					_G.GetRealmName = function() return "测试服务器" end
+					realm20 = "测试服务器"
+				end
+				local realGT20c = GetTime
+				GetTime = function() return 9000 end
+				if APL20c then
+					APL20c.key = "MAGE:ARCANE"
+					APL20c.Name = tostring(pName20) .. "-" .. tostring(realm20) .. " 的冰霜方案"
+				end
+				FB20.start()
+				FB20.stop("user_stop", true)
+				local tD20 = FB20.text() or ""
+				if APL20c then APL20c.Name, APL20c.key = nil, oldK20 end
+				FB20.start()
+				FB20.stop("user_stop", true)
+				local tE20 = FB20.text() or ""
+				if APL20c then APL20c.Name, APL20c.key = oldN20, oldK20 end
+				GetTime = realGT20c
+				_G.GetRealmName = realRealmFn20
+				ok(tD20:find(tostring(pName20), 1, true) == nil and tD20:find("<me>", 1, true) ~= nil,
+					"20.13: 头部方案名里的角色名替换为 <me>")
+				ok(tD20:find(tostring(realm20), 1, true) == nil and tD20:find("<realm>", 1, true) ~= nil,
+					"20.13b: 头部方案名里的服务器名替换为 <realm>")
+				ok(tE20:find("specname=%-", 1) ~= nil and tE20:find("specname=%s", 1) == nil,
+					"20.13c: specname 空值写 '-' 不留空洞")
+			end
+
+			-- ---- 20.14 上限自洽: 120 秒真实强度不触发, 600 秒边界按时停, 头部 dur 记实际时长
+			do
+				local realGT20d = GetTime
+				local clock20d = 1000
+				GetTime = function() return clock20d end
+				FB20.start()
+				for s20 = 1, 120 do
+					clock20d = clock20d + 1
+					for r20 = 1, 6 do
+						FB20.add("R", { id = 100 + r20, name = "寒冰箭", row = r20, src = "apl", gcd = 1500 })
+					end
+					FB20.add("P", { pt = 0, cur = 50, max = 100, pct = 50 })
+					FB20.add("T", { ex = 1, lvl = 80, cls = "elite", hp = 90.0, dist = 2 })
+					FB20.add("A", { u = "player", name = "奥术强化", kind = "buff", st = 1, rem = 5 })
+					if s20 % 2 == 0 then FB20.add("C", { id = 116, name = "寒冰箭", st = "success" }) end
+				end
+				local lim12020 = FB20.checkLimits()
+				ok(lim12020 == nil and FB20.isRecording() == true,
+					"20.14: 120 秒真实强度不触发上限(实测 " .. tostring(lim12020) .. ")")
+				ok(FB20.MAX_SECONDS >= 120, "20.14b: 时长上限≥120 秒(" .. tostring(FB20.MAX_SECONDS) .. ")")
+				ok(FB20.MAX_BYTES >= 72000 and FB20.MAX_EVENTS > 1040,
+					"20.14c: 字节/条数兜底高于环形缓冲满配(" .. tostring(FB20.MAX_BYTES)
+					.. " / " .. tostring(FB20.MAX_EVENTS) .. ")")
+				FB20.stop("user_stop", true)
+				local tF20 = FB20.text() or ""
+				local durHead20 = tonumber(tF20:match("dur=(%d+%.%d)"))
+				ok(durHead20 and durHead20 >= 119.0, "20.14d: 头部 dur 记录实际时长("
+					.. tostring(durHead20) .. "s)")
+				ok(tonumber(tF20:match("drop=(%d+)")) and tonumber(tF20:match("drop=(%d+)")) > 0,
+					"20.14e: 环形上限有丢旧事件(drop>0)")
+				-- 600 秒边界: 命中即停并写 reason=limit
+				clock20d = 3000
+				FB20.start()
+				clock20d = 3600.5
+				local lim60020 = FB20.checkLimits()
+				local tG20 = FB20.text() or ""
+				GetTime = realGT20d
+				ok(lim60020 == "limit" and FB20.isRecording() == false,
+					"20.14f: 600 秒边界触发自动停止(" .. tostring(lim60020) .. ")")
+				ok(tG20:find("reason=limit", 1, true) ~= nil, "20.14g: 时长自停写 X reason=limit")
+			end
+			FB20.clear()
 	end
 end
 
