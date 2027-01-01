@@ -3196,5 +3196,251 @@ do
 	end
 end
 
+-- ============================================================
+-- §15 Adaptive HUD P0：分组限额 / displayGroup / 能力缓存 / core 不被挤掉
+--   依据 IMPLEMENTATION-BRIEF.md「P0」一节（简报行号基于 0224f92，按函数名/小节名定位；
+--   简报里写的 "§14" 在基线 ec08443 上已被 feat/ui-vehicle 的载具小节占用，故顺延为 §15，
+--   不改既有小节编号）。
+--   断言口径: 只读 HudManager/HudData 的公开读取口与 /hgd hudstats 输出, 不校验像素。
+-- ============================================================
+do
+	local HD15 = _G.HuaGuDuo.HudData
+	local HM15 = _G.HuaGuDuo.HudManager
+	local gdb15 = _G.HuaGuDuoDB
+	if not (HD15 and HM15) then
+		ok(false, "15.0: HudData/HudManager 未加载, 无法断言分组限额")
+	else
+		--[报告口复用 §8.10 的 slashFn; 抓 print 输出, 与 /hgd hudstats 同一份数据]
+		local function hudstats15()
+			local out = {}
+			local realPrint15 = print
+			print = function(...) out[#out + 1] = table.concat({ ... }, " ") end
+			local okc, e = pcall(slashFn or function() end, "hudstats")
+			print = realPrint15
+			return table.concat(out, "\n"), okc, e
+		end
+		--[从 hudstats 的「分组=」行解析各组占用/限额: 格式固定为 `分组=core=2/3 resource=1/1 ...`]
+		local function groups15(txt)
+			local body = txt:match("分组=([^\n]*)") or ""
+			local out = {}
+			for k, a, b in body:gmatch("(%a+)=(%d+)/(%d+)") do
+				out[k] = { used = tonumber(a), cap = tonumber(b) }
+			end
+			return out, body
+		end
+
+		-- 15.1 GROUP_LIMIT 结构: 三档密度 × 四组, core=3 / resource=1 / party=2 / aux=1
+		local GL15 = HM15.GROUP_LIMIT
+		ok(type(GL15) == "table", "15.1: HudManager.GROUP_LIMIT 已导出(审计口)")
+		local shape15, shapeBad15 = true, {}
+		for _, d15 in ipairs({ "minimal", "standard", "assist" }) do
+			local t = type(GL15) == "table" and GL15[d15] or nil
+			if type(t) ~= "table" or t.core ~= 3 or t.resource ~= 1 or t.party ~= 2 or t.aux ~= 1 then
+				shape15 = false
+				shapeBad15[#shapeBad15 + 1] = d15
+			end
+		end
+		ok(shape15, "15.1b: 三档密度均为 core=3/resource=1/party=2/aux=1"
+			.. (#shapeBad15 > 0 and ("(不符: " .. table.concat(shapeBad15, ",") .. ")") or ""))
+
+		-- 15.2 register 补 displayGroup: 内置模块落到 core/resource/aux, 未登记者回落 category
+		local g15 = {}
+		for _, id in ipairs({ "hud.band", "hud.resource", "hud.cast", "hud.aux", "hud.temp" }) do
+			local m = HM15.modules[id]
+			g15[id] = m and m.group or nil
+		end
+		ok(g15["hud.band"] == "core" and g15["hud.cast"] == "core",
+			"15.2: 信息带/施法条登记为 core 组(band=" .. tostring(g15["hud.band"])
+			.. ", cast=" .. tostring(g15["hud.cast"]) .. ")")
+		ok(g15["hud.resource"] == "resource",
+			"15.2b: 职业资源登记为 resource 组(实际 " .. tostring(g15["hud.resource"]) .. ")")
+		ok(g15["hud.aux"] == "aux",
+			"15.2c: 辅助信息登记为 aux 组(实际 " .. tostring(g15["hud.aux"]) .. ")")
+		ok(g15["hud.temp"] == "alert",
+			"15.2d: 未登记 displayGroup 的模块回落 category(hud.temp=" .. tostring(g15["hud.temp"]) .. ");"
+			.. " 临时层仍以 temp=true 不参与限额")
+
+		-- 15.3 能力探测: 队伍/生命/角色补齐 + 结果缓存 + SPELLS_CHANGED 失效
+		local caps15 = HD15.capabilities()
+		local keys15 = { "GetNumGroupMembers", "IsInRaid", "UnitHealth", "UnitHealthMax", "UnitPower", "UnitGroupRolesAssigned" }
+		local miss15, nonbool15 = {}, {}
+		for _, k in ipairs(keys15) do
+			if caps15[k] == nil then miss15[#miss15 + 1] = k end
+			if type(caps15[k]) ~= "boolean" then nonbool15[#nonbool15 + 1] = k end
+		end
+		ok(#miss15 == 0, "15.3: capabilities 含队伍/生命/角色六项能力"
+			.. (#miss15 > 0 and ("(缺: " .. table.concat(miss15, ",") .. ")") or ""))
+		ok(#nonbool15 == 0, "15.3b: 六项能力结论均为布尔值(接口不存在写 false, 不猜)"
+			.. (#nonbool15 > 0 and ("(非布尔: " .. table.concat(nonbool15, ",") .. ")") or ""))
+		ok(caps15.UnitHealth == true and caps15.UnitHealthMax == true
+			and caps15.UnitPower == true and caps15.IsInRaid == true,
+			"15.3c: 泰坦桩下生命/能量/团队接口均判可用("
+			.. tostring(caps15.UnitHealth) .. "/" .. tostring(caps15.UnitHealthMax)
+			.. "/" .. tostring(caps15.UnitPower) .. "/" .. tostring(caps15.IsInRaid) .. ")")
+		ok(HD15.capabilities() == caps15, "15.3d: 能力探测结果被缓存(两次调用同一实例, 不重复探测)")
+		fireEvent("SPELLS_CHANGED")
+		ok(HD15.capabilities() ~= caps15, "15.3e: SPELLS_CHANGED 让能力缓存失效并重建")
+
+		--[15.4 组限额矩阵: 把既有常驻模块的密度集合临时清空, 只留下面 4 个 P2 模块,
+		-- 这样"被挤掉"只可能来自组限额, 不会与总限额 LIMIT 混淆; 末尾整段恢复]
+		local saved15 = {}
+		for id, m in pairs(HM15.modules) do
+			saved15[id] = m.densities
+			m.densities = {}
+		end
+		local function noop15() end
+		local function reg15(id, group)
+			return HM15.register(id, {
+				priority = 2,
+				densities = { "minimal", "standard", "assist" },
+				displayGroup = group,
+				Show = noop15, Hide = noop15,
+			})
+		end
+		local regOk15 = true
+		for i = 1, 3 do
+			if not reg15("t15.party" .. i, "party") then regOk15 = false end
+		end
+		if not reg15("t15.aux", "aux") then regOk15 = false end
+		ok(regOk15, "15.4: 注册 4 个 P2 测试模块(party×3 + aux×1)")
+		local function active15(id)
+			for i = 1, #HM15.active do
+				if HM15.active[i] == id then return true end
+			end
+			return false
+		end
+		local capsBad15 = {}
+		for _, d15 in ipairs({ "minimal", "standard", "assist" }) do
+			gdb15.hudDensity = d15
+			HM15.refresh(true)
+			local used15, body15 = groups15(hudstats15())
+			local cap15 = GL15 and GL15[d15] or {}
+			local over15 = {}
+			for g, v in pairs(used15) do
+				--[core 组不受组内限额过滤(信息带/施法条是决策必需信息), 其余组不得超限]
+				if g ~= "core" and cap15[g] and v.used > cap15[g] then over15[#over15 + 1] = g end
+			end
+			if #over15 > 0 then capsBad15[#capsBad15 + 1] = d15 .. ":" .. table.concat(over15, ",") end
+			ok(used15.party ~= nil and used15.party.used <= 2,
+				"15.4b[" .. d15 .. "]: party 组占用 ≤2(读数为 " .. tostring(body15) .. ")")
+			ok(used15.aux ~= nil and used15.aux.used <= 1,
+				"15.4c[" .. d15 .. "]: aux 组占用 ≤1")
+			ok(not active15("t15.party3"),
+				"15.4d[" .. d15 .. "]: 第 3 个 party 模块被组限额挡住(总限额未满时也不放行)")
+			ok(active15("t15.aux"),
+				"15.4e[" .. d15 .. "]: 后注册的 aux 模块仍进得来(证明 party3 是被组限额而非总限额挤掉)")
+			ok(HM15.activeCount() <= (HM15.LIMIT[d15] or 3),
+				"15.4f[" .. d15 .. "]: 活跃模块仍受总限额约束(实际 " .. HM15.activeCount() .. ")")
+		end
+		ok(#capsBad15 == 0, "15.4g: 三档密度各组占用均未超 GROUP_LIMIT"
+			.. (#capsBad15 > 0 and ("(超限: " .. table.concat(capsBad15, " ") .. ")") or ""))
+
+		-- 15.5 恢复既有模块后: core 组不被组限额挤掉, aux 组上限 1 生效
+		for id, dens in pairs(saved15) do
+			if HM15.modules[id] then HM15.modules[id].densities = dens end
+		end
+		gdb15.enabled, gdb15.showIcon, gdb15.hideHud = true, true, false
+		_G.InCombatLockdown = function() return true end
+		_G.UnitExists = function(u) return u == "player" or u == "target" end
+		_G.UnitCanAttack = function() return true end
+		_G.UnitIsDead = function() return false end
+		_G.GetNumGroupMembers = function() return 5 end
+		HD15.sampleNow()
+		local coreBad15 = {}
+		for _, d15 in ipairs({ "minimal", "standard", "assist" }) do
+			gdb15.hudDensity = d15
+			HM15.refresh(true)
+			if not (active15("hud.band") and active15("hud.cast")) then
+				coreBad15[#coreBad15 + 1] = d15
+			end
+			local used15 = groups15(hudstats15())
+			ok(used15.core ~= nil, "15.5b[" .. d15 .. "]: hudstats 报出 core 组占用")
+		end
+		ok(#coreBad15 == 0, "15.5: 三档密度下信息带/施法条(core)始终在活跃列表"
+			.. (#coreBad15 > 0 and ("(被挤掉: " .. table.concat(coreBad15, ",") .. ")") or ""))
+		gdb15.hudDensity = "assist"
+		HM15.refresh(true)
+		ok(HM15.modules["hud.aux"].shown == true and not active15("t15.aux"),
+			"15.5c: aux 组上限 1 → hud.aux 占位时 t15.aux 被挡(辅助密度)")
+
+		-- 15.6 排序不变: P0→P3, 同级按注册序(seq 严格递增)
+		local ids15 = HM15.orderedIds()
+		local sortOk15, seqBad15 = true, nil
+		local prevP15, prevSeq15 = -1, -1
+		for i = 1, #ids15 do
+			local m = HM15.modules[ids15[i]]
+			if m then
+				if m.priority < prevP15 then sortOk15 = false end
+				if m.priority == prevP15 and m.seq <= prevSeq15 then sortOk15, seqBad15 = false, m.id end
+				prevP15, prevSeq15 = m.priority, m.seq
+			end
+		end
+		ok(sortOk15 and ids15[1] == "hud.temp",
+			"15.6: orderedIds 仍为 P0→P3 且同级按注册序"
+			.. (sortOk15 and "" or ("(乱序: " .. tostring(seqBad15) .. ")")))
+		local bandIdx15, partyIdx15, p3Idx15 = nil, nil, nil
+		for i = 1, #ids15 do
+			if ids15[i] == "hud.band" then bandIdx15 = i end
+			if ids15[i] == "t15.party1" then partyIdx15 = i end
+			if ids15[i] == "t15.party3" then p3Idx15 = i end
+		end
+		ok(bandIdx15 ~= nil and partyIdx15 ~= nil and bandIdx15 < partyIdx15,
+			"15.6b: core 模块排在新增 P2 模块之前(顺序决定谁先占限额)")
+
+		-- 15.7 隐藏/死亡态: 采样帧停 + Frame 数不随 refresh 增长 + 活跃模块清零
+		--[隐藏走真实链路(applyHudVisibility → setHudShown), 不直接改 hudShown]
+		gdb15.hideHud = true
+		if ui and ui.refreshNow then ui.refreshNow() else HM15.refresh(true) end
+		HM15.refresh(true)
+		local frames15 = HM15.stats.frames
+		local applies15, errors15 = HM15.stats.applies, HM15.stats.errors
+		for _ = 1, 40 do HM15.refresh(true) end
+		ok(HM15.tickerActive() == false, "15.7: 隐藏态采样帧已停(不空转)")
+		ok(HM15.activeCount() == 0, "15.7b: 隐藏态活跃模块=0")
+		ok(HM15.stats.frames == frames15, "15.7c: 隐藏态重复刷新不新建 Frame(实际 "
+			.. HM15.stats.frames .. " vs " .. frames15 .. ")")
+		ok(HM15.stats.applies == applies15 and HM15.stats.errors == errors15,
+			"15.7d: 隐藏态重复刷新不再触发模块显隐且无错误")
+		gdb15.hideHud = false
+		if ui and ui.refreshNow then ui.refreshNow() end
+		HM15.refresh(true)
+		ok(HM15.activeCount() > 0 and active15("hud.band"), "15.7e: 取消隐藏后信息带与模块恢复")
+		_G.UnitIsDead = function(u) return u == "player" end
+		HD15.sampleNow()
+		HM15.refresh(true)
+		ok(HD15.sceneRef.dead == true and HM15.tickerActive() == false and HM15.activeCount() == 0,
+			"15.7f: 死亡态同样暂停(采样帧停/活跃=0)")
+		_G.UnitIsDead = function() return false end
+		HD15.sampleNow()
+		HM15.refresh(true)
+
+		-- 15.8 /hgd hudstats 的「分组=」行可被正则解析, 且与 GROUP_LIMIT 对得上
+		gdb15.hudDensity = "standard"
+		HM15.refresh(true)
+		local txt15, okS15, eS15 = hudstats15()
+		ok(okS15 ~= nil, "15.8: /hgd hudstats 可执行" .. (okS15 and "" or ("(" .. tostring(eS15) .. ")")))
+		local used15, body15 = groups15(txt15)
+		ok(txt15:find("分组=", 1, true) ~= nil, "15.8b: hudstats 输出含「分组=」(原样: "
+			.. tostring(body15) .. ")")
+		local parseOk15 = true
+		for _, g in ipairs({ "core", "resource", "party", "aux" }) do
+			if not (used15[g] and used15[g].used and used15[g].cap) then parseOk15 = false end
+		end
+		ok(parseOk15, "15.8c: 「分组=」四组均可正则解析出 占用/限额")
+		ok(used15.core and used15.core.cap == (GL15 and GL15.standard and GL15.standard.core),
+			"15.8d: 分组行里的限额与 GROUP_LIMIT[密度] 一致")
+
+		-- 收尾复位(§15 之后的用例若新增, 从这里拿到的是默认档)
+		gdb15.hudDensity = "minimal"
+		gdb15.hudAutoAdapt = true
+		gdb15.hideHud = false
+		_G.InCombatLockdown = function() return false end
+		_G.GetNumGroupMembers = function() return 0 end
+		HD15.clearDynamic()
+		HD15.sampleNow()
+		HM15.refresh(true)
+	end
+end
+
 print(string.format("结果: %d 通过, %d 失败", pass, fail))
 os.exit(fail == 0 and 0 or 1)
