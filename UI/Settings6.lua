@@ -957,6 +957,9 @@ ACTIONS.keybind = { label = "按键绑定（经典）", page = 2, run = function
 ACTIONS.classicHeal = { label = "治疗辅助（经典）", page = 4, run = function() openLegacy(4) end }
 ACTIONS.diag = { label = "诊断输出", page = 5, run = function() runSlash("diag") end }
 ACTIONS.hudstats = { label = "HUD 统计", page = 5, run = function() runSlash("hudstats") end }
+--[2027-01-02 实机反馈(feat/feedback-snapshot): 诊断组里的"实机采集"入口.
+-- 采集只读、开关同源(Core/Feedback), 预览/二次复制在本文件 §10b]
+ACTIONS.feedback = { label = "实机采集", page = 5, run = function() if S6.showFeedback then S6.showFeedback() end end }
 ACTIONS.burst = { label = "爆发策略（经典）", page = 2, run = function() openLegacy(3) end }
 --[M7 载具: 载具循环的导入/查看/清除. 全部复用 APLImporter(沙箱编译 + importedAPLs 持久化),
 -- 不内置任何载具技能 ID(仓库没有可离线验证的奥杜尔载具数据)]
@@ -1240,6 +1243,7 @@ local function buildPage5(pg)
 	cy = addAction(5, g.body, cy, "diag", "诊断", "专精诊断输出到聊天框", "与 /hgd diag 同一条命令，只读", "zhenduan diag zd", 130)
 	cy = addAction(5, g.body, cy, "hudstats", "诊断", "HUD 调度统计", "密度/场景/刷新/活跃模块/Frame/错误（/hgd hudstats）", "hud tongji", 130)
 	cy = addAction(5, g.body, cy, "vehicle", "诊断", "载具诊断", "当前是否在载具/命中哪条 API/档位/载具循环状态（/hgd vehicle）", "zaiju vehicle zd", 130)
+	cy = addAction(5, g.body, cy, "feedback", "诊断", "实机采集…（开始采集/停止并复制）", "采集当前专精的推荐/施放/光环/资源/目标并预览复制；只读，不施法不选目标（/hgd fb）", "shiji caiji sjcj feedback", 130)
 	cy = addInfo(5, g.body, cy, "迁移状态", cfgVersionText, "诊断", "qianyi migrate")
 	cy = addInfo(5, g.body, cy, "版本", versionText, "诊断", "banben version")
 	y = endGroup(g, cy, y)
@@ -2093,6 +2097,207 @@ function S6.showDialog(title, msg, opts)
 	end
 	dlg:Show()
 	return dlg
+end
+
+-- ============================================================
+-- §10b 实机采集（/hgd fb）: 控制 + 预览 + 二次复制
+-- 采集/序列化/剪贴板在 Core/Feedback.lua（只读消费，不碰推荐与施放链路）；
+-- 本文件只负责"画出来 + 把文本选中交给用户按 Ctrl+C"。
+-- 文案铁律: 走 EditBox 时只说"已选中，请按 Ctrl+C"，任何路径都不出现"已复制"（无回读证据）。
+-- ============================================================
+local fbUI
+
+local function fbRefresh()
+	if not fbUI then return end
+	local FB = HuaGuDuo.Feedback
+	if not FB then return end
+	local rec = FB.isRecording() and true or false
+	fbUI.main.text:SetText(rec and "停止并复制" or "开始采集")
+	local st = FB.status() or {}
+	local segs = FB.segmentCount() or 0
+	local idx = FB.segmentIndex() or 1
+	local lines = {}
+	if rec then
+		lines[#lines + 1] = string.format("采集中 %.1fs · 事件 %d · 丢弃 %d · 推荐通道 %s",
+			tonumber(st.secs) or 0, tonumber(st.n) or 0, tonumber(st.drop) or 0, tostring(st.rec or "trace"))
+		lines[#lines + 1] = "采集中不弹预览；停手后点『停止并复制』"
+	elseif segs > 0 then
+		lines[#lines + 1] = string.format("已停止 · 事件 %d · 丢弃 %d · 共 %d 段 · 第 %d 段 · 通道 %s",
+			tonumber(st.n) or 0, tonumber(st.drop) or 0, segs, idx, tostring(st.clip or "editbox"))
+		lines[#lines + 1] = "已选中本段文本，请按 Ctrl+C（可反复点『复制本段(Ctrl+C)』重新选中）"
+	else
+		lines[#lines + 1] = "未采集 · 点『开始采集』复现问题，停手后点『停止并复制』"
+		lines[#lines + 1] = "产物只含本专精推荐/施放/光环/资源/目标分桶，不含名字与服务器"
+	end
+	fbUI.status:SetText(table.concat(lines, "\n"))
+	local seg = (segs > 0) and FB.segment(idx) or nil
+	fbUI.title:SetText(segs > 0
+		and string.format("实机采集（第 %d/%d 段 · clip=%s）", idx, segs, tostring(st.clip or "editbox"))
+		or "实机采集（推荐 / 施放 / 光环 / 资源 / 目标）")
+	if seg and seg ~= fbUI.lastText then
+		fbUI.lastText = seg
+		fbUI.edit:SetText(seg)
+	end
+	if seg then
+		fbUI.buttons.copy:Enable()
+	else
+		fbUI.buttons.copy:Disable()
+	end
+	fbUI.buttons.prev:SetShown(segs > 1)
+	fbUI.buttons.next:SetShown(segs > 1)
+end
+
+local function fbSelectCurrent()
+	local FB = HuaGuDuo.Feedback
+	if not FB or not fbUI then return false end
+	local seg = FB.segment(FB.segmentIndex())
+	if not seg then return false end
+	fbUI.lastText = seg
+	fbUI.edit:SetText(seg)
+	fbUI.edit:SetFocus()
+	fbUI.edit:HighlightText()
+	return true
+end
+
+local function fbBuild()
+	if fbUI then return fbUI end
+	local f = CreateFrame("Frame", "HuaGuDuoFeedbackDialog", UIParent)
+	f:SetSize(560, 336)
+	f:SetPoint("CENTER", UIParent, "CENTER", 0, 0)
+	f:SetFrameStrata("FULLSCREEN_DIALOG")
+	f:EnableMouse(true)
+	panelBg(f)
+	local title = f:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+	setSmall(title, 14)
+	title:SetPoint("TOPLEFT", f, "TOPLEFT", 16, -14)
+	title:SetText("实机采集（推荐 / 施放 / 光环 / 资源 / 目标）")
+	title:SetTextColor(cv(C.textAccent))
+	local status = f:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+	setSmall(status, 11)
+	status:SetPoint("TOPLEFT", f, "TOPLEFT", 16, -40)
+	status:SetWidth(528)
+	status:SetHeight(34)
+	status:SetJustifyH("LEFT")
+	status:SetJustifyV("TOP")
+	status:SetTextColor(cv(C.textMid))
+
+	local edit = CreateFrame("EditBox", nil, f)
+	edit:SetPoint("TOPLEFT", f, "TOPLEFT", 16, -82)
+	edit:SetSize(528, 150)
+	edit:SetMultiLine(true)
+	edit:SetAutoFocus(false)
+	edit:SetMaxLetters(((HuaGuDuo.Feedback and HuaGuDuo.Feedback.SEG_CHARS) or 4000) + 512)
+	edit:SetFontObject("ChatFontNormal")
+	edit:SetTextInsets(6, 6, 4, 4)
+	local ebg = edit:CreateTexture(nil, "BACKGROUND")
+	ebg:SetAllPoints(edit)
+	ebg:SetTexture(1, 1, 1, 0.08)
+
+	local main = makeButton(f, "开始采集", 150, 24)
+	main:SetPoint("TOPLEFT", f, "TOPLEFT", 16, -242)
+	local preview = makeButton(f, "预览", 80, 24)
+	preview:SetPoint("LEFT", main, "RIGHT", 8, 0)
+	local prev = makeButton(f, "上一段", 80, 24)
+	prev:SetPoint("LEFT", preview, "RIGHT", 8, 0)
+	local nextB = makeButton(f, "下一段", 80, 24)
+	nextB:SetPoint("LEFT", prev, "RIGHT", 8, 0)
+
+	local copy = makeButton(f, "复制本段(Ctrl+C)", 190, 24)
+	copy:SetPoint("TOPLEFT", f, "TOPLEFT", 16, -276)
+	local clearB = makeButton(f, "清空", 80, 24)
+	clearB:SetPoint("LEFT", copy, "RIGHT", 8, 0)
+	local closeB = makeButton(f, "关闭", 80, 24)
+	closeB:SetPoint("LEFT", clearB, "RIGHT", 8, 0)
+
+	fbUI = {
+		frame = f, edit = edit, status = status, title = title,
+		main = main, buttons = { copy = copy, prev = prev, next = nextB,
+			main = main, preview = preview, clear = clearB, close = closeB },
+		lastText = nil,
+	}
+
+	main:SetScript("OnClick", function()
+		local FB = HuaGuDuo.Feedback
+		if not FB then return end
+		if FB.isRecording() then
+			FB.stopAndPreview("user_stop")
+		else
+			local ok, why = FB.start()
+			if not ok then print("花咕朵[采集] 无法开始: " .. tostring(why)) end
+		end
+		fbRefresh()
+	end)
+	preview:SetScript("OnClick", function()
+		if fbSelectCurrent() then fbRefresh() end
+	end)
+	prev:SetScript("OnClick", function()
+		local FB = HuaGuDuo.Feedback
+		if not FB then return end
+		FB.setSegment(FB.segmentIndex() - 1)
+		fbSelectCurrent()
+		fbRefresh()
+	end)
+	nextB:SetScript("OnClick", function()
+		local FB = HuaGuDuo.Feedback
+		if not FB then return end
+		FB.setSegment(FB.segmentIndex() + 1)
+		fbSelectCurrent()
+		fbRefresh()
+	end)
+	copy:SetScript("OnClick", function()
+		local FB = HuaGuDuo.Feedback
+		if not FB then return end
+		local ch = FB.copySegment(FB.segmentIndex())
+		if not ch then
+			print("花咕朵[采集] 暂无可复制的采集结果（先点『开始采集』再『停止并复制』）")
+			return
+		end
+		fbSelectCurrent()
+		if ch == "api" then
+			print("花咕朵[采集] 已调用剪贴板接口（未做回读校验）；若未生效请在本段按 Ctrl+C")
+		else
+			print("花咕朵[采集] 已选中本段文本，请按 Ctrl+C")
+		end
+		fbRefresh()
+	end)
+	clearB:SetScript("OnClick", function()
+		local FB = HuaGuDuo.Feedback
+		if FB then FB.clear() end
+		fbUI.lastText = nil
+		fbUI.edit:SetText("")
+		fbRefresh()
+	end)
+	closeB:SetScript("OnClick", function() f:Hide() end)
+
+	f:SetScript("OnShow", function(self)
+		fbRefresh()
+		self._acc = 0
+		self:SetScript("OnUpdate", function(s, e)
+			s._acc = (s._acc or 0) + (tonumber(e) or 0)
+			if s._acc < 0.5 then return end
+			s._acc = 0
+			fbRefresh()
+		end)
+	end)
+	f:SetScript("OnHide", function(self) self:SetScript("OnUpdate", nil) end)
+	return fbUI
+end
+
+--[审计口: 预览窗控件(离线冒烟据此断言首段文本/二次复制/按钮文案), 不参与业务]
+function S6.feedbackUI()
+	return fbUI
+end
+
+function S6.showFeedback()
+	local FB = HuaGuDuo.Feedback
+	if not FB then
+		print("花咕朵[采集] 采集模块未加载（检查 TOC 是否登记 Core\\Feedback.lua）")
+		return nil
+	end
+	local ui = fbBuild()
+	fbRefresh()
+	ui.frame:Show()
+	return ui.frame
 end
 
 -- 分区重置选择器：五个页各一个按钮（只重置该页键集）

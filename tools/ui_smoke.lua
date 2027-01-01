@@ -5250,5 +5250,372 @@ do
 	end
 end
 
+-- ============================================================
+-- §20 实机一键采集（feat/feedback-snapshot）
+-- 断言口径（DESIGN.md §9 的自动化部分）：
+--   250 加载期零动作（不建帧/不占 Trace）· 251 录制→停止的 schema 与 t 单调 ·
+--   252 隐私（无玩家/目标名、无 GUID 特征）· 253 预算截断与环形上限 ·
+--   254 全文分段（≤4000 且按 \n 切）· 255 剪贴板通道与"不得谎称已复制" ·
+--   256 预览窗与二次复制 · 257 关闭态零帧零事件（含 logout/禁用清理）· 258 命令面
+-- 只读消费：本节不点安全按钮、不施法、不选目标，只喂事件与推荐挂钩。
+-- ============================================================
+do
+	local FB20 = _G.HuaGuDuo and _G.HuaGuDuo.Feedback
+	ok(FB20 ~= nil, "20.0: Core/Feedback.lua 已加载并导出 HuaGuDuo.Feedback")
+	if not FB20 then
+		print("  （跳过 §20 其余断言：Feedback 模块缺失）")
+	else
+		--[只把事件喂给采集帧: 其它模块的 PLAYER_TALENT_UPDATE/UNIT_AURA 处理与本功能无关,
+		-- 一起派发会把"采集帧是否真注册"这件事淹没在旁路副作用里]
+		local function fireFeedback(event, ...)
+			for _, w in ipairs(ALL) do
+				if w._hgdFeedback and w._events and w._events[event]
+					and w._scripts and type(w._scripts.OnEvent) == "function" then
+					local okc, e = pcall(w._scripts.OnEvent, w, event, ...)
+					if not okc then err("Feedback 帧事件 " .. event .. " 报错: " .. tostring(e)) end
+					return true
+				end
+			end
+			return false
+		end
+
+		ok(type(FB20.start) == "function" and type(FB20.stop) == "function"
+			and type(FB20.clear) == "function" and type(FB20.segments) == "function"
+			and type(FB20.status) == "function" and type(FB20.copyText) == "function",
+			"20.0b: 模块导出 start/stop/clear/segments/status/copyText")
+		ok(type(FB20.isRecording) == "function" and FB20.isRecording() == false,
+			"20.0c: 加载期不在录制态")
+		ok(type(FB20.frameCount) == "function" and FB20.frameCount() == 0,
+			"20.0d: 加载期零录制帧(实际 " .. tostring(FB20.frameCount and FB20.frameCount()) .. ")")
+		ok(_G.HuaGuDuo.Trace == nil, "20.0e: 加载期未占用 HuaGuDuo.Trace（关闭态 if 直接短路）")
+
+		-- ---- 20.1 开始采集: 帧/Trace/重复开始
+		local okStart20, msgStart20 = FB20.start()
+		ok(okStart20 == true, "20.1: 开始采集成功" .. (okStart20 and "" or ("（" .. tostring(msgStart20) .. "）")))
+		ok(FB20.isRecording() == true, "20.1b: 状态=采集中")
+		ok(FB20.frameCount() > 0, "20.1c: 录制期建立事件帧(" .. tostring(FB20.frameCount()) .. " 个)")
+		local Trace20 = _G.HuaGuDuo.Trace
+		ok(type(Trace20) == "table" and type(Trace20.decide) == "function"
+			and type(Trace20.cast) == "function", "20.1d: 推荐/施放通道挂在既有 HuaGuDuo.Trace 上")
+		local again20, whyAgain20 = FB20.start()
+		ok(again20 == false, "20.1e: 重复开始被拒(" .. tostring(whyAgain20) .. ")")
+
+		-- ---- 20.2 九类事件: 推荐/施放/光环/专精/载具/战斗 + 1Hz 采样(资源/目标/HUD)
+		local ex20 = _G.HuaGuDuo.Executor
+		local APL20 = _G.HuaGuDuo.APL
+		local oldKey20 = APL20 and APL20.key
+		local oldName20 = APL20 and APL20.Name
+		ex20._displayPos = 7
+		Trace20.decide(116)
+		Trace20.cast(116, "success")
+		ex20._displayPos = 9
+		Trace20.decide(133)
+		Trace20.cast(133, "failed")
+
+		--[光环: 只替换取数函数(四端布局仍由 Compat.AuraScan 归一), 事件走采集帧真实注册]
+		local Compat20 = _G.HuaGuDuo.Compat
+		local realScan20 = Compat20.AuraScan
+		Compat20.AuraScan = function(unit, i, isDebuff)
+			if unit == "player" and i == 1 and not isDebuff then
+				return "奥术强化", "Interface\\Icons\\Spell_Holy_MagicalSentry", 2, nil,
+					10, (GetTime() + 8), "player", false, false, 12042
+			end
+			return nil
+		end
+		local auraHit20 = fireFeedback("UNIT_AURA", "player")
+		Compat20.AuraScan = realScan20
+		ok(auraHit20 == true, "20.2: UNIT_AURA 事件命中采集帧")
+
+		if APL20 and oldKey20 then
+			APL20.key = (oldKey20 == "MAGE:ARCANE") and "MAGE:FROST" or "MAGE:ARCANE"
+			APL20.Name = "采集测试专精"
+		end
+		ok(fireFeedback("PLAYER_TALENT_UPDATE") == true, "20.2b: 专精切换事件命中采集帧")
+
+		local vehicle20 = _G.HuaGuDuo.Compat.Caps.VehicleAPI == true
+		if vehicle20 then
+			_G.__vehicleIn = true
+			ok(fireFeedback("UNIT_ENTERED_VEHICLE", "player") == true, "20.2c: 载具进入事件命中采集帧")
+			_G.__vehicleIn = false
+			fireFeedback("UNIT_EXITED_VEHICLE", "player")
+		end
+
+		ok(fireFeedback("PLAYER_REGEN_DISABLED") == true, "20.2d: 进战斗事件命中采集帧")
+		fireFeedback("PLAYER_REGEN_ENABLED")
+		FB20.sampleNow()
+
+		-- ---- 20.3 停止: 帧销毁 / Trace 复原 / 结果非空
+		local okStop20, resStop20 = FB20.stop("user_stop")
+		ok(okStop20 == true and type(resStop20) == "table", "20.3: 停止产出结果表")
+		ok(FB20.isRecording() == false, "20.3b: 停止后状态=未录制")
+		ok(FB20.frameCount() == 0, "20.3c: 停止后录制帧全部销毁(实际 " .. tostring(FB20.frameCount()) .. ")")
+		ok(_G.HuaGuDuo.Trace == nil, "20.3d: 停止后 HuaGuDuo.Trace 复原为 nil")
+		ex20._displayPos = nil
+		if APL20 then APL20.key, APL20.Name = oldKey20, oldName20 end
+
+		-- ---- 20.4 schema: 头部字段 / 尾行 X / 行格式 / t 单调 / n=事件数
+		local text20 = FB20.text()
+		ok(type(text20) == "string" and #text20 > 0, "20.4: 产出文本(" .. tostring(text20 and #text20) .. " 字符)")
+		local lines20 = {}
+		for ln in (text20 or ""):gmatch("[^\n]+") do lines20[#lines20 + 1] = ln end
+		local head20 = lines20[1] or ""
+		ok(head20:sub(1, 10) == "HGD-FB v=1", "20.4a: 首行是 HGD-FB 头(" .. head20:sub(1, 20) .. ")")
+		for _, k20 in ipairs({ " v=1", " addon=", " iface=", " flavor=", " proj=", " spec=",
+			" specname=", " apl=", " rec=", " clip=", " date=", " dur=", " n=", " drop=" }) do
+			ok(head20:find(k20, 1, true) ~= nil, "20.4b: 头部含" .. k20)
+		end
+		local byTag20, badLine20, nEvents20, lastT20 = {}, nil, 0, -1
+		for i = 2, #lines20 - 1 do
+			local tag20, rest20 = lines20[i]:match("^(%u) (.+)$")
+			if not tag20 or not rest20:match("^t=%d+%.%d%d ") then
+				badLine20 = lines20[i]
+			else
+				nEvents20 = nEvents20 + 1
+				byTag20[tag20] = (byTag20[tag20] or 0) + 1
+				local t20 = tonumber(rest20:match("^t=(%d+%.%d%d)"))
+				if t20 and t20 < lastT20 then badLine20 = lines20[i] end
+				if t20 then lastT20 = t20 end
+			end
+			if #lines20[i] > 240 then badLine20 = lines20[i] end
+		end
+		ok(badLine20 == nil, "20.4c: 事件行格式合法(t 两位小数单调/单行≤240)" .. (badLine20 and ("：" .. badLine20) or ""))
+		local nHead20 = tonumber(head20:match(" n=(%d+)"))
+		ok(nHead20 == nEvents20, "20.4d: 头部 n=事件行数(" .. tostring(nHead20) .. "/" .. nEvents20 .. ")")
+		local lastLine20 = lines20[#lines20] or ""
+		ok(lastLine20:sub(1, 2) == "X " and lastLine20:find("reason=user_stop", 1, true) ~= nil,
+			"20.4e: 尾行 X 汇总且 reason=user_stop")
+		for _, tag20 in ipairs({ "R", "C", "A", "P", "T", "E", "H" }) do
+			ok((byTag20[tag20] or 0) > 0, "20.4f: 采集到 " .. tag20 .. " 行(" .. (byTag20[tag20] or 0) .. ")")
+		end
+		if APL20 and oldKey20 then
+			ok((byTag20.S or 0) > 0, "20.4g: 专精切换写出 S 行(" .. (byTag20.S or 0) .. ")")
+		end
+		if vehicle20 then
+			ok((byTag20.V or 0) >= 2, "20.4h: 载具进写出 V in=1/0(" .. (byTag20.V or 0) .. ")")
+		end
+
+		-- ---- 20.5 隐私: 不含玩家/目标名与 GUID 特征; 字符串剔除替换为 <me>/<target>
+		--[名字从桩真实取, 不写死: 前面章节可能已改过 UnitName 返回值]
+		local pName20 = (type(UnitName) == "function") and UnitName("player") or nil
+		local tName20 = (type(UnitName) == "function") and UnitName("target") or nil
+		ok(type(pName20) == "string" and pName20 ~= "" and text20:find(pName20, 1, true) == nil,
+			"20.5: 产物不含玩家名字面值(" .. tostring(pName20) .. ")")
+		ok(type(tName20) == "string" and tName20 ~= "" and text20:find(tName20, 1, true) == nil,
+			"20.5a: 产物不含目标名字面值(" .. tostring(tName20) .. ")")
+		ok(text20:find("%d%d%d%d%d%d%d%d%d%d%d") == nil, "20.5b: 产物不含 11 位以上连续数字(GUID 特征)")
+		FB20.start()
+		FB20.add("C", { id = 116, name = tostring(pName20) .. "的奥术智慧", st = "success" })
+		FB20.add("A", { u = "target", name = tostring(tName20) .. "的印记", kind = "debuff", st = 1, rem = 3.5 })
+		FB20.stop("user_stop")
+		local text20b = FB20.text() or ""
+		ok(text20b:find(tostring(pName20), 1, true) == nil and text20b:find("<me>", 1, true) ~= nil,
+			"20.5c: 技能名里的玩家名替换为 <me>")
+		ok(text20b:find(tostring(tName20), 1, true) == nil and text20b:find("<target>", 1, true) ~= nil,
+			"20.5d: 光环名里的目标名替换为 <target>")
+
+		-- ---- 20.6 预算上限: 全文 ≤12000 且尾行 truncated=1 drop>0
+		FB20.start()
+		for i20 = 1, 300 do
+			FB20.add("R", { id = 8000000 + i20, name = string.rep("测", 30), row = i20,
+				src = "burst", gcd = 1500 })
+		end
+		FB20.stop("user_stop")
+		local text20c = FB20.text() or ""
+		ok(#text20c <= FB20.MAX_CHARS, "20.6: 全文≤" .. tostring(FB20.MAX_CHARS) .. " 字符(实际 " .. #text20c .. ")")
+		local xLine20 = text20c:match("([^\n]+)$") or ""
+		ok(xLine20:sub(1, 2) == "X " and xLine20:find("truncated=1", 1, true) ~= nil
+			and (tonumber(xLine20:match("drop=(%d+)")) or 0) > 0,
+			"20.6b: 超预算尾行汇总 truncated=1 drop>0（" .. xLine20 .. "）")
+		local longest20 = 0
+		for ln in text20c:gmatch("[^\n]+") do longest20 = math.max(longest20, #ln) end
+		ok(longest20 <= 240, "20.6c: 截断后单行仍≤240(实际 " .. longest20 .. ")")
+
+		-- 录制上限: 条数到顶自动停止(X reason=limit), 帧同时销毁
+		ok(type(FB20.MAX_SECONDS) == "number" and FB20.MAX_SECONDS > 0
+			and type(FB20.MAX_EVENTS) == "number" and FB20.MAX_EVENTS > 0,
+			"20.6d: 声明时长/条数上限(" .. tostring(FB20.MAX_SECONDS) .. "s / " .. tostring(FB20.MAX_EVENTS) .. " 条)")
+		local oldMaxE20 = FB20.MAX_EVENTS
+		FB20.start()
+		FB20.MAX_EVENTS = 3
+		for i20 = 1, 4 do FB20.add("C", { id = i20, name = "测试", st = "success" }) end
+		local limitHit20 = FB20.checkLimits()
+		FB20.MAX_EVENTS = oldMaxE20
+		ok(limitHit20 == "limit" and FB20.isRecording() == false and FB20.frameCount() == 0,
+			"20.6e: 条数上限触发自动停止(" .. tostring(limitHit20) .. ")")
+		local text20d = FB20.text() or ""
+		ok(text20d:match("reason=limit") ~= nil, "20.6f: 上限自停的 X 行 reason=limit")
+
+		-- ---- 20.7 全文分段: 按 \n 切、每段≤4000、拼回与原文一致
+		local big20 = {}
+		for i20 = 1, 260 do
+			big20[i20] = string.format("C t=%.2f id=%d name=%s st=success", i20 * 0.01, i20,
+				"测试技能" .. tostring(i20) .. string.rep("长", 8))
+		end
+		local bigText20 = table.concat(big20, "\n")
+		ok(#bigText20 > FB20.SEG_CHARS, "20.7: 构造超长文本(" .. #bigText20 .. " > " .. tostring(FB20.SEG_CHARS) .. ")")
+		local segs20 = FB20.splitSegments(bigText20, FB20.SEG_CHARS)
+		local joined20, segMax20 = table.concat(segs20, "\n"), 0
+		for _, s20 in ipairs(segs20) do segMax20 = math.max(segMax20, #s20) end
+		ok(#segs20 >= 2, "20.7b: 超长文本切成多段(" .. #segs20 .. " 段)")
+		ok(segMax20 <= FB20.SEG_CHARS, "20.7c: 每段≤" .. tostring(FB20.SEG_CHARS) .. "(实际 " .. segMax20 .. ")")
+		ok(joined20 == bigText20, "20.7d: 分段拼回与原文一致(不丢不重)")
+		local badSeg20 = nil
+		for i20 = 2, #segs20 do
+			if segs20[i20]:sub(1, 1) == " " or segs20[i20]:find("^t=") then badSeg20 = i20 end
+		end
+		ok(badSeg20 == nil, "20.7e: 段首不落在行中间")
+
+		-- ---- 20.8 剪贴板: 候选 API → api; 缺失 → editbox; 任何路径不打印"已复制"
+		local realPrint20 = print
+		local out20 = {}
+		print = function(...)
+			local t20 = {}
+			for i20 = 1, select("#", ...) do t20[i20] = tostring(select(i20, ...)) end
+			out20[#out20 + 1] = table.concat(t20, " ")
+		end
+		local realClip20 = _G.SetClipboardText
+		local clipGot20 = nil
+		_G.SetClipboardText = function(t20) clipGot20 = t20 return true end
+		local chApi20 = FB20.copyText("HGD-FB 通道自检")
+		_G.SetClipboardText = realClip20
+		local chEdit20 = FB20.copyText("HGD-FB 通道自检")
+		print = realPrint20
+		ok(chApi20 == "api" and clipGot20 == "HGD-FB 通道自检",
+			"20.8: 探测到剪贴板接口即走 api 通道(实际 " .. tostring(chApi20) .. ")")
+		ok(chEdit20 == "editbox", "20.8b: 无剪贴板接口回退 editbox(实际 " .. tostring(chEdit20) .. ")")
+		local outStr20 = table.concat(out20, "\n")
+		ok(outStr20:find("已复制", 1, true) == nil, "20.8c: 任何通道都不打印『已复制』(无 API 证据)")
+
+		-- ---- 20.9 预览窗: 首段一致 / 二次复制每次重设并重新选中 / 按钮文案写 Ctrl+C
+		local S620 = _G.HuaGuDuo.Settings6
+		ok(type(S620) == "table" and type(S620.showFeedback) == "function",
+			"20.9: Settings6 提供实机采集预览窗入口 showFeedback")
+		FB20.start()
+		FB20.add("C", { id = 116, name = "寒冰箭", st = "success" })
+		FB20.stop("user_stop")
+		local dlg20 = (S620 and type(S620.showFeedback) == "function") and S620.showFeedback() or nil
+		ok(dlg20 ~= nil, "20.9b: 预览窗可打开")
+		local fui20 = S620 and type(S620.feedbackUI) == "function" and S620.feedbackUI() or nil
+		if fui20 and fui20.edit then
+			ok(fui20.edit:GetText() == FB20.segment(1), "20.9c: 预览窗文本=当前段全文")
+			local hlN20, setN20 = 0, 0
+			fui20.edit.HighlightText = function(self) hlN20 = hlN20 + 1 return self end
+			fui20.edit.SetText = function(self, v) setN20 = setN20 + 1 self._text = v return self end
+			fui20.edit.SetFocus = function(self) return self end
+			local realPrintCopy20 = print
+			local outCopy20 = {}
+			print = function(...)
+				local t20 = {}
+				for i20 = 1, select("#", ...) do t20[i20] = tostring(select(i20, ...)) end
+				outCopy20[#outCopy20 + 1] = table.concat(t20, " ")
+			end
+			for _ = 1, 3 do
+				if fui20.buttons and fui20.buttons.copy and fui20.buttons.copy.GetScript then
+					local cb20 = fui20.buttons.copy:GetScript("OnClick")
+					if cb20 then pcall(cb20, fui20.buttons.copy) end
+				end
+			end
+			print = realPrintCopy20
+			ok(setN20 == 3 and hlN20 == 3,
+				"20.9d: 二次复制每次重设文本并重新选中(" .. setN20 .. " 次 SetText / " .. hlN20 .. " 次 HighlightText)")
+			ok(table.concat(outCopy20, "\n"):find("已复制", 1, true) == nil,
+				"20.9d2: 按钮复制的聊天提示同样不出现『已复制』")
+			local copyLabel20 = fui20.buttons and fui20.buttons.copy and fui20.buttons.copy.text
+				and tostring(fui20.buttons.copy.text:GetText()) or ""
+			ok(copyLabel20:find("Ctrl%+C") ~= nil, "20.9e: 复制按钮文案写明 Ctrl+C(实际 " .. copyLabel20 .. ")")
+			local statusTxt20 = tostring(fui20.status and fui20.status:GetText() or "")
+			ok(statusTxt20:find("已复制", 1, true) == nil, "20.9f: 状态行不出现『已复制』")
+			ok(statusTxt20:find("Ctrl%+C") ~= nil or statusTxt20:find("段", 1, true) ~= nil,
+				"20.9g: 状态行给出段信息/操作提示(实际 " .. statusTxt20 .. ")")
+		else
+			ok(false, "20.9c: 预览窗未导出审计口 S6.feedbackUI()")
+		end
+
+		-- ---- 20.9h 文件通道: 预览窗入口不可用时落 db.feedbackExport（clip=file），不谎称已复制
+		if S620 and _G.HuaGuDuoDB then
+			local realShow20 = S620.showFeedback
+			local realPrintFile20 = print
+			local outFile20 = {}
+			print = function(...)
+				local t20 = {}
+				for i20 = 1, select("#", ...) do t20[i20] = tostring(select(i20, ...)) end
+				outFile20[#outFile20 + 1] = table.concat(t20, " ")
+			end
+			S620.showFeedback = nil
+			local dlgFile20 = FB20.open()
+			S620.showFeedback = realShow20
+			print = realPrintFile20
+			local exp20 = _G.HuaGuDuoDB.feedbackExport
+			ok(dlgFile20 == nil and type(exp20) == "string"
+				and exp20:find("clip=file", 1, true) ~= nil,
+				"20.9h: 预览窗不可用 → 落 db.feedbackExport 且头部 clip=file")
+			ok(table.concat(outFile20, "\n"):find("已复制", 1, true) == nil,
+				"20.9i: 文件通道同样不打印『已复制』")
+			_G.HuaGuDuoDB.feedbackExport = nil
+		end
+
+		-- ---- 20.10 关闭态零帧零事件: 连续开停 10 次 + logout/禁用清理
+		local peak20 = 0
+		for i20 = 1, 10 do
+			FB20.start()
+			peak20 = math.max(peak20, FB20.frameCount())
+			FB20.stop(i20 % 2 == 0 and "user_stop" or "logout")
+		end
+		ok(FB20.frameCount() == 0, "20.10: 连续 10 次开停后录制帧=0(峰值 " .. peak20 .. ")")
+		ok(_G.HuaGuDuo.Trace == nil, "20.10b: 连续开停后 Trace 始终复原为 nil")
+		local leaked20 = 0
+		for _, w in ipairs(ALL) do
+			if w._hgdFeedback and w._events then
+				for _ in pairs(w._events) do leaked20 = leaked20 + 1 end
+			end
+		end
+		ok(leaked20 == 0, "20.10c: 停止后无残留事件注册(" .. leaked20 .. " 个)")
+		FB20.start()
+		fireFeedback("PLAYER_LOGOUT")
+		ok(FB20.isRecording() == false and FB20.frameCount() == 0,
+			"20.10d: PLAYER_LOGOUT 自动收尾(帧=0, 不在录制)")
+		FB20.start()
+		local exSet20 = ex20.setEnabled
+		if type(exSet20) == "function" then exSet20(false) end
+		ok(FB20.isRecording() == false and FB20.frameCount() == 0,
+			"20.10e: 禁用插件(setEnabled(false)) 自动收尾")
+		if type(exSet20) == "function" then exSet20(true) end
+
+		-- ---- 20.11 命令面: /hgd fb status|start|stop|copy|clear + help 行
+		local realPrint21 = print
+		local out21 = {}
+		print = function(...)
+			local t21 = {}
+			for i21 = 1, select("#", ...) do t21[i21] = tostring(select(i21, ...)) end
+			out21[#out21 + 1] = table.concat(t21, " ")
+		end
+		local cmdOk21 = true
+		if type(slashFn) == "function" then
+			local okc21, e21 = pcall(slashFn, "fb status")
+			if not okc21 then cmdOk21 = false; err("fb status 报错: " .. tostring(e21)) end
+			pcall(slashFn, "fb start")
+			local started21 = FB20.isRecording() == true
+			pcall(slashFn, "fb stop")
+			local stopped21 = FB20.isRecording() == false
+			pcall(slashFn, "fb copy")
+			pcall(slashFn, "fb clear")
+			local cleared21 = FB20.text() == nil
+			pcall(slashFn, "help")
+			print = realPrint21
+			local txt21 = table.concat(out21, "\n")
+			ok(cmdOk21, "20.11: /hgd fb status 可执行不报错")
+			ok(started21 and stopped21, "20.11b: /hgd fb start|stop 与按钮同源(开始/停止生效)")
+			ok(cleared21, "20.11c: /hgd fb clear 清空结果")
+			ok(txt21:find("/hgd fb", 1, true) ~= nil or txt21:find("/hgd feedback", 1, true) ~= nil,
+				"20.11d: help 列出 fb 命令")
+			ok(txt21:find("已复制", 1, true) == nil, "20.11e: 命令通道同样不打印『已复制』")
+		else
+			print = realPrint21
+			ok(false, "20.11: 找不到 /hgd 斜杠命令执行体")
+		end
+		FB20.clear()
+	end
+end
+
 print(string.format("结果: %d 通过, %d 失败", pass, fail))
 os.exit(fail == 0 and 0 or 1)
