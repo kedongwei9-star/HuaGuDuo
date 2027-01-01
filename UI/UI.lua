@@ -144,6 +144,10 @@ SETTINGS.keys = {
 	--[场景自动适配: 关闭后仅保留"不显示过期信息"硬规则]
 	{ key = "hudAutoAdapt", kind = "bool", def = true, group = "setting", page = 2,
 		ctl = "hudAutoAdaptCb", dep = "showIcon", spage = 3 },
+	--[2027-01-02 Adaptive HUD P1: 职责布局. classic=保持 P0 三槽(默认) / auto=按 Data/SpecRole 的
+	-- 职责选槽位模板(治疗另含队伍列); 只改显示组合, 不影响推荐与施法. 默认 classic 即 P0 行为]
+	{ key = "hudRoleLayout", kind = "enum", def = "classic", enum = { "classic", "auto" },
+		group = "setting", page = 2, spage = 3 },
 	--[治疗一键驱散: 默认关闭; P0-04 安全隔离 → 导入串不写回(imp=false), 只能设置页手动开.
 	--[版本隔离 A04: 经典旧世没有治疗专精 APL/驱散法术矩阵(Compat.DispelMatrix.VANILLA 为空),
 	-- 本端不适用 → 置灰并写明原因; 其它端默认值(false)与行为一字不改]
@@ -169,6 +173,17 @@ SETTINGS.keys = {
 	{ key = "disableAOE", kind = "bool", def = false, group = "setting", page = 3, ctl = "aoeCb", spage = 2 },
 	-- 按专精表(不导出; 恢复默认清空)
 	{ key = "hideAutoAttack", kind = "map", group = "spec", page = 2, ctl = "hideAutoCb", reset = true, spage = 3 },
+	--[2027-01-02 Adaptive HUD P1: 玩家职责覆盖(按专精表: CLASS:SPEC -> healer/tank/ranged/melee).
+	-- 不进设置串(跨端/跨专精的临时覆盖不该跟着导出串走), 也不参与恢复默认(避免误清玩家的熊德覆盖);
+	-- DRUID:FERAL 猫/熊同 token, 熊德只能靠这张表显式覆盖为 tank, 不做自动判定]
+	{ key = "hudRoleOverride", kind = "map", group = "spec", page = 2 },
+	--[2027-01-02 Adaptive HUD P3: HUD 模块独立开关(map: "*"=全局 / "CLASS:SPEC"=按专精覆盖;
+	-- 只存关闭项 false, 未列出=开启). 非标量不进平铺设置串, 由 Core/HudProfile 的配置档导入/导出;
+	-- spage=3 落在 HUD 显示页, 参与"恢复全部默认"(清成空表 = 全部开启)]
+	{ key = "hudModules", kind = "map", group = "internal", page = 2, spage = 3 },
+	--[2027-01-02 Adaptive HUD P3: 最近一次应用的配置档版本戳({version,scheme,appliedAt,fields}).
+	-- 只做审计与展示, 不作真源(扁平 db.* 永远是唯一真源)]
+	{ key = "hudProfile", kind = "map", group = "internal", page = 2, spage = 3 },
 	-- 内部/调试/按专精调参: 登记在册(禁止再散写), 不参与设置串
 	{ key = "autoBurst", kind = "bool", def = true, group = "internal", page = 3 },
 	{ key = "useDirectDispatch", kind = "bool", def = true, group = "internal", page = 2, ctl = "ddCb", spage = 5 },
@@ -906,6 +921,9 @@ local function layoutResBars()
     for i = 1, 6 do runePips[i]:Hide() end
     for i = 1, 5 do comboPips[i]:Hide() end
   end
+  --[2027-01-02 P1: auto 模式下由职责模板接管实际布局(只改已有 frame 的锚点/尺寸/显隐, 不新建常驻元素);
+  -- classic(默认)时 reapply 直接返回, 本函数的 P0 几何就是最终结果 → 与 P0 逐项一致]
+  if HuaGuDuo.HudLayout and HuaGuDuo.HudLayout.reapply then HuaGuDuo.HudLayout.reapply() end
 end
 
 --[2026-12-30 QA 只读调试入口: 预览态. 仅用于在没有真实读条时驱动同一套施法条帧,
@@ -1626,9 +1644,24 @@ noopLabel:Hide()
 
 --[2026-12-29 HUD最小化: 技能名标签与 layoutTexts 一并删除(showName 设置项已清理);
 -- 版式只剩信息带+上下功能带, 缩放时统一由 layoutHud 重排]
+--[2027-01-02 P1: 职责布局的几何出口 —— 交给 HudLayout 的全部是"已有 frame", 它只改锚点/尺寸/显隐]
+UI._hudElements = {
+panel = panel, slots = slotFrames, mid = HUD_MID,
+topTrack = topTrack, castTrack = castTrack, castFill = castFill, castText = castText,
+cooldown = cooldown, noopLabel = noopLabel,
+castBtn = function() return _G.HuaGuDuoCastButton end,
+pad = HUD_PAD,
+}
 layoutHud = function()
 local v = db.scale or 1
 local w, h = hudPanelSize(v)
+local bandW, slot, side, gap, pad = hudMetrics(v)
+--[2027-01-02 Adaptive HUD P1: 职责布局只决定"槽位清单/队伍列", 3 槽几何仍由本函数按原路径执行.
+-- classic(默认)时 HudLayout.apply 只回一份 P0 描述符: 不建 Frame、不注册事件, 与 P0 逐项一致]
+if HuaGuDuo.HudLayout and HuaGuDuo.HudLayout.apply then
+HuaGuDuo.HudLayout.apply(db.hudRoleLayout, { w = w, h = h, bandW = bandW, slot = slot,
+side = side, gap = gap, pad = pad, scale = v })
+end
 panel:SetSize(w, h)
 layoutResBars()
 -- GCD 节奏圈跟随中心槽
@@ -1640,6 +1673,9 @@ noopLabel:ClearAllPoints()
 noopLabel:SetPoint("CENTER", mid, "CENTER", 0, 0)
 fitNoop()
 resizeCastBtn()
+--[2027-01-02 P1: auto 模式在这里收口(核心槽可能已被放大/移位, GCD 圈与安全按钮要跟着走);
+-- classic 直接返回, P0 的锚点结果保持不变]
+if HuaGuDuo.HudLayout and HuaGuDuo.HudLayout.reapply then HuaGuDuo.HudLayout.reapply() end
 --[2026-12-30 M6 阶段1: 缩放/侧槽变化后把辅助信息与临时提示层一起重排(字号随缩放)]
 if HuaGuDuo.HudManager then HuaGuDuo.HudManager.layout() end
 end
@@ -1798,10 +1834,21 @@ end
 
 --[2026-12-29 HUD最小化 信息带刷新: 只在推荐序列变化时重建 band 并逐槽写贴图;
 -- 槽位 frame 恒定, 一次调用内把所有槽位改完(不会出现"中心已换、左右还是空"的中间帧)]
+--[R1(D1 修复补漏): 推荐内容能不能画, 由状态层统一回答(HudManager.bandContentAllowed).
+-- updateDisplay 每 0.05s 都会走 bandApply, 若不问状态, S0 刚清掉的槽位会被"按 Executor
+-- 当前推荐重绘"重新填满(实测 50ms 后回填成 [0.54,1.00,0.54]), S3 也会和低血提示并列.
+-- 这里只做一个只读查询, 不缓存、不改任何状态, 开销是一次表查找]
 local function bandApply()
 --[面板不可见时一律清空槽位: 隐藏期间 ticker 停转, 若只在重建时改 alpha, 隐藏/重显之间
 --会保留上一拍的 0.54 残影(QA 读数 BAND hist=1 1:-:0.54)]
 if not panel:IsShown() then bandHideSlots() return end
+--[R1: 状态判定"推荐不该占屏"(S0/S3/暂停)时, 同一拍就把槽位清掉, 不留一次重绘窗口.
+-- 内联查询而不另立函数: UI.lua 主 chunk 的 local 数已到 200 上限]
+local hmc = HuaGuDuo.HudManager
+if hmc and type(hmc.bandContentAllowed) == "function" then
+local oko, allow = pcall(hmc.bandContentAllowed)
+if not (oko and allow == true) then bandHideSlots() return end
+end
 for i = 1, HUD_SLOTS do
 local f = slotFrames[i]
 local e = band[i]
@@ -1858,14 +1905,22 @@ HM.attach(panel)
 -- 信息带(核心推荐, P1): 基础可见性 = 总开关 & 技能带 & !hideHud(由 applyHudVisibility 送入)
 HM.register("hud.band", {
 priority = 1, category = "recommend", desc = "横向信息带(已释放/当前/将释放)",
+--[2027-01-02 P0: 核心推荐归 core 组(组限额不挤掉核心)]
+displayGroup = "core",
 densities = { "minimal", "standard", "assist" },
 cond = function() return HuaGuDuo.HudManager.hudShown() end,
-Show = function() if not panel:IsShown() then panel:Show() end end,
-Hide = function() if panel:IsShown() then panel:Hide() end end,
+--[2027-01-02 P2-fix(D1): 本模块只管"面板里的推荐内容", 不再管宿主面板的显隐.
+-- 面板显隐的唯一所有者是可见性层(HudManager.setHudShown; hudFade 只改 alpha):
+-- 否则 S0/S3/S4 一旦把 band 判成"不该显示", 会把面板里的施法条/职业资源/紧急提示
+-- 一起 Hide 掉 —— 表现为"名义活跃但看不见", 脱战悬停也唤不回来]
+Show = function() if bandRepaint then bandRepaint() end end,
+Hide = function() if bandHideSlots then bandHideSlots() end end,
 })
 -- 职业资源(符文/连击点, P1): 只在职业确有资源时显示; 连击点依赖有效目标, 无目标不显示
 HM.register("hud.resource", {
 priority = 1, category = "resource", desc = "职业资源(符文/连击点)",
+--[2027-01-02 P0: 职业资源单独成组(resource 组限额 1, 不与队伍/辅助抢名额)]
+displayGroup = "resource",
 densities = { "minimal", "standard", "assist" },
 cond = function() return HuaGuDuo.HudManager.hudShown() and (isDK or isComboClass) end,
 autoCond = function(sc)
@@ -1886,6 +1941,8 @@ end,
 -- 施法条(P1): 自身读条/引导状态属当前决策必需信息, 各密度都保留; 关闭时不读 CastInfo
 HM.register("hud.cast", {
 priority = 1, category = "state", desc = "施法条(读条/引导进度)",
+--[2027-01-02 P0: 施法条与信息带同属 core(决策必需信息, 组限额不挤掉)]
+displayGroup = "core",
 densities = { "minimal", "standard", "assist" },
 cond = function() return HuaGuDuo.HudManager.hudShown() end,
 Show = function() castOn = true end,
@@ -5180,6 +5237,8 @@ print("花咕朵: /hgd diag 专精诊断 /hgd detect 施放对比 /hgd data 数�
 print("花咕朵: /hgd test 查看APL状态 /hgd test w 监控推荐10秒 /hgd export 导出设置 /hgd import <串> 导入设置 /hgd evalfloor <ms> 空闲求值下限")
 --[2026-12-30 M6 阶段1: HUD 调度层性能/场景读数(方案 §9 建议记录项); perf 为 QA 习惯叫法的别名]
 print("花咕朵: /hgd hudstats(/hgd perf) HUD 调度统计(密度/场景/刷新/活跃模块/Frame/错误)")
+--[2027-01-02 Adaptive HUD P3: HUD 配置档(先预览后应用; 纯文本, 不执行 Lua)]
+print("花咕朵: /hgd profile [export|import <串>|apply|cancel] HUD 配置档(导出/预览/应用/取消)")
 --[2026-12-30 M6 一键驱散: 开关/本端法术表/动作行/当前选择]
 print("花咕朵: /hgd dispel 一键驱散状态(开关/本端驱散法术/动作行/当前选择)")
 --[M7 载具战: 状态与三档切换]
@@ -5191,7 +5250,8 @@ print("花咕朵: /hgd debugcast <技能名> <秒>|stop 施法条只读预览(�
 print("花咕朵: /hgd apl list 查看方案 /hgd apl use <id> 切换方案 /hgd apl delete <id> 删除导入方案")
 --[2026-10-15 外部APL导入: help补充shadow影子双跑说明]
 print("花咕朵: /hgd shadow start [WA区域名] 影子双跑 /hgd shadow stop|report|status")
---[2026-11-29 精简: timeline/raidcd/profile/apply/report/rules 后端模块未随插件发布, 相关命令已下架]
+--[2026-11-29 精简: timeline/raidcd/apply/report/rules 后端模块未随插件发布, 相关命令已下架]
+--[2027-01-02 P3: profile 不在下架之列——/hgd profile 由 Core/HudProfile 重新提供(见下方 profile 分支)]
 --[2026-10-21 4.2回归修复: 提示音默认关闭, 命令开关与基本页勾选框均可切换]
 print("花咕朵: /hgd sound [on|off] 推荐提示音(斩杀/爆发/资源溢出, 默认关闭)")
 --[2026-11-12 彻底移除序列模式: /hgd loop 命令已下架]
@@ -5274,6 +5334,13 @@ else
 pcall(hm.sampleTick)
 pcall(function() hm.refresh(true) end)
 for _, line in ipairs(hm.report()) do print(line) end
+--[2027-01-02 P1: 职责布局读数(模式/职责/来源 override|declared|nil/槽位/队伍列), 实机排查用]
+do
+local hl = HuaGuDuo.HudLayout
+if hl and type(hl.report) == "function" then
+for _, line in ipairs(hl.report()) do print(line) end
+end
+end
 end
 elseif msg == "debugcast" or msg:sub(1, 10) == "debugcast " then
 --[2026-12-30 QA 只读调试: 真机建立不了真实读条时, 用同一套施法条帧跑 0→100% 预览;
@@ -5586,6 +5653,56 @@ if C_Spell and C_Spell.GetSpellCooldown then
 local ok, c = pcall(C_Spell.GetSpellCooldown, id2)
 if ok and c then
 print(string.format("C_Spell.GetSpellCooldown: start=%s dur=%s", tostring(c.startTime), tostring(c.duration)))
+end
+end
+elseif msg == "profile" or msg:match("^profile%s") then
+
+--[2027-01-02 Adaptive HUD P3: HUD 版本化配置档(纯文本 k=v, 不执行任何 Lua).
+-- 子命令: 空=状态 / export=导出 / import <串>=预览(不落盘) / apply=应用暂存 / cancel=取消暂存]
+local HP = HuaGuDuo.HudProfile
+if not (HP and type(HP.preview) == "function") then
+print("花咕朵[配置档] 模块未加载(Core/HudProfile.lua)")
+else
+local sub = rawMsg:match("^%S+%s+(.*)$") or ""
+if sub == "" then
+local r = HP.report()
+print(string.format("花咕朵[配置档] 版本=%s 暂存=%s 最近应用=%s", tostring(HP.VERSION),
+r.pending and "有(apply 应用 / cancel 取消)" or "无",
+r.last and (r.last.applied and (tostring(r.last.applied) .. " 个字段") or tostring(r.last.reason)) or "从未"))
+elseif sub == "export" then
+print("花咕朵[配置档] " .. HP.serialize(HP.capture(db)))
+elseif sub:match("^import%s") then
+local pv = HP.stage(sub:match("^import%s+(.+)$") or "", db)
+if not pv.ok then
+print("花咕朵[配置档] 已拒绝: " .. tostring(pv.reason) .. "（未改动任何设置）")
+else
+local parts = {}
+for i = 1, #pv.changes do
+parts[#parts + 1] = tostring(pv.changes[i].key) .. "=" .. tostring(pv.changes[i].to)
+end
+print(string.format("花咕朵[配置档] 预览 %d 项变更（尚未写入）: %s", #pv.changes, table.concat(parts, " ")))
+print("花咕朵[配置档] 确认无误后执行 /hgd profile apply; 放弃执行 /hgd profile cancel")
+end
+elseif sub == "apply" then
+local okA, repA = HP.commit(db)
+if okA then
+applyBrandScale(db.scale or 1)
+applyHudVisibility()
+if db.x or db.y then
+panel:ClearAllPoints()
+panel:SetPoint("CENTER", UIParent, "CENTER", db.x or 0, db.y or 0)
+end
+if HuaGuDuo.HudManager then HuaGuDuo.HudManager.refresh(true) end
+if UI.layoutHud then UI.layoutHud() end
+print(string.format("花咕朵[配置档] 已应用 %d 个字段", tonumber(repA and repA.applied) or 0))
+else
+print("花咕朵[配置档] 未应用: " .. tostring(repA and repA.reason or "无暂存"))
+end
+elseif sub == "cancel" then
+HP.cancel()
+print("花咕朵[配置档] 已取消暂存（未改动任何设置）")
+else
+print("花咕朵[配置档] 用法: /hgd profile | export | import <串> | apply | cancel")
 end
 end
 elseif msg == "export" then

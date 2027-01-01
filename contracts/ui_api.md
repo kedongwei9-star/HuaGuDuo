@@ -405,7 +405,7 @@ UI 主图标刷新(同拍或下一拍)
 - 结构固定为 **页 → 组 → 控件**；组即原"分区卡片"（`beginGroup/endGroup`），组头可点击展开/收起，**不做第三层窗口**。
 - 默认只展开每页第 1 组（该页最高频那组）；`高级与诊断`页的 4 个组（性能/诊断/恢复与兼容/关于）默认全部折叠。
 - 折叠头 = 组名 + 一行摘要（`已开启 N/M 项`，或该组自定义关键值如"大小/透明度""档位 + 载具循环是否已配置"）。
-- 展开状态存 `db.ui.groups["<页>:<组>"]`（按角色；属 UI 偏好，不进设置串、不参与导出/导入/分区重置）。
+- 展开状态存 `db.ui.groups["<页>:<组>"]`（按账号；属 UI 偏好，不进设置串、不参与导出/导入/分区重置）。
 - 搜索命中 / 置顶跳转：自动切页 → 展开所在组 → 高亮该行（不会"命中却看不见"）；
   顶部"全部展开/收起"只作用当前页，且**只写显式值**，因此永远不是默认状态。
 - 折叠只 `Hide` 组体，不销毁控件：控件总数、搜索索引、重置清单、置顶跳转、滚动范围口径全部不变；
@@ -426,3 +426,411 @@ UI 主图标刷新(同拍或下一拍)
   `db.importedAPLs`；**不内置任何载具循环**（仓库没有可离线验证的奥杜尔载具技能数据），未配置时明确显示"未配置"。
 - `custom` 档**只提示、不代打**：安全按钮的动作行仍属于本职 APL，载具内重新注入需要重建受保护帧（本轮红线禁止），
   因此载具循环走独立提示行，推荐按键在 `custom` 与 `autoOff` 下都被吞掉（`keep` 不吞）。
+
+## 12. 四职责布局（Adaptive HUD P1，2027-01-02）
+
+> 只做 P1：**职责声明 + 槽位模板 + classic 默认不变**。P1 不改推荐链路、不新增 `OnUpdate`、不升
+> `CONFIG_VERSION`，`APL/**`、`Core/Engine.lua`、`Core/Executor.lua`、`Libs/**` 一行不动。
+
+### 12.1 `Data/SpecRole.lua`（纯数据 + 单一解析函数）
+
+| 项 | 契约 |
+| --- | --- |
+| 键 | `CLASS:SPEC`（与 `HuaGuDuo.APL.key` 同口径），全仓并集 **34 键**：熊猫人 34（超集）/ 泰坦 30 / TBC 27 / 经典旧世 20 |
+| 条目 | `{ role, resource, trackedAuras, confidence }`；`role ∈ healer/tank/ranged/melee` |
+| `resource` | `{ default = "<所有端一致的资源>", MOP = "<熊猫人覆盖>", … }`，只声明"存在什么资源"，不推断数值 |
+| `trackedAuras` | 只登记"已确认要展示"的光环；**P1 全部为空表**（空表 = 不展示，未声明即不显示，不填猜测） |
+| `confidence` | `declared`（声明表显式声明）/ `inferred` / `unavailable`（保留位）；P1 全部 `declared` |
+| 解析 | `SpecRole.resolve(key) -> role, source, entry`：**玩家覆盖 `db.hudRoleOverride[key]` > 声明表 > `nil`**；`source ∈ override/declared/nil` |
+| 非法覆盖 | 覆盖值拼错/未知职责一律当没写（回落声明表），不因一个错字把布局降级成通用 |
+| 端差异 | 只落在 `resource` 的 flavor 键与 `SpecRole.resourceFor(key, flavor)`；不出现任何客户端探测标识 |
+| 红线 | **不做自动职责判定**：`DRUID:FERAL`（猫/熊同 token）默认 `melee`，熊德只能由玩家覆盖成 `tank`；声明表不读形态/角色 API |
+
+职责分布（34 键）：healer 6 / tank 5 / ranged 12 / melee 11。
+
+### 12.2 `UI/HudLayout.lua`（布局管理器）
+
+| 项 | 契约 |
+| --- | --- |
+| `template(role)` | 返回槽位模板副本；`role=nil` 或未知 → `generic`（只有 `core`），**不报错、不推测** |
+| healer | `core + party + resource`、`secondaryMax=0`（治疗队伍列独立成组，不吃 `core` 名额） |
+| tank | `self + target + defensive`（`self/target` 属 `core` 组，`defensive` 属 `aux` 组） |
+| ranged | `core + secondary + resource + targetRow`、`secondaryMax=2` |
+| melee | `core` 与 `resource` **同组** + `secondary`、`secondaryMax=1` |
+| `p0Template([geom])` | P0 三槽描述符：`left/center/right`，中心锚面板中心、两侧以中心槽左右边为基准各留 `gap`，尺寸取 `UI.lua` 的 `hudMetrics`（**几何唯一来源**，不在本文件复制常量） |
+| `apply(mode[, geom])` | `classic`（默认）→ 只回 P0 描述符，**不建 Frame、不注册事件**，并恢复三槽显示/隐藏目标行；`auto` → 解析职责、落 `state`，几何仍由 `UI.layoutHud` 传入 |
+| `roleGeom(role, metrics)` | 纯计算：面板尺寸 + 各元素锚点/尺寸，全部由 P0 的 `slot/side/gap/pad/scale` 派生（不写死像素） |
+| `layoutRole()` / `reapply()` | 把 `roleGeom` 的结果落到**已有 frame**（三槽/资源带/施法条/GCD 圈/待机字/安全按钮/目标行/队伍列）：只改锚点、尺寸、显隐；`reapply` 在 classic 直接返回 |
+| `restoreClassic()` | 切回 classic 时恢复三槽显示、清空并隐藏目标行（auto 专属元素不留残留） |
+| `targetRow()` | ranged/tank 的目标状态行（`名字 + 生命%`）；无目标/读不到血量就隐藏，不编造 |
+| `state()` | `{ mode, role, source, key, templateId, party }`（只读审计口） |
+| `partyOn()` | 队伍列应可见 = `auto` + `role=healer` + `hudShown` + 信息带已挂载 + `groupKind ∈ party/raid` |
+| `report()` | `/hgd hudstats` 追加两行：`职责=… 来源=override|declared|nil 布局=… 模板=… 槽位=…`、队伍列状态 |
+| classic 一致性 | `hudRoleLayout="classic"` 时布局输出与 P0 **逐项相等**（槽位名/尺寸/锚点），由 `ui_smoke §16.5` 用 P0 活 frame 现算对拍 |
+
+### 12.3 治疗队伍列（新的性能热点，按简报口径收）
+
+- **只在"小队/团队 + HUD 可见 + `auto` + `healer`"注册 `UNIT_HEALTH`**：单人、HUD 隐藏、`classic` 三种情况都不订阅事件；
+  注册/注销只发生在 `hud.party` 模块的 `Show/Hide`（复用调度层的显隐与隐藏不空转规则）。
+- **0.2s 合并**：`UNIT_HEALTH` 只在"距上次重绘 ≥0.2s"时重绘，窗口内事件只累计（`skipped` 可读），**不引入任何 `OnUpdate`**。
+- **单元格只 `Ensure` 一次**：按 `groupKind` 分档取成员数（小队 ≤5 / 团队 ≤10），只追加缺的 FontString，之后全部复用；
+  新建的 Frame/区域计入 `HudManager.stats.frames/regions`。
+- **只显示状态、不给建议**：`名字 + 生命百分比`；血量读不到时只写名字，**不编造百分比**；不做"该治疗谁"的推断（红线）。
+- 密度口径：`densities = { "standard", "assist" }`（极简密度不显示队伍列）。
+- **位置（以实现为准）**：`auto`+`healer` 时是**面板内右侧窄列** —— 锚在面板 `RIGHT`，向内缩一个留白
+  （`RIGHT → panel RIGHT, dx = -pad`），宽度 `150×scale`，由治疗计划写入 `state.partyAnchor` 后交 `layoutParty` 摆放；
+  没有计划锚点时（其它职责/非 auto）才退回「贴信息带左侧」（`RIGHT → host LEFT, -8`）。缩放跟随 `db.scale`。
+- **与设计 §4.1 的差异**：设计写的是「信息带侧边列」，实现把它放进了面板内部（面板因此变宽，整块仍可拖动/锁定）。
+  两者都不遮中央视野，但「面板内 / 面板外」的观感取舍**留给实机确认**，本轮不擅自改方向。
+
+### 12.4 设置项（两处新增，只加不改）
+
+| 键 | 类型/组 | 默认 | 说明 |
+| --- | --- | --- | --- |
+| `hudRoleLayout` | enum `classic/auto`，`group="setting"`，`page=2`，`spage=3` | `classic` | 职责布局：`classic`=保持 P0 三槽（**默认即 P0 行为**，配置级回退）；`auto`=按职责选模板。进设置串、参与分区/全量重置 |
+| `hudRoleOverride` | map，`group="spec"`，`page=2` | `{}` | `CLASS:SPEC → role` 玩家覆盖；**不进设置串、不参与恢复默认**（避免导出串带走跨端临时覆盖、避免一键重置误清熊德覆盖） |
+
+- 面板控件：**只在 HUD 页"密度"分区追加一行**（`addEnum(3, …, "hudRoleLayout", "密度")`，标签是「职责布局」）：
+  不重排 `PAGES`、不改 `legacyPageMap`、不改折叠结构、不新增页面。
+- `EFFECT.hudRoleLayout` = `HudManager.refresh(true)` + `UI.layoutHud()`（与 `hudDensity` 同一出口，切换即时生效）。
+- 注册表三处一致由 `ui_smoke §16.6` 断言：`SETTINGS.keys`（enum/默认值/分组/`spage`）、`applyDefaults` 逐键默认、
+  导出键集（含 `hudRoleLayout`、不含 `hudRoleOverride`）与恢复默认键集。
+  新增键使 `S6.resetScope()` 的计数从 36/27 变为 **37/28**，`ui_smoke §12.15` 的硬编码对拍已同步。
+
+### 12.5 装载与纪律
+
+- 5 个 TOC **同一提交**登记：`Data\SpecRole.lua` 紧接 `Data\HealSpells.lua` 之后；
+  `UI\HudLayout.lua` 紧接 `UI\HudManager.lua` 之后（满足 `check_toc.py` 规则 6/8：`Executor` 先于 `UI`，共享段逐行一致）。
+- 两个新文件不含任何客户端探测标识；`tools/ui_smoke.lua` 的 `scanFiles` 已纳入两文件，`§11.1` 的 `db.` 键扫描覆盖新代码。
+- 文档读数同步：`docs/release/compatibility-matrix.md` 的「TOC 内 .lua」列与包体文件数按现算值更新
+  （43 / 50 / 53 / 57 / 134，包体 **153 文件** = 134 lua + 12 tga + 5 TOC + 2 合规物）。
+
+### 12.6 测试与回退
+
+- 离线断言 `tools/ui_smoke.lua §16`（四端 + 兜底 TOC 全绿）：34 键完整性（含"删一个键必须报缺"的负向对照）、
+  条目字段与按 flavor 资源、解析优先级、四套模板槽位两两不同、`role=nil → generic`、
+  classic 与 P0 活 frame 逐项一致（含"healer 模板必须通不过比较"的负向对照）、注册表三处一致、
+  5 TOC 各登记一次、新文件无探测标识、队伍列只在队伍且可见时订阅事件 + 0.2s 合并 + 单元格只 Ensure 一次。
+- 回退：① 配置级 `hudRoleLayout="classic"` 立即回到 P0 行为（不需改代码）；② 代码级
+  `Data/SpecRole.lua` + `UI/HudLayout.lua` 可单独 revert（不被其它模块依赖，UI.lua 侧只有一个 `if` 调用点）。
+
+### 12.7 auto 模式的实际布局（2027-01-02 补完：从"声明"到"摆位"）
+
+> §12.2 的模板若只停在"槽位清单"，auto 下仍是 P0 的一套 3 槽 = 四职责没生效。
+> 本节把四套布局的**实际几何**也纳入契约（离线可断言：`ui_smoke §17`）。
+
+| 职责 | 面板 | 核心槽 | 资源带 | 施法条 | 目标行 | 队伍列 | 次级槽 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| healer | 宽 = 槽 + 队伍列 + 3×留白 | 贴左，1.0 槽 | 核心正上方 | 核心正下方 | 无 | **面板内右侧竖列** | 不显示 |
+| tank | 窄 = 1.2 槽 + 2×留白 | 贴底，**1.2 槽** | 核心正上方 | 核心正下方 | **贴顶** | 无 | 不显示 |
+| ranged | 宽 = 信息带宽 | 居中（下移让出目标行/资源） | 目标行其下 | 贴底 | **贴顶** | 无 | 左右各 1（0.75 侧） |
+| melee | 槽 + 2 侧 + 3×间距 | 居中偏左 | **紧贴核心右侧（同组相邻）** | 核心正下方 | 无 | 无 | 只右侧 1 |
+| generic | 宽 = 信息带宽 | 居中 | 贴顶 | 贴底 | 无 | 无 | 不显示 |
+
+- **稳定槽位**：所有锚点都是绝对锚点（不是流式排布），模块显隐/临时提示出现不会推动槽位（§17.6）；
+  切职责时不用到的侧槽一律 `ClearAllPoints + Hide`，目标行清文本后隐藏（§17.3 无残留）。
+- **classic 恒等**：`reapply` 在 classic 直接返回，锚点/尺寸仍由 `layoutResBars` 原路径给出；
+  `apply("classic")` 只负责把"被 auto 改过的显隐"恢复（三槽 Show、目标行 Hide），
+  面板与三槽尺寸回到 P0（§17.5），与 §16.5 的"逐项一致"并存。
+- **Frame 计数**：目标行与队伍列都是 Ensure 一次复用，连续 refresh 不增长（§17.7）；
+  不新增任何 `OnUpdate`（§17.8）。
+- **受保护帧**：安全按钮只在非战斗时重锚（战斗中沿用上一次锚点），避免 taint。
+- **切专精即时重算**：`auto` 下只有 `HudLayout` 自己建的一个监听帧（`Ensure` 一次）订阅既有事件
+  `SPELLS_CHANGED` / `CHARACTER_POINTS_CHANGED`（四端都存在的事件；注册失败也只是少一个触发口，用 pcall 兜住），键变了才重排一次（同键重复触发直接返回）；
+  这是事件回调、**不是逐帧回调**；`classic` 下不建这个帧、不注册任何事件（§16.5d 仍成立）。
+- **auto → classic 的回退口径（P1 nit 补齐）**：从 `auto` 切回 `classic` 时，已经建好的监听帧**不销毁**
+  （销毁/重注册受保护事件只会引入 taint 风险），而是让 `handleSpecChanged` 在 `mode ~= auto` 时直接返回：
+  等价于"不订阅任何布局重排"，`classic` 下的职责/几何/队伍列都不受这些事件影响；再次切回 `auto` 复用同一个帧，
+  不额外增加 Frame 计数。所以"classic 不建帧"只对"从启动就是 classic"成立，运行期回退是"帧在但不响应"。
+- **目标行「无残留」的口径**：切走职责时只清文本并隐藏（`SetText` 空 + `Hide`），**区域本身保留**（一个 FontString），
+  不销毁、不重建 —— 准确说法是「视觉无残留、保留一个隐藏区域」，Frame/区域计数不随切职责增长（§17.7）。
+
+---
+
+## 13. 动态状态 S0–S4（Adaptive HUD P2，2027-01-02）
+
+> 本节是 P2 的对外口径：**哪些状态、状态由谁判定、模块怎么被挡、缺数据时显示什么**。
+> 实现落在 `Core/HudData.lua`（状态判定 + 单位快照）、`UI/HudManager.lua`（策略/能力门/审计口）、
+> `UI/HudPanels.lua`（动态状态行）、`Data/SpecRole.lua`（trackedAuras 声明）。
+> 断言在 `tools/ui_smoke.lua §18`（四端全绿），负向注入点见 §13.7。
+
+### 13.1 五态语义（唯一真源：`HudData.stateRef`）
+
+| 档位 | 触发条件（可靠读数，按优先级） | 显示口径 |
+| --- | --- | --- |
+| **S4** 数据不可用 | 模块声明的 `caps` 有一项不可用（**模块级**判定，不是整条 HUD 级） | 隐藏**该模块**并标记（`stateOf(id)=="S4"`）；**不显示 0 值，也不保留上一次的值**；其余模块与宿主面板保持 |
+| **S0** 非战斗 | `combat=false`、战斗状态判不出（`code=combat-unknown`，按非战斗口径处理）或玩家自己死亡 | 隐藏推荐（`hud.band`）与目标依赖（`hud.aux`/`hud.target`/`hud.aura`/`hud.party`），保留常驻项（`hud.cast`/`hud.resource`/`hud.temp`） |
+| **S1** 普通战斗 | 战斗中且无关注触发 | 极简组合，回到既有的密度/组限额口径 |
+| **S2** 需关注 | 战斗中且（多目标 ≥3 / 目标已死 / 声明过的追踪光环命中） | 只突出影响当前决策的资源/光环/目标态（`hud.target`/`hud.aura` 只在 S2 出现），**不放大整体**（面板尺寸不变） |
+| **S3** 紧急 | 战斗中且自身生命进入危险滞回（<35% 进 / ≥45% 出） | 只突出触发模块：活跃集合 = `{hud.temp}`（P0 紧急提示层） |
+
+- 战斗状态判不出时**按非战斗（S0）处理**（`code=combat-unknown`）：读不到战斗标志就把整条 HUD 判成"数据不可用"
+  等于用不可用冒充结论；S0 只是收起推荐与目标依赖，常驻项仍在，各模块自己的能力门照旧独立判 S4。
+- 状态由 `HudData.computeLevel()` 一处判定，`HudManager` 只读，不自己算；档位变化进 `stateRef.rev`，
+  并触发一次 `HudManager.refresh`（`kinds.state`）。
+- 多目标/危险带滞回（`MULTI_IN/OUT=3/2`、`DANGER_IN/OUT=35/45`），避免阈值抖动。
+- 不做仇恨/距离/换坦/治疗目标推断/PVP 预测；没有证据就不进 S2/S3（判不出 = 不下结论）。
+
+### 13.2 模块状态策略（`HudManager.STATE_DEFAULT` / 注册时的 `states`）
+
+```lua
+["hud.band"]     = { s0=false, s1=true,  s2=true,  s3=false }  -- 推荐
+["hud.cast"]     = { s0=true,  s1=true,  s2=true,  s3=false }  -- 常驻: 施法条
+["hud.resource"] = { s0=true,  s1=true,  s2=true,  s3=false }  -- 常驻: 职业资源
+["hud.aux"]      = { s0=false, s1=true,  s2=true,  s3=false }  -- 状态行(目标/多目标/危险)
+["hud.party"]    = { s0=false, s1=true,  s2=true,  s3=false }  -- 治疗队伍列
+["hud.target"]   = { s0=false, s1=true,  s2=true,  s3=false }  -- 目标状态行(见 13.4)
+["hud.aura"]     = { s0=false, s1=false, s2=true,  s3=false }  -- 追踪光环行
+["hud.temp"]     = { s0=true,  s1=true,  s2=true,  s3=true, s4=true }  -- 紧急提示层(就是 S3 的触发模块)
+```
+
+- **面板归属（D1 修复）**：`hud.band` 只表示"信息带里的推荐内容"，**不再负责宿主面板的显隐**；
+  面板显隐的唯一所有者是可见性层（`HudManager.applyHostVisible`，由 `setHudShown`/暂停态/生死驱动），
+  `hudFade` 只改 alpha。任何状态（含 S0/S3/S4）都**不得** `panel:Hide()`：
+  - S0：推荐内容清空、面板仍在 → `hud.cast`/`hud.resource` 真的看得见，脱战渐隐后悬停能唤回（alpha→1）；
+  - S3：`hud.temp` 是面板内 FontString，父面板可见才谈得上"突出触发模块"；
+  - S4：只藏受影响模块，其余模块与面板保持（不再"全黑"）。
+- **推荐内容的绘制门（R1）**：`UI.lua` 的 `bandApply()` 在每次重绘前都要问
+  `HudManager.bandContentAllowed()`（暂停/隐藏/状态策略不通过/能力缺失 → false），false 时同拍清空槽位。
+  原因：`updateDisplay` 每 0.05s 直接调 `bandApply`，不问状态就会把 S0 刚清掉的槽位按 Executor 当前推荐
+  重新填满（实测 50ms 后回填成 `[0.54,1.00,0.54]`），S3 也会和"血量偏低"并列显示。
+  该查询只读、无缓存、不改状态；离开 S0/S3 后由同一函数自然恢复 S1/S2 绘制。
+- 注册方可用 `states` 覆盖；表里没有、也没显式声明的模块（例如冒烟里的临时测试模块）**不受状态机影响**，
+  旧行为零变化。缺 `s4` 按 `false` 处理。
+- S2 下"决策相关模块"不受总限额挤压（`limit = max(LIMIT[d], 决策模块数)`），保证"突出决策信息"不被挤掉。
+- 分组限额新增 `target=1`、`aura=1` 两组（既有四组的顺序与格式不变）。
+
+### 13.3 能力门（S4）与"不显示陈旧值"
+
+- 模块注册时可声明 `caps = { "UnitHealth", "UnitHealthMax" }` 这类接口名；`HudData.capabilities()` 里
+  对应项非 `true` 即判不可用 → 该模块 `stateOf(id)=="S4"`、**不进活跃集合**、`Hide` 时 `ctx.s4=true`。
+- `ctx.s4=true` 的铁律：**立即清空**（文本清空 + 隐藏 + alpha 归 1），**不走淡出**；
+  淡出只用于"状态切换退出"（如 S2→S1），且必须由 `hideBy` 区分：
+  - `hideBy="s4"`：能力缺失 → 立即清空；
+  - `hideBy="cond"`：内容本身没了（光环消失/目标没了）→ 立即清空；
+  - `hideBy="suspend"`：整条 HUD 隐藏/死亡 → 立即清空（看不见的东西不该留文本）；
+  - `hideBy="state"`：纯状态切换 → 0.15s 淡出后清空。
+- `HudManager.effectiveCond(id)` 返回 `ok, reason`（`reason` 为能力名时代表 S4），供 `/hgd hudstats` 与离线断言使用。
+
+### 13.4 单位事件与合并窗口（`Core/HudData.lua`）
+
+- 事件：`UNIT_HEALTH` / `UNIT_AURA` / `UNIT_POWER_UPDATE` / `UNIT_CONNECTION`。
+- **只收 `player` / `target`**（团队 25 人的逐成员事件交给治疗队伍列自己的 0.2s 节流，不在这里放大成本）；其它单位只记 `unitStats.ignored`。
+- 合并窗口 **0.15s**（方案 §5.3 要求 0.1–0.2s），复用 P0 的 `debounce` 自停帧（`SetScript("OnUpdate")` 全文件仍只有 1 处），
+  窗口内多次事件只提交一次快照：`unitStats.events` 计数、`unitStats.commits` 只 +1。
+- **注册路径（不赌 API）**：先试 `RegisterUnitEvent(ev, "player", "target")`，并用 `IsEventRegistered` **复核真的注册上了**；
+  任一事件注册不上就整组退回 `RegisterEvent` + OnEvent 内单位过滤（语义相同）。当前路径写在 `unitStats.mode`
+  （`"unit"` / `"event"`）与 `HudData.unitRegisterMode()`，`ui_smoke §18.13i` 断言"路径与真实注册状态一致"。
+  离线侧：`tools/ui_smoke.lua` 的 mock **补了 `RegisterUnitEvent` 桩**（记录单位过滤 + `fireEvent` 尊重过滤），
+  所以 `mode` 实测为 `unit`（主路径被真实覆盖），event 回落只在帧确实不支持时出现，不再只测回落。
+  客户端侧依据：`Core/Executor.lua` 的 `stateEvt` 在四端共享代码里已无条件调用 `RegisterUnitEvent`（四端都提供该接口），
+  但帧对象/离线桩是否落地必须实测，所以仍保留探测与回退。
+- **注册时机**：`HudManager.refresh` 每拍按可见性调 `HudData.setUnitEvents(可见 且 未暂停)`；
+  隐藏/死亡即注销（`unitEventsOn()==false`），审计口 `mergeActive()`。
+- 单位快照字段（全部"取不到 = nil(未知)"，不用 0 冒充）：
+  `scene.targetHpPct` / `powerPct` / `targetConnected` / `auraHits` / `auraTracked` / `auraList` / `unitRev`。
+- **换目标 / 脱战归零**：丢目标即清 `targetHpPct`/`targetConnected`/`multi*`；脱战（`PLAYER_REGEN_ENABLED`）
+  再清 `danger`/`moving`/`hpPct`/`targetHpPct`/`targetConnected`；`aura*` 与 `powerPct` **同拍重算**
+  （光环挂在玩家身上、资源脱战照常可读）：`clearDynamic` 先清、随后的 `commitUnits` 在同一拍重新扫描并覆盖，
+  所以"脱战后 `auraHits` 为 nil"只发生在**未声明追踪光环或扫描口缺失**时，不是"脱战一律清零"。
+
+### 13.5 trackedAuras（`Data/SpecRole.lua`）
+
+- 结构：`byKey[key].trackedAuras = { { name = "法术连击", minCount = 1 }, ... }`；取用口 `SpecRole.trackedFor(key)`
+  （未声明/空表返回 `nil`），审计口 `SpecRole.trackedKeys()`。
+- **依据唯一**：只允许登记 `Data/BurstPolicy.lua` 的 `SELF_PROC` 里同一专精已有的名字与层数门槛；
+  `ui_smoke §18.10b` 逐条反查源码块，编造即红。`SELF_PROC` 未登记的专精一律空表。
+- 空表 = **不扫描、不显示**：`scene.auraHits=nil` 且 `auraTracked=0`（"没扫" ≠ "确认为 0"）。
+- 光环只用于 S2 判定与展示，**不参与推荐/施法判定**。
+
+### 13.6 动态状态行（`UI/HudPanels.lua`）
+
+| 模块 | 内容 | 出现条件 | 退出方式 |
+| --- | --- | --- | --- |
+| `hud.target` | `目标 <名字> <生命%>`（`%` 取自 `scene.targetHpPct`，单一真源） | 有有效目标 + `caps` 齐 + （职责布局要目标行 或 当前 S2） | 状态切换淡出；S4/内容消失立即清空 |
+| `hud.aura` | 声明过的命中光环（带层数，`· ` 分隔） | `auraTracked>0` 且 `#auraList>0` 且 S2 | 同上 |
+
+- **宿主面板**：`hud.target`/`hud.aura` 都是面板内 FontString，面板显隐由可见性层决定（见 13.2 面板归属）；
+  S4 只清本行内容，不动面板。
+- 行元素各 `Ensure` 一次复用（`stats.frames/regions` 不随刷新增长），默认贴信息带下方；
+  职责布局要目标行时由 `HudLayout.layoutRole` 调 `HudPanels.placeTarget(spec, env)` 摆位，
+  **显隐仍由本文件的模块条件决定**（单一所有者，避免两处各画一行）。
+- 淡出帧一个、用后自停（`fadeActive()` / `pendingFades()` / `fadeTick(dt)` 审计口）。
+- `/hgd hudstats` 追加两行：`状态=Sx(code) 单位事件=… 合并=… 快照版=… S4=…` 与 `行: 目标=…(…)/光环=…(…)`。
+
+### 13.7 断言与负向注入点（`tools/ui_smoke.lua §18`）
+
+- 18.1 S0 / 18.2 S1 / 18.3 S2 / 18.4 S3 / 18.5 S4：每态一组"构造场景 → 断言活跃模块集合"；
+- 18.6 换目标/脱战动态量归零；18.7 无新增常驻 OnUpdate（采样/合并/淡出三帧空闲即停）；
+- 18.8 单模块抛异常只计数、其它模块仍显示；18.9 trackedAuras 未声明不显示；18.10 每条声明都有仓库依据；
+- 18.11 光环命中进 S2 且行有内容；18.12 状态切换不推动槽位；18.13 合并窗口 4 事件 → 1 次提交 + 隐藏即注销；
+  18.14 S4 立即清空、不出 0%。
+- 18.20/20a–20e（R1）：S0 连续跑 3 拍 0.05s 显示循环后推荐槽位仍为空；S3 下推荐变化后仍只有 `hud.temp` 且槽位为空；
+  S1/S2 绘制不受影响（离开 S0/S3 能正常恢复）。
+- 18.15 `hud.band.Hide/Show` 不得改变宿主面板显隐（D1 根因，直接打模块出口）；18.15c S0 结束后面板仍可见；
+  18.16 S0 悬停唤回（alpha→1 且面板可见）+ `hudFade=off` 时同样可见；18.17 S3 的 `hud.temp` 真的可见（父面板 + 行）；
+  18.18 S4 只藏受影响模块、面板不全黑；18.13i 单位事件注册路径与真实注册状态一致。
+- **负向注入**：① 让 S3 放行全部模块 → 18.4b 必须翻红；② 让 `hud.target` 在 `caps` 缺失时保留上一次文本
+  → 18.5e/18.14 必须翻红；③ 把 `hud.band.Hide` 改回 `panel:Hide()`（D1 原状）→ 18.15 必须翻红；
+  ④ 去掉 `bandApply` 里的状态抑制（R1 原状）→ 18.20/18.20c 必须翻红。
+  四条都已在 2027-01-02 实跑验证（见 `HGD-P2-EVIDENCE.md`）。
+
+### 13.8 已知取舍（待实机确认）
+
+- **S0 与 hudFade 的关系（D1 修复后）**：`hud.band` 不再隐藏面板，所以 S0 是"脱战收起**推荐内容**、
+  面板与常驻项仍在、悬停（或 `hudFade=off`）能看见施法条/职业资源"，与 P0 的"脱战渐隐 + 悬停唤回"叠加而不是互相打架。
+  上一版把"脱战整条 HUD 收起"写成取舍，属实现缺陷（D1），已修正。
+- **S3 只留 `hud.temp`**：紧急时推荐本体让位（按"只突出触发模块"的字面口径）。若实机觉得低血时仍要看推荐，
+  由用户确认后把 `hud.band` 的 `s3` 改回 `true`（一行数据改动，断言 18.4b/18.4c 需同步）。
+- **S1↔S2 的"突出"只到显隐为止**：S2 只让目标/光环行出现，不改面板尺寸、不加装饰（§18.3d 锁住"不放大整体"）。
+  若实机希望更强的视觉差异（例如目标行加粗/换色），需要用户确认后再加，本轮不加装饰性内容。
+
+---
+
+## 14. 版本化配置档（Adaptive HUD P3，2027-01-02）
+
+> 本节是 P3 的对外口径：**配置档长什么样、怎么校验、什么时候落盘、模块开关谁生效**。
+> 实现落在 `Core/HudProfile.lua`（解析/校验/映射/预览/应用）、`UI/Settings6.lua`（HUD 页追加行）、
+> `UI/UI.lua`（键注册 + `/hgd profile`）、`UI/HudManager.lua`（开关门）。
+> 断言在 `tools/ui_smoke.lua §19`（四端全绿），负向注入点见 §14.8。
+
+### 14.1 profile 结构与扁平 `db.*` 的映射
+
+```lua
+profile = {
+  version  = 1,                       -- 配置档格式版本（HudProfile.VERSION，独立于 CONFIG_VERSION）
+  density  = "minimal",               -- → db.hudDensity
+  adaptive = true,                    -- → db.hudAutoAdapt
+  global = {
+    roleLayout = "classic",           -- → db.hudRoleLayout
+    scale      = 1,                   -- → db.scale
+    sideScale  = 0.75,                -- → db.hudSideScale
+    alpha      = 1,                   -- → db.hudAlpha
+    modules    = { ["hud.aura"] = false },  -- → db.hudModules["*"]（只存关闭项）
+  },
+  roles = { ["DRUID:FERAL"] = "tank" },     -- → db.hudRoleOverride
+  specs = { ["MAGE:FIRE"] = { modules = { ["hud.cast"] = false } } },  -- → db.hudModules["MAGE:FIRE"]
+}
+```
+
+| profile 字段 | 扁平存档键 | 类型 | 校验来源 |
+| --- | --- | --- | --- |
+| `version` | 不落扁平键（写入 `db.hudProfile.version` 版本戳） | num | `HudProfile.VERSION`（严格相等） |
+| `density` | `db.hudDensity` | enum | `UI.SETTINGS.keys` 的 `hudDensity.enum` |
+| `adaptive` | `db.hudAutoAdapt` | bool | —（只认 `true`/`false`） |
+| `global.roleLayout` | `db.hudRoleLayout` | enum | 注册表 `hudRoleLayout.enum` |
+| `global.scale` | `db.scale` | num | 注册表 `scale.min/max`（0.5–3.0） |
+| `global.sideScale` | `db.hudSideScale` | num | 注册表 `hudSideScale.min/max`（0.5–1.0） |
+| `global.alpha` | `db.hudAlpha` | num | 注册表 `hudAlpha.min/max`（0.3–1.0） |
+| `global.modules` | `db.hudModules["*"]` | map | `HudProfile.MODULES`（`hud.band/resource/cast/target/aura/party`） |
+| `roles` | `db.hudRoleOverride` | map | 键必须是 `Data/SpecRole` 已声明的专精；值 ∈ `SpecRole.ROLES` |
+| `specs` | `db.hudModules["CLASS:SPEC"]` | map | 同上专精键 + 同一份模块白名单 |
+
+- **双向映射的唯一实现**：`HudProfile.capture(db)`（读存档 → profile）与 `HudProfile.apply(profile, db)`
+  （profile → 扁平键）。别处不得再抄一份字段表（`ui_smoke §19.8` 用 `capture → serialize → parse → apply`
+  往返一致锁死）。
+- **模块开关是"关闭清单"**：只存 `false`，未列出 = 开启；`true` 在落盘时被规范化掉（不堆冗余键）。
+  按专精块同样是关闭清单，且**不覆盖全局关闭**（全局关 = 整体关），避免两个方向互相翻。
+- **`db.hudProfile` 是版本戳不是真源**：`{ version, scheme="HGDP1", appliedAt, fields }`，
+  只做审计与"最近一次应用"展示；扁平 `db.*` 永远是唯一真源。
+
+### 14.2 串格式（纯文本，不执行 Lua）
+
+`HudProfile.serialize(profile)` 输出单行 k=v，首 token 固定为格式头：
+
+```
+HGDP1 ver=1 density=minimal adaptive=true roleLayout=classic scale=1 sideScale=0.75 alpha=1 modules.clear=1 roles.clear=1 specs.clear=1
+```
+
+- 键字符集 `[%w_:%.%-]`；模块/专精块用点号路径：`modules.<id>`、`roles.<CLASS:SPEC>`、
+  `specs.<CLASS:SPEC>.modules.<id>`；`modules.clear` / `roles.clear` / `specs.clear` 表示"这份快照里该块为空"
+  （保证"清空"也能往返）。
+- **全文件不出现 `loadstring`/`loadfile`/`load`/`dofile`**，串只做 `gmatch`/`match` 解析；
+  含 Lua 片段（如 `evil=os.exit(9)`）只会被当作未知字段忽略，不会被执行（`§19.4`）。
+- 无 `HGDP1` 头的串直接拒绝（`reason="format"`）；长度上限 `HudProfile.MAX_LEN=32768`。
+  上限必须容得下自家最坏导出：6 模块 × 35 专精全关约 **9.7k～10k 字**，旧值 4096 会把自家导出
+  以 `too-long` 拒掉（P3 复验 D1）；超过上限仍按 `reason="too-long"` 拒绝（`§19.11d`）。
+
+### 14.3 校验与拒绝口径
+
+| 情形 | 行为 | 报告字段 |
+| --- | --- | --- |
+| `ver` ≠ `HudProfile.VERSION`（含缺失） | **整份拒绝**，一个字段都不写，版本戳也不动 | `reason="version"` |
+| 未知字段 / 未知模块 id / 未声明专精键 | 忽略，不报错、不落盘 | `ignored[]` |
+| 数值超界 | **限幅**到注册表 `min/max` | `clamped[]` |
+| 非法枚举 / 非法角色值 | 该字段不落盘（保留原值），其余字段照常 | `rejected[]` |
+| bool 非 `true/false` | 该字段拒绝 | `rejected[]` |
+
+- `ui_smoke §19.1` 断言"版本不符后原配置逐键不变（含 `db.hudProfile`）"；
+  `§19.3` 断言限幅；`§19.3d` 断言非法枚举不落盘；`§19.2` 断言未知字段忽略且合法字段仍生效。
+- **报告计数口径**（P3 复验 D2）：`ignored[]`/`rejected[]` 同时包含**解析阶段**（未知键、缺值、
+  非数字、非法 bool）与**校验阶段**（未知模块 id、非法专精、非法枚举/角色）的条目；
+  `preview`、`stage`、`apply`、`commit` 四个入口同口径（`§19.12`/`§19.12b`），不再静默丢弃。
+  `clamped[]` 只记被限幅的字段名。
+- 版本策略是**严格相等**：不做"旧版猜着读"的迁移；将来升级要么加转换函数，要么提升 `HudProfile.VERSION`
+  并在 `apply` 里显式分支（届时同步本节与 §19）。
+
+### 14.4 预览 / 应用 / 取消
+
+| 入口 | 语义 | 是否写 db |
+| --- | --- | --- |
+| `HudProfile.preview(str[, db])` | 解析 + 校验 + 与当前存档比对，返回 `{ ok, reason, profile, changes, ignored, rejected, clamped }` | **否** |
+| `HudProfile.stage(str[, db])` | 预览并暂存（命令两步式的第一步） | **否** |
+| `HudProfile.pending()` / `cancel()` | 查/清暂存（取消 = 不落盘） | 否 |
+| `HudProfile.commit([db])` | 把暂存真正写入 | 是 |
+| `HudProfile.apply(profile[, db[, pre]])` | 直接应用（版本不符 = `false, reason="version"`）；`pre` 为可选的解析阶段报告，用于让 `apply` 的 `ignored/rejected` 与预览同口径 | 版本通过才写 |
+
+- `changes[]` 每项 `{ key, from, to }`（`key` 为扁平存档键名），UI 用它显示"改了什么"。
+- 应用后各入口自行重放运行层：设置面板走 `UI.applyScale/applyHudVisibility/layoutHud` +
+  `HudManager.refresh(true)`；`/hgd profile apply` 同一套出口（不复制第二份生效逻辑）。
+
+### 14.5 模块独立开关（谁生效）
+
+- 查询口：`HudProfile.moduleSwitch(id[, db]) → true/false/nil`、`moduleOn(id[, db]) → bool`。
+  解析顺序：**按专精块 → 全局 `"*"` → `nil`（没登记，按开启）**；专精键来源与 `HudLayout.currentSpecKey` 相同（`APL.key`）。
+- `UI/HudManager.lua` 的 `switchOff(id)` 在 `effectiveCond` 与 `refresh` 的活跃判定里生效，
+  优先级**高于**密度门/能力门/状态门（用户显式关闭 = 最高优先级），`stateOf(id)` 会得到 `"off"`。
+- **与 R1 重绘门（`bandContentAllowed`）的叠加**：R1 的 0.05s 显示循环（`updateDisplay→bandApply`）
+  会问 `HudManager.bandContentAllowed()`；该函数**首行**先查 `switchOff("hud.band")`，
+  因此"显式关闭"同样压过重绘门——不会出现"设置里关了、显示循环又把推荐画回来"。
+  两套门是**与**关系（全部通过才画），顺序为：显式关闭 → 面板显隐 → 状态门 → 能力门。
+  `ui_smoke §19.9d` 在 S1（正常绘制）下显式关闭 `hud.band`，连拍 3 次仍为空且
+  `bandContentAllowed=false`，锁死"叠加而不是二选一"。
+- 关闭只影响**显示**：推荐计算、按键、施法、APL 全不受影响（组限额与场景签名不变）。
+- **紧急提示（`hud.temp`）不提供开关**：按验收口径"低血提示常开"，`HudProfile.MODULES` 故意不含它。
+
+### 14.6 设置面板与命令入口
+
+- `UI/Settings6.lua` 的 **HUD 显示页（第 3 页）**、既有「信息密度与场景」分组**组内**
+  （`1128–1134` 行，紧接密度/自适应/职责行之后、`hideAutoAttack` 行之前）追加：
+  一条"模块开关"汇总信息行 + 6 个模块开关行（`hud.band/resource/cast/target/aura/party`）+
+  「导入配置档」「导出配置档」两个操作行。
+  **不新增分组、不重排 `PAGES`、不改折叠结构**（`§19.10b` 源码级断言）。
+- 导入是**两步对话框**：1/2 粘贴 → 预览（列变更条数、`ignored/rejected/clamped` 三类条数）；2/2 确认才 `commit`，
+  「取消」走 `showDialog` 的 `onCancel` → `HudProfile.cancel()`，一行都不写。
+- 命令（加在既有 `/hgd` 体系里，不另开命令）：
+  `/hgd profile`（状态）/ `export`（打印串）/ `import <串>`（只预览 + 暂存）/
+  `apply`（应用暂存）/ `cancel`（清暂存）。
+- 注册表新增两个 map 键：`hudModules`、`hudProfile`（`kind="map"`、`group="internal"`、`spage=3`）。
+  非标量**不进平铺设置串**（`/hgd export` 仍只有 `group="setting"` 的标量），
+  但参与新面板"恢复全部默认"（清成空表 = 全部开启 / 版本戳清空）。
+
+### 14.7 约束（P3 仍然成立）
+
+- 不改 `APL/**`、`Core/Engine.lua`、`Core/Executor.lua`、`Libs/**`；**不动 `CONFIG_VERSION`（仍为 30）**。
+- 不新增常驻 `OnUpdate`（本文件不建帧、不注册事件）；默认布局仍是 `classic`。
+- 配置档只写显示配置键，不碰 `Executor` 字段、不施法、不选目标（只推荐不代打）。
+- 新增运行文件 `Core\HudProfile.lua` 同步登记 5 个 TOC（紧跟 `Core\HudData.lua`）。
+
+### 14.8 断言与负向注入点（`tools/ui_smoke.lua §19`）
+
+- 19.0 模块/API 存在；19.1 版本不符整份拒绝且保留原配置（含版本戳）+ 预览阶段就拒绝；
+  19.2 未知字段忽略且合法字段生效；19.3 限幅 / 非法枚举不落盘；19.4 导入串不执行 Lua（含拒绝路径）；
+  19.5 导出键集 == 恢复默认键集 + map 键不进平铺串；19.6 空存档 `applyDefaults` 与注册表默认逐键一致；
+  19.7 预览/暂存/取消都不改 db，只有 `commit` 落盘；19.8 导出→导入往返一致（含按专精模块与职责覆盖）；
+  19.9 版本戳 + 模块开关真的挡住调度层；19.9d 显式关闭与 R1 重绘门叠加（显式关闭优先）；
+  19.10 面板/命令入口与"未重排 PAGES"；
+  19.11 全关导出串在 `MAX_LEN` 内且能被自己导入（含 `too-long` 边界）；19.12 未知/非法条目进报告且四入口同口径。
+- **负向注入**：① `apply` 忽略 `ver` 不匹配 → 19.1/19.1b/19.1c 必须翻红；
+  ② `preview` 顺手写 db → 19.7/19.7b/19.7d/19.7f 必须翻红；③ `MAX_LEN` 退回 4096 → 19.11/19.11b/19.11c 翻红；
+  ④ 预览不并入解析阶段报告 → 19.12/19.12c 翻红。四条都已在 2027-01-02 实跑验证（见 `HGD-P3-EVIDENCE.md`）。

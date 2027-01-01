@@ -39,12 +39,56 @@ HudManager.DENSITIES = DENSITIES
 HudManager.DENSITY_LABEL = DENSITY_LABEL
 HudManager.LIMIT = LIMIT
 
+--[2027-01-02 P0 分组限额: 总限额(LIMIT)之外再按"信息组"限一次, 防止同一类信息
+-- (队伍/资源/辅助)互相挤爆, 也防止新增成组模块把核心推荐挤出信息带。
+-- core 组只登记期望上限(3), 不做组内过滤 —— 信息带/施法条是当前决策必需信息,
+-- 组限额不得挤掉核心; temp 模块(临时提示)照旧完全不参与限额, 与总限额口径一致。
+-- 值按密度分表, 便于以后按密度单独调(现在三档同值)。
+-- 2027-01-02 P2: 新增 target / aura 两组(各 1 格), 让"目标状态行"与"追踪光环行"
+-- 互不挤占, 也不吃 core / party 的名额]
+local GROUP_LIMIT_BASE = { core = 3, resource = 1, party = 2, aux = 1, target = 1, aura = 1 }
+local GROUP_LIMIT = {}
+for i = 1, #DENSITIES do
+local t = {}
+for k, v in pairs(GROUP_LIMIT_BASE) do t[k] = v end
+GROUP_LIMIT[DENSITIES[i]] = t
+end
+HudManager.GROUP_LIMIT = GROUP_LIMIT
+--[组限额查询: core 组与未登记的组返回 nil(=不做组内过滤, 只受总限额)]
+local function groupCap(d, g)
+if g == "core" then return nil end
+local t = GROUP_LIMIT[d]
+return t and t[g] or nil
+end
+
 --[动态场景采样周期: 只有"战斗中且信息带可见"才跑, 其余时刻采样帧自停(不高频 OnUpdate)]
 local SAMPLE_INTERVAL = 0.5
 --[临时提示最后 0.3s 淡出, 不做弹跳/闪烁]
 local TEMP_FADE = 0.3
 --[临时提示同时最多 2 条, 挤掉最旧的, 保证 P0 不堆成一堵墙]
 local TEMP_MAX = 2
+
+-- ============================================================
+-- 2027-01-02 P2 状态策略(S0–S4, 见 contracts/ui_api.md §13):
+--   调用方(模块注册)可以用 states 显式声明; 未声明的**已知内置模块**走下面这张默认表,
+--   都没有的模块(例如冒烟里的临时测试模块)不受状态机影响 → 旧行为零变化。
+--   语义: 表里 sN=false 表示"该状态下不显示"; 缺 s4 时按 false 处理(数据不可用一律不显示)。
+--   S0 保留常驻项(施法条/职业资源/紧急提示), 隐藏推荐与目标依赖;
+--   S2 突出决策相关的资源/光环/目标态; S3 只留触发模块(紧急提示层)。
+-- ============================================================
+local STATE_DEFAULT = {
+["hud.band"] = { s0 = false, s1 = true, s2 = true, s3 = false, s4 = false },
+["hud.cast"] = { s0 = true, s1 = true, s2 = true, s3 = false, s4 = false },
+["hud.resource"] = { s0 = true, s1 = true, s2 = true, s3 = false, s4 = false },
+["hud.aux"] = { s0 = false, s1 = true, s2 = true, s3 = false, s4 = false },
+["hud.party"] = { s0 = false, s1 = true, s2 = true, s3 = false, s4 = false },
+["hud.target"] = { s0 = false, s1 = true, s2 = true, s3 = false, s4 = false },
+["hud.aura"] = { s0 = false, s1 = false, s2 = true, s3 = false, s4 = false },
+--[临时提示层是"紧急信息"本身: 四态都保留(它就是 S3 要突出的那个触发模块)]
+["hud.temp"] = { s0 = true, s1 = true, s2 = true, s3 = true, s4 = true },
+}
+HudManager.STATE_DEFAULT = STATE_DEFAULT
+HudManager.STATE_LABEL = { [0] = "S0", [1] = "S1", [2] = "S2", [3] = "S3", [4] = "S4" }
 
 local stats = {
 refreshes = 0, applies = 0, skipped = 0, layouts = 0, samples = 0,
@@ -100,6 +144,22 @@ HudManager.host = function() return host end
 HudManager.hudShown = function() return hudShown end
 HudManager.isSuspended = function() return suspended end
 
+--[2027-01-02 P2-fix(D1): 宿主面板的显隐只有这一个出口(可见性层).
+-- P2 的状态策略只决定"面板里显示哪些内容/模块", 任何状态都不许直接 panel:Hide():
+-- 否则 S0 的施法条/职业资源、S3 的紧急提示、S4 的其余模块会跟着整块消失,
+-- 而且脱战渐隐后悬停也唤不回来(alpha 拉到 1 但父面板仍是 hidden)]
+local function applyHostVisible(vis)
+if not host then return false end
+vis = vis and true or false
+if vis then
+if not host:IsShown() then host:Show() end
+elseif host:IsShown() then
+host:Hide()
+end
+return vis
+end
+HudManager.applyHostVisible = applyHostVisible
+
 --[基础可见性(总开关/技能带/hideHud 三者取与)由 UI.applyHudVisibility 计算后送进来;
 -- 只有变化时才重算, 所以 0.05s 的调用不会造成空转]
 function HudManager.setHudShown(v)
@@ -153,6 +213,14 @@ id = id,
 priority = tonumber(def.priority) or P2,
 densities = normalizeDensityList(def.densities),
 category = def.category or "misc",
+--[2027-01-02 P0: 分组限额用的组名; 注册方可用 displayGroup 显式指定,
+-- 否则沿用 category(旧注册不写 displayGroup 也不会掉到 misc)]
+group = def.displayGroup or def.category or "misc",
+--[2027-01-02 P2: 状态策略与能力门(都可缺省).
+-- states: { s0..s4 = true/false }, 缺省走 STATE_DEFAULT[id]
+-- caps:   { "UnitHealth", ... }, 任一不可用 → 本模块进 S4(隐藏 + 标记, 不显示 0/陈旧值)]
+states = type(def.states) == "table" and def.states or nil,
+caps = type(def.caps) == "table" and def.caps or nil,
 desc = def.desc,
 Ensure = def.Ensure, Show = def.Show, Hide = def.Hide,
 Layout = def.Layout, Refresh = def.Refresh,
@@ -201,6 +269,8 @@ function HudManager.tempText() return tempLine and tempLine:GetText() or nil end
 function HudManager.tempAlpha() return tempLine and tempLine:GetAlpha() or nil end
 function HudManager.auxText() return auxLine and auxLine:GetText() or nil end
 function HudManager.auxShown() return (auxLine and auxLine:IsShown()) and true or false end
+--[P2-fix(D1) 审计口: 临时提示行本身(判断"父面板可见 + 该行 IsShown"两个条件都成立才算真的看得见)]
+function HudManager.tempRow() return tempLine end
 function HudManager.tempKeys()
 local out = {}
 for i = 1, #tempQueue do out[i] = tempQueue[i].key end
@@ -404,10 +474,11 @@ local q = bestTemp()
 return tostring(#tempQueue) .. "/" .. (q and q.key or "-") .. "/" .. (q and q.text or "-")
 end
 
-local function sceneSig(sc, d, auto)
+local function sceneSig(sc, d, auto, level)
 return table.concat({
 d, auto and "1" or "0", hudShown and "1" or "0",
 sc.combat and "1" or "0",
+sc.combatKnown == false and "0" or "1",
 sc.hasTarget and "1" or "0",
 sc.hostileTarget and "1" or "0",
 sc.targetDead and "1" or "0",
@@ -419,6 +490,10 @@ tostring(sc.multiCount == nil and "-" or sc.multiCount),
 sc.moving == nil and "-" or (sc.moving and "1" or "0"),
 sc.danger and "1" or "0",
 tostring(sc.encounter and 1 or 0),
+tostring(level or 0),
+tostring(sc.auraHits == nil and "-" or sc.auraHits),
+--[P2: 目标行/光环行是逐条文本, 用"快照版本号"判断要不要重绘, 不逐帧比字符串]
+tostring(sc.unitRev or 0),
 tempSig(),
 }, "|")
 end
@@ -457,42 +532,188 @@ end
 return v and true or false
 end
 
+--[2027-01-02 P2 能力门: 模块声明的 caps 任一不可用 → 进 S4(隐藏 + 标记).
+-- 结论只读 HudData.capabilities 的同一份缓存, 不在调度层重复探测]
+local function capsOk(m)
+	local list = m.caps
+	if type(list) ~= "table" or #list == 0 then return true, nil end
+	local HD = HuaGuDuo.HudData
+	if type(HD) ~= "table" or type(HD.capabilities) ~= "function" then return false, list[1] end
+	local okc, caps = pcall(HD.capabilities)
+	if not okc or type(caps) ~= "table" then return false, list[1] end
+	for i = 1, #list do
+		if caps[list[i]] ~= true then return false, list[i] end
+	end
+	return true, nil
+end
+HudManager.capsOk = capsOk
+
+--[状态策略: 模块显式声明的优先, 否则用已知内置模块的默认表, 都没有 = 不受状态机影响]
+local function policyOf(m)
+	if type(m.states) == "table" then return m.states end
+	return STATE_DEFAULT[m.id] or nil
+end
+HudManager.policyOf = policyOf
+local function stateAllowed(m, level)
+	local p = policyOf(m)
+	if not p then return true end
+	if level >= 4 then return p.s4 == true end
+	return p["s" .. tostring(level)] == true
+end
+HudManager.stateAllowed = stateAllowed
+
+
+--[状态档位(只读 HudData 的唯一真源); 调度层不自己算状态]
+local function levelNow()
+	local HD = HuaGuDuo.HudData
+	local st = HD and HD.stateRef
+	if type(st) ~= "table" then return 0, "-" end
+	return tonumber(st.level) or 0, tostring(st.code or "-")
+end
+HudManager.levelNow = levelNow
+
+--[2027-01-02 P3 模块独立开关: 配置层(db.hudModules)显式关闭的模块直接不进活跃集合.
+-- 只查显式 false(未登记 = 不受影响), 查询口归 Core/HudProfile, 调度层不重复解释存档结构]
+local function switchOff(id)
+	local HP = HuaGuDuo.HudProfile
+	if not (type(HP) == "table" and type(HP.moduleSwitch) == "function") then return false end
+	local ok, v = pcall(HP.moduleSwitch, id)
+	return ok and v == false
+end
+HudManager.switchOff = switchOff
+
+--[R1(D1 修复补漏): 推荐内容"能不能画"的唯一回答口, 供 UI 的 0.05s 显示循环(bandApply)查询.
+-- 为什么需要它: updateDisplay 每拍都直接调 bandApply, 不问状态的话会把 S0/S3 刚清掉的槽位
+-- 按 Executor 当前推荐重绘回来(实测 S0 稳态 50ms 后回填 [0.54,1.00,0.54]), 与"非战斗不显示推荐/
+-- 紧急时只突出触发模块"直接冲突. 这里只做只读判断(一次表查找 + 一次状态查询), 不改状态、不采样]
+--[P3 合流: 显式模块关闭是最高优先级 —— 它必须先于能力门/状态门/重绘门回答 false,
+-- 否则"用户在设置里关掉推荐信息带"会被重绘门按 Executor 推荐重新画回来]
+function HudManager.bandContentAllowed()
+	if switchOff("hud.band") then return false end
+	if suspended or not hudShown then return false end
+	local m = modules["hud.band"]
+	if not m then return true end
+	local level = levelNow()
+	if not stateAllowed(m, level) then return false end
+	if not (capsOk(m)) then return false end
+	return true
+end
+
+--[审计口: 当前状态下该模块被"状态策略/能力门"挡住的原因(S4 / S0..S3); 未被挡 = nil]
+function HudManager.stateOf(id)
+	local m = modules[id]
+	if not m then return nil end
+	return m.stateTag
+end
+--[审计口: 模块的"生效条件"(密度 + 状态策略 + 能力 + cond + 场景条件 的全集).
+-- 返回 ok, reason(reason=UnitHealth 这类能力名表示 S4)]
+function HudManager.effectiveCond(id)
+	local m = modules[id]
+	if not m then return false, "nil" end
+	local sc = HudData.sceneRef or {}
+	local level, code = levelNow()
+	local ctx = { density = density(), auto = autoAdapt(), scene = sc,
+		suspended = (not hudShown) or (sc.dead == true), level = level, state = code, s4 = false }
+	if not m.densities[density()] then return false, "density" end
+	if switchOff(m.id) then return false, "switch" end
+	local okCap, which = capsOk(m)
+	if not okCap then return false, which end
+	if not stateAllowed(m, level) then return false, "S" .. tostring(level) end
+	if not condOk(m, m.cond, sc, ctx, "条件") then return false, "cond" end
+	if ctx.auto and not condOk(m, m.autoCond, sc, ctx, "场景") then return false, "autoCond" end
+	return true, nil
+end
+
 function HudManager.refresh(force)
 stats.refreshes = stats.refreshes + 1
 stats.lastRefreshAt = (type(GetTime) == "function" and GetTime()) or 0
 local sc = HudData.sceneRef or {}
 local d = density()
 local auto = autoAdapt()
+local level, code = levelNow()
 updateP0(sc)
 suspended = (not hudShown) or (sc.dead == true)
-local sig = sceneSig(sc, d, auto)
+--[2027-01-02 P2-fix(D1): 面板显隐先于"签名早退"落到帧上 —— 显隐与场景签名无关
+-- (hideHud/生死/暂停都会变), 漏在早退后面就会"状态对了但面板还是上一拍的显隐"]
+applyHostVisible(not suspended)
+--[2027-01-02 P2: 单位事件只在"HUD 可见 + 未暂停"时注册, 隐藏/死亡即注销(不空转)]
+if type(HudData.setUnitEvents) == "function" then
+HudData.setUnitEvents((not suspended) and hudShown)
+end
+local sig = sceneSig(sc, d, auto, level)
 if not force and sig == lastSig then
 stats.skipped = stats.skipped + 1
 return false
 end
 lastSig = sig
-local ctx = { density = d, auto = auto, scene = sc, suspended = suspended }
+local ctx = { density = d, auto = auto, scene = sc, suspended = suspended, level = level, state = code, s4 = false }
 if suspended then
---[暂停(隐藏/死亡): 全部 Hide, 不跑任何模块计算, 也不采动态量 —— 隐藏不空转]
+--[暂停(隐藏/死亡): 全部 Hide, 不跑任何模块计算, 也不采动态量 —— 隐藏不空转.
+-- 暂停时整条 HUD 都不可见, 淡出没有意义, 直接清空(避免留下"看不见但还在"的旧文本)]
+local sctx = { density = d, auto = auto, scene = sc, suspended = true,
+level = level, state = code, s4 = false, hideBy = "suspend" }
 for i = 1, #order do
 local m = order[i]
-if m.shown then safeCall(m, "Hide", m.Hide, ctx) end
+if m.shown then safeCall(m, "Hide", m.Hide, sctx) end
 m.shown = false
+m.stateTag = nil
 end
 activeIds = {}
 HudManager.active = activeIds
+HudManager.s4List = {}
 HudManager.stopTicker()
 if tempTicker then tempTicker:Hide() end
 return true
 end
 for i = #activeIds, 1, -1 do activeIds[i] = nil end
 local used = 0
+--[2027-01-02 P0: 分组占用(只算常驻模块; temp 不计, 与总限额口径一致)]
+local usedGroup = {}
+--[2027-01-02 P2: S2(需关注)下"影响当前决策的模块"不被总限额挤掉(只突出决策信息);
+-- S3 只剩触发模块, 天然在限额内。其它状态沿用原限额口径]
+local limit = LIMIT[d] or 3
+if level == 2 then
+local n = 0
+for i = 1, #order do
+local m = order[i]
+if not m.temp and m.densities[d] and stateAllowed(m, level) then n = n + 1 end
+end
+if n > limit then limit = n end
+end
+local s4Seen = {}
 for i = 1, #order do
 local m = order[i]
 local active = m.densities[d] and true or false
+local tag = nil
+local capWhich = nil
+--[P3: 模块独立开关先于能力门/状态门生效(用户显式关闭 = 最高优先级)]
+if active and switchOff(m.id) then active = false tag = "off" end
+if active then
+local okCap, which = capsOk(m)
+if not okCap then
+active = false
+tag = HudManager.STATE_LABEL[4]
+capWhich = which
+s4Seen[#s4Seen + 1] = m.id .. "(" .. tostring(which) .. ")"
+elseif not stateAllowed(m, level) then
+active = false
+tag = "S" .. tostring(level)
+end
+end
 if active then active = condOk(m, m.cond, sc, ctx, "条件") end
 if active and auto then active = condOk(m, m.autoCond, sc, ctx, "场景") end
-if active and not m.temp and used >= (LIMIT[d] or 3) then active = false end
+if active and not m.temp then
+--[先看总限额, 再看组限额: 总限额满即止, 组限额满则该组后续模块不再进(先到先得, 同级按注册序)]
+if used >= limit then
+active = false
+else
+local g = m.group or "misc"
+local cap = groupCap(d, g)
+if cap and (usedGroup[g] or 0) >= cap then active = false end
+end
+end
+m.stateTag = (not active) and tag or nil
+m.stateReason = capWhich
 if active then
 if m.Ensure and not m.ensured then m.ensured = safeCall(m, "Ensure", m.Ensure, ctx) end
 if not m.shown then
@@ -505,14 +726,28 @@ safeCall(m, "Refresh", m.Refresh, ctx)
 end
 if m.shown then
 activeIds[#activeIds + 1] = m.id
-if not m.temp then used = used + 1 end
+if not m.temp then
+used = used + 1
+local g = m.group or "misc"
+usedGroup[g] = (usedGroup[g] or 0) + 1
+end
 end
 elseif m.shown then
-safeCall(m, "Hide", m.Hide, ctx)
+--[S4 的退出要"立即清空"而不是淡出: 淡出期间还挂着旧数值就是"显示陈旧值";
+-- 内容消失(cond 不成立, 如光环没了/目标没了)同理必须立即清空; 只有"状态切换"
+-- (S2→S1/S0)才淡出, 这样观感平滑但不会显示不该存在的数值]
+local hctx = { density = d, auto = auto, scene = sc, suspended = suspended,
+level = level, state = code, s4 = false,
+hideBy = capWhich and "s4" or (tag == nil and "cond" or "state") }
+if capWhich then hctx.s4 = true end
+safeCall(m, "Hide", m.Hide, hctx)
 m.shown = false
 stats.applies = stats.applies + 1
 end
 end
+--[2027-01-02 P2-fix(D1): 这里原本补了一次"幂等 Hide"来收掉空面板, 实际调用的是 panel:Hide()
+-- (把面板里的常驻项一起藏了). 面板显隐已由上方 applyHostVisible 统一负责, 此处不再动面板]
+HudManager.s4List = s4Seen
 if sc.combat then HudManager.startTicker() else HudManager.stopTicker() end
 return true
 end
@@ -570,6 +805,8 @@ end
 -- ============================================================
 HudManager.register("hud.aux", {
 priority = P2, category = "status", desc = "关键状态一行(队伍规模/多目标/移动/危险)",
+--[2027-01-02 P0: 显式归到 aux 组(组限额 aux=1, 与 P2 辅助信息的定位一致)]
+displayGroup = "aux",
 densities = { "standard", "assist" },
 Ensure = function() ensureAux() end,
 cond = function() return hudShown and host ~= nil end,
@@ -620,6 +857,29 @@ Hide = function() if tempLine then tempLine:Hide() end end,
 --[数据层变化 → 调度层重算(去抖后才会回调, 不构成高频刷新)]
 HudData.onChange(function() HudManager.refresh(false) end)
 
+--[2027-01-02 P0: 各组当前占用/限额, 固定顺序与固定格式(core=2/3 resource=1/1 ...),
+-- 供 /hgd hudstats 阅读与离线断言正则解析; 数据来自活跃模块列表, 不另存一份计数]
+--[P2: target / aura 两组追加在末尾(既有四组的顺序与格式不变, 旧断言的正则照旧可解析)]
+local GROUP_ORDER = { "core", "resource", "party", "aux", "target", "aura" }
+local function groupReport()
+local counts = {}
+for i = 1, #activeIds do
+local m = modules[activeIds[i]]
+if m and not m.temp then
+local g = m.group or "misc"
+counts[g] = (counts[g] or 0) + 1
+end
+end
+local capT = GROUP_LIMIT[density()] or {}
+local parts = {}
+for i = 1, #GROUP_ORDER do
+local g = GROUP_ORDER[i]
+parts[#parts + 1] = string.format("%s=%d/%d", g, counts[g] or 0, capT[g] or 0)
+end
+if counts.misc then parts[#parts + 1] = string.format("misc=%d/-", counts.misc) end
+return table.concat(parts, " ") .. "(临时提示不计)"
+end
+
 --[诊断汇总: /hgd hudstats 直接打印; 冒烟读同一个函数做断言]
 function HudManager.report()
 local sc = HudData.sceneRef or {}
@@ -642,6 +902,24 @@ for i = 1, #activeIds do ids[i] = activeIds[i] end
 lines[#lines + 1] = string.format("   活跃模块=%d [%s] 注册=%d Frame=%d 文本区域=%d 采样帧=%s 限额=%d",
 #ids, table.concat(ids, ", "), #order, stats.frames, stats.regions,
 HudManager.tickerActive() and "运行" or "停止", LIMIT[density()] or 3)
+lines[#lines + 1] = "   分组=" .. groupReport()
+--[2027-01-02 P2: 状态机读数(S0–S4 + 单位事件 + S4 模块清单), 供实机排查"为什么这块没显示"]
+do
+local lv, code = levelNow()
+local s4 = HudManager.s4List
+lines[#lines + 1] = string.format("   状态=%s(%s) 单位事件=%s 合并=%s 快照版=%d S4=%s",
+HudManager.STATE_LABEL[lv] or "S?",
+tostring(code),
+(type(HudData.unitEventsOn) == "function" and HudData.unitEventsOn()) and "注册" or "注销",
+(type(HudData.mergeActive) == "function" and HudData.mergeActive()) and "等窗口" or "空闲",
+tonumber(sc.unitRev) or 0,
+(type(s4) == "table" and #s4 > 0) and table.concat(s4, ",") or "无")
+local HP = HuaGuDuo.HudPanels
+if HP and type(HP.report) == "function" then
+local okr, line = pcall(HP.report)
+if okr and type(line) == "string" then lines[#lines + 1] = line end
+end
+end
 lines[#lines + 1] = string.format("   接口: InCombatLockdown=%s 组队人数=%s 移动=%s 多目标=%s 生命=%s 首领战=%s",
 cap(caps.InCombatLockdown), cap(caps.GetNumGroupMembers or caps.GetNumPartyMembers),
 cap(caps.GetUnitSpeed or caps.engineIsMoving), cap(caps.engineAOECount),

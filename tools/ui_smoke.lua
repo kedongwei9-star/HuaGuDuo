@@ -236,8 +236,25 @@ local function newWidget(kind, name)
 			if k == "RegisterEvent" then
 				return function(self, ev) self._events = self._events or {} self._events[ev] = true return self end
 			end
+			--[2027-01-02 R1: 补 RegisterUnitEvent 桩, 让"主路径"也被离线覆盖(不再只测 RegisterEvent 回落).
+			-- 与客户端同语义: 只把指定单位的事件派发到该帧; 不带单位的事件按普通注册处理]
+			if k == "RegisterUnitEvent" then
+				return function(self, ev, ...)
+					self._events = self._events or {}
+					self._events[ev] = true
+					self._unitEvents = self._unitEvents or {}
+					local units = {}
+					for i = 1, select("#", ...) do units[i] = select(i, ...) end
+					self._unitEvents[ev] = units
+					return self
+				end
+			end
 			if k == "UnregisterEvent" then
-				return function(self, ev) if self._events then self._events[ev] = nil end return self end
+				return function(self, ev)
+					if self._events then self._events[ev] = nil end
+					if self._unitEvents then self._unitEvents[ev] = nil end
+					return self
+				end
 			end
 			if k == "UnregisterAllEvents" then
 				return function(self) self._events = {} return self end
@@ -575,8 +592,16 @@ print(string.format("  加载: 文件=%d 成功=%d 失败=%d 控件=%d", #toc, l
 -- 插件里有多个匿名驱动帧(migF/loadedF/varsF/hook...), 不能假设只有一个]
 local function fireEvent(event, ...)
 	local hits = 0
+	local arg1 = ...
 	for _, w in ipairs(ALL) do
-		if w._events and w._events[event] then
+		local allowUnit = true
+		if w._unitEvents and w._unitEvents[event] then
+			allowUnit = false
+			for _, u in ipairs(w._unitEvents[event]) do
+				if u == arg1 then allowUnit = true break end
+			end
+		end
+		if w._events and w._events[event] and allowUnit then
 			local fn = w._scripts and w._scripts.OnEvent
 			if fn then
 				hits = hits + 1
@@ -847,6 +872,11 @@ end
 local ui = _G.HuaGuDuo.UI
 local band = ui and ui.hudBand
 ok(band ~= nil, "信息带已导出 UI.hudBand")
+--[2027-01-02 P2: 状态机 S0(非战斗) 会隐藏推荐与目标依赖模块, 面板随之隐藏; 本节验的是
+-- 信息带/施法条/角标/渐隐的视觉与几何, 必须在"战斗中"(S1) 这一档跑, 否则断言的是一片隐藏面板.
+-- S0 自身的行为由 §18.1/18.4 专门断言]
+_G.InCombatLockdown = function() return true end
+if _G.HuaGuDuo.HudData then _G.HuaGuDuo.HudData.sampleNow() end
 if band then
 		ok(band.total == 3 and band.mid == 2, "信息带固定 3 槽, 中心=第2槽")
 	ok(#band.slots == 3, "3 个槽位 frame 已创建(左=已释放/中=当前/右=将释放)")
@@ -915,6 +945,9 @@ if band then
 	ex.lastSpellID, ex.lastMacro = 0, nil
 end
 
+--[2027-01-02 P2: 角标拖动/吸附只在非战斗可操作(与真实客户端一致), 这里回到 S0 档]
+_G.InCombatLockdown = function() return false end
+if _G.HuaGuDuo.HudData then _G.HuaGuDuo.HudData.sampleNow() end
 -- 7.1 唯一角标: 左右键/悬停提示/拖动锁定/角落吸附
 local badge = _G.HuaGuDuoCornerBadge
 ok(badge ~= nil, "唯一角标 HuaGuDuoCornerBadge 已创建")
@@ -1074,6 +1107,9 @@ if ui.applyBadgeCorner then
 	ok(ui.badgeArrow and ui.badgeArrow.dir == "BOTTOMRIGHT", "角标默认左上角时箭头指右下(默认朝向)")
 end
 
+--[2027-01-02 P2: 信息带视觉断言的基准档是 S1(战斗中), 回到该档再验槽位 alpha/渐隐]
+_G.InCombatLockdown = function() return true end
+if _G.HuaGuDuo.HudData then _G.HuaGuDuo.HudData.sampleNow() end
 -- 7.4 3 槽整槽 alpha + 信息带渐隐 + 角标独立可见性(与渐隐解耦)
 local ex2 = _G.HuaGuDuo.Executor
 gdb.enabled = true
@@ -1464,6 +1500,10 @@ if bv and fade then
 end
 
 -- 7.5 hideHud: 只影响信息带显示, 推荐/按键/朗读链路继续
+--[2027-01-02 P2: 角标小节末尾把战斗态改回了 false, 这里要复核的是"hideHud 一开一关"
+-- 对信息带的影响, 必须在 S1(战斗中) 才谈得上"恢复显示"(S0 本来就不显示推荐)]
+_G.InCombatLockdown = function() return true end
+if _G.HuaGuDuo.HudData then _G.HuaGuDuo.HudData.sampleNow() end
 gdb.enabled = true
 gdb.showIcon = true
 gdb.hideHud = true
@@ -2220,8 +2260,10 @@ if SET11 and ui11 then
 	ok(#missExport == 0, "11.1: 同上 8 个键也都在导出键集里")
 
 	-- 源码扫描: 所有 db./gdb./HuaGuoDB. 键必须在注册表里(旧键无遗漏), 反之亦然(无死键)
-	local scanFiles = { "UI/UI.lua", "UI/HudManager.lua", "Core/Executor.lua",
-		"Core/Engine.lua", "Core/Dispel.lua", "Core/HudData.lua", "Core/AuraQuery.lua", "Data/BurstPolicy.lua" }
+	--[2027-01-02 P1: 新增两个运行文件必须纳入 db 键扫描, 否则新文件里的 db. 键不受 11.1 覆盖]
+	local scanFiles = { "UI/UI.lua", "UI/HudManager.lua", "UI/HudLayout.lua", "Core/Executor.lua",
+		"Core/Engine.lua", "Core/Dispel.lua", "Core/HudData.lua", "Core/AuraQuery.lua",
+		"Data/BurstPolicy.lua", "Data/SpecRole.lua" }
 	local used, scanned = {}, 0
 	for _, rel in ipairs(scanFiles) do
 		local body = readRepo(rel)
@@ -2607,8 +2649,11 @@ if S12 and SET11 and ui11 then
 		"12.12: 重建销毁旧页帧并计数(旧帧已断父子)")
 
 	-- 12.15 P3-03: 两个面板重置范围口径可见且差异明确(不改经典行为)
+	--[2027-01-02 P1: 新增 hudRoleLayout(group=setting, spage=3) 后计数 +1(36→37 / 27→28);
+	-- 2027-01-02 P3: 新增 hudModules/hudProfile 两个 map(spage=3, 无 reset) → 新面板范围 +2(37→39),
+	-- 经典面板不变(28); 两者只在新面板"恢复全部默认"里清空, 因此也算进"两个面板的差异"清单]
 	local scope12 = S12.resetScope()
-	ok(scope12.count == 36 and scope12.classicCount == 27 and scope12.pins == true,
+	ok(scope12.count == 39 and scope12.classicCount == 28 and scope12.pins == true,
 		string.format("12.15: 重置范围 新面板 %d 键+置顶 / 经典 %d 键",
 			scope12.count, scope12.classicCount))
 	local cset12 = {}
@@ -2617,13 +2662,14 @@ if S12 and SET11 and ui11 then
 	for _, k in ipairs(scope12.keys) do if not cset12[k] then diff12[#diff12 + 1] = k end end
 	table.sort(diff12)
 	local wantDiff12 = { "debugMT", "debugPower", "healThreshold_flash", "healThreshold_penance",
-		"healThreshold_pom", "healThreshold_shield", "healThreshold_tank", "targetMode", "useDirectDispatch" }
+		"healThreshold_pom", "healThreshold_shield", "healThreshold_tank", "targetMode", "useDirectDispatch",
+		"hudModules", "hudProfile" }
 	table.sort(wantDiff12)
 	local diffSame12 = (#diff12 == #wantDiff12)
 	if diffSame12 then
 		for i = 1, #wantDiff12 do if diff12[i] ~= wantDiff12[i] then diffSame12 = false end end
 	end
-	ok(diffSame12, "12.15: 差异恰为 9 个可见键(治疗阈值/调试/直投/推荐模式)")
+	ok(diffSame12, "12.15: 差异恰为 11 个键(9 个可见键 + 2 个配置档 map)")
 	ok(S12.state().pins == 8, "12.15: 重置范围文案不影响置顶默认值")
 	--[12.15b: 四处口径说明缺任意一处都必须失败(源码级扫描, 删除说明即报警)]
 	local scopeSites = {
@@ -2934,7 +2980,10 @@ if S12 and SET11 and ui11 then
 			end
 			-- (6) 已知旧错值不得残留
 			local stale13 = {}
-			for _, it in ipairs({ "| 56 | 134 |", "363 / 0", "43 | 50 | 53 | 57", "366 / 0",
+			--[2027-01-02 P1: 原清单里的 "43 | 50 | 53 | 57" 在新增 SpecRole/HudLayout 后已是**正确值**,
+			-- 不能再当"旧稿错值"守卫(会与 §1/§5/§6.1 的现算对拍自相矛盾), 故移除该条;
+			-- 历史快照行(集成基线 ac9e7a6 的 41/48/51/55/132)属档案, 不属于错值, 保持不动]
+			for _, it in ipairs({ "| 56 | 134 |", "363 / 0", "366 / 0",
 				"基线推荐 `10181`" }) do
 				if body13:find(it, 1, true) then stale13[#stale13 + 1] = it end
 			end
@@ -3193,6 +3242,2011 @@ do
 		V14.sync("t_end")
 		ok(V14.state().paused == false and EX14._vehiclePaused == false,
 			"14.9: 收尾回地面且非休眠")
+	end
+end
+
+-- ============================================================
+-- §15 Adaptive HUD P0：分组限额 / displayGroup / 能力缓存 / core 不被挤掉
+--   依据 IMPLEMENTATION-BRIEF.md「P0」一节（简报行号基于 0224f92，按函数名/小节名定位；
+--   简报里写的 "§14" 在基线 ec08443 上已被 feat/ui-vehicle 的载具小节占用，故顺延为 §15，
+--   不改既有小节编号）。
+--   断言口径: 只读 HudManager/HudData 的公开读取口与 /hgd hudstats 输出, 不校验像素。
+-- ============================================================
+do
+	local HD15 = _G.HuaGuDuo.HudData
+	local HM15 = _G.HuaGuDuo.HudManager
+	local gdb15 = _G.HuaGuDuoDB
+	if not (HD15 and HM15) then
+		ok(false, "15.0: HudData/HudManager 未加载, 无法断言分组限额")
+	else
+		--[报告口复用 §8.10 的 slashFn; 抓 print 输出, 与 /hgd hudstats 同一份数据]
+		local function hudstats15()
+			local out = {}
+			local realPrint15 = print
+			print = function(...) out[#out + 1] = table.concat({ ... }, " ") end
+			local okc, e = pcall(slashFn or function() end, "hudstats")
+			print = realPrint15
+			return table.concat(out, "\n"), okc, e
+		end
+		--[从 hudstats 的「分组=」行解析各组占用/限额: 格式固定为 `分组=core=2/3 resource=1/1 ...`]
+		local function groups15(txt)
+			local body = txt:match("分组=([^\n]*)") or ""
+			local out = {}
+			for k, a, b in body:gmatch("(%a+)=(%d+)/(%d+)") do
+				out[k] = { used = tonumber(a), cap = tonumber(b) }
+			end
+			return out, body
+		end
+
+		-- 15.1 GROUP_LIMIT 结构: 三档密度 × 四组, core=3 / resource=1 / party=2 / aux=1
+		local GL15 = HM15.GROUP_LIMIT
+		ok(type(GL15) == "table", "15.1: HudManager.GROUP_LIMIT 已导出(审计口)")
+		local shape15, shapeBad15 = true, {}
+		for _, d15 in ipairs({ "minimal", "standard", "assist" }) do
+			local t = type(GL15) == "table" and GL15[d15] or nil
+			if type(t) ~= "table" or t.core ~= 3 or t.resource ~= 1 or t.party ~= 2 or t.aux ~= 1 then
+				shape15 = false
+				shapeBad15[#shapeBad15 + 1] = d15
+			end
+		end
+		ok(shape15, "15.1b: 三档密度均为 core=3/resource=1/party=2/aux=1"
+			.. (#shapeBad15 > 0 and ("(不符: " .. table.concat(shapeBad15, ",") .. ")") or ""))
+
+		-- 15.2 register 补 displayGroup: 内置模块落到 core/resource/aux, 未登记者回落 category
+		local g15 = {}
+		for _, id in ipairs({ "hud.band", "hud.resource", "hud.cast", "hud.aux", "hud.temp" }) do
+			local m = HM15.modules[id]
+			g15[id] = m and m.group or nil
+		end
+		ok(g15["hud.band"] == "core" and g15["hud.cast"] == "core",
+			"15.2: 信息带/施法条登记为 core 组(band=" .. tostring(g15["hud.band"])
+			.. ", cast=" .. tostring(g15["hud.cast"]) .. ")")
+		ok(g15["hud.resource"] == "resource",
+			"15.2b: 职业资源登记为 resource 组(实际 " .. tostring(g15["hud.resource"]) .. ")")
+		ok(g15["hud.aux"] == "aux",
+			"15.2c: 辅助信息登记为 aux 组(实际 " .. tostring(g15["hud.aux"]) .. ")")
+		ok(g15["hud.temp"] == "alert",
+			"15.2d: 未登记 displayGroup 的模块回落 category(hud.temp=" .. tostring(g15["hud.temp"]) .. ");"
+			.. " 临时层仍以 temp=true 不参与限额")
+
+		-- 15.3 能力探测: 队伍/生命/角色补齐 + 结果缓存 + SPELLS_CHANGED 失效
+		local caps15 = HD15.capabilities()
+		local keys15 = { "GetNumGroupMembers", "IsInRaid", "UnitHealth", "UnitHealthMax", "UnitPower", "UnitGroupRolesAssigned" }
+		local miss15, nonbool15 = {}, {}
+		for _, k in ipairs(keys15) do
+			if caps15[k] == nil then miss15[#miss15 + 1] = k end
+			if type(caps15[k]) ~= "boolean" then nonbool15[#nonbool15 + 1] = k end
+		end
+		ok(#miss15 == 0, "15.3: capabilities 含队伍/生命/角色六项能力"
+			.. (#miss15 > 0 and ("(缺: " .. table.concat(miss15, ",") .. ")") or ""))
+		ok(#nonbool15 == 0, "15.3b: 六项能力结论均为布尔值(接口不存在写 false, 不猜)"
+			.. (#nonbool15 > 0 and ("(非布尔: " .. table.concat(nonbool15, ",") .. ")") or ""))
+		ok(caps15.UnitHealth == true and caps15.UnitHealthMax == true
+			and caps15.UnitPower == true and caps15.IsInRaid == true,
+			"15.3c: 泰坦桩下生命/能量/团队接口均判可用("
+			.. tostring(caps15.UnitHealth) .. "/" .. tostring(caps15.UnitHealthMax)
+			.. "/" .. tostring(caps15.UnitPower) .. "/" .. tostring(caps15.IsInRaid) .. ")")
+		ok(HD15.capabilities() == caps15, "15.3d: 能力探测结果被缓存(两次调用同一实例, 不重复探测)")
+		fireEvent("SPELLS_CHANGED")
+		ok(HD15.capabilities() ~= caps15, "15.3e: SPELLS_CHANGED 让能力缓存失效并重建")
+		--[D2: PLAYER_ENTERING_WORLD 的失效是实打实的代码分支(装载期缓存不作数), 同样要断言 ——
+		-- 否则"缓存永不过期"或"只在 SPELLS_CHANGED 失效"两种实现都能让 15.3d/e 变绿]
+		local capsPew15 = HD15.capabilities()
+		fireEvent("PLAYER_ENTERING_WORLD")
+		ok(HD15.capabilities() ~= capsPew15,
+			"15.3f: PLAYER_ENTERING_WORLD 也让能力缓存失效并重建(进入世界后重探一次)")
+
+		--[15.4 组限额矩阵: 把既有常驻模块的密度集合临时清空, 只留下面 4 个 P2 模块,
+		-- 这样"被挤掉"只可能来自组限额, 不会与总限额 LIMIT 混淆; 末尾整段恢复]
+		local saved15 = {}
+		for id, m in pairs(HM15.modules) do
+			saved15[id] = m.densities
+			m.densities = {}
+		end
+		local function noop15() end
+		local function reg15(id, group)
+			return HM15.register(id, {
+				priority = 2,
+				densities = { "minimal", "standard", "assist" },
+				displayGroup = group,
+				Show = noop15, Hide = noop15,
+			})
+		end
+		local regOk15 = true
+		for i = 1, 3 do
+			if not reg15("t15.party" .. i, "party") then regOk15 = false end
+		end
+		if not reg15("t15.aux", "aux") then regOk15 = false end
+		ok(regOk15, "15.4: 注册 4 个 P2 测试模块(party×3 + aux×1)")
+		local function active15(id)
+			for i = 1, #HM15.active do
+				if HM15.active[i] == id then return true end
+			end
+			return false
+		end
+		local capsBad15 = {}
+		for _, d15 in ipairs({ "minimal", "standard", "assist" }) do
+			gdb15.hudDensity = d15
+			HM15.refresh(true)
+			local used15, body15 = groups15(hudstats15())
+			local cap15 = GL15 and GL15[d15] or {}
+			local over15 = {}
+			for g, v in pairs(used15) do
+				--[core 组不受组内限额过滤(信息带/施法条是决策必需信息), 其余组不得超限]
+				if g ~= "core" and cap15[g] and v.used > cap15[g] then over15[#over15 + 1] = g end
+			end
+			if #over15 > 0 then capsBad15[#capsBad15 + 1] = d15 .. ":" .. table.concat(over15, ",") end
+			ok(used15.party ~= nil and used15.party.used <= 2,
+				"15.4b[" .. d15 .. "]: party 组占用 ≤2(读数为 " .. tostring(body15) .. ")")
+			ok(used15.aux ~= nil and used15.aux.used <= 1,
+				"15.4c[" .. d15 .. "]: aux 组占用 ≤1")
+			ok(not active15("t15.party3"),
+				"15.4d[" .. d15 .. "]: 第 3 个 party 模块被组限额挡住(总限额未满时也不放行)")
+			ok(active15("t15.aux"),
+				"15.4e[" .. d15 .. "]: 后注册的 aux 模块仍进得来(证明 party3 是被组限额而非总限额挤掉)")
+			ok(HM15.activeCount() <= (HM15.LIMIT[d15] or 3),
+				"15.4f[" .. d15 .. "]: 活跃模块仍受总限额约束(实际 " .. HM15.activeCount() .. ")")
+		end
+		ok(#capsBad15 == 0, "15.4g: 三档密度各组占用均未超 GROUP_LIMIT"
+			.. (#capsBad15 > 0 and ("(超限: " .. table.concat(capsBad15, " ") .. ")") or ""))
+
+		--[D3 端到端: "temp 不参与组限额"原先只有 group/cap 的结构性断言, 这里补真跑一遍 ——
+		-- 此刻 party 组已被 t15.party1/2 占满(2/2), 再注册一个 temp=true 且 displayGroup=party
+		-- 的模块: 若 temp 真参与限额, 它会被组限额挡在门外 → 15.4i 必翻红(负向注入见证据日志)]
+		local okTemp15 = HM15.register("t15.temp", {
+			priority = 2,
+			temp = true,
+			densities = { "minimal", "standard", "assist" },
+			displayGroup = "party",
+			Show = noop15, Hide = noop15,
+		})
+		ok(okTemp15, "15.4h: temp 模块注册成功(t15.temp, displayGroup=party, temp=true)")
+		for _, d15 in ipairs({ "minimal", "standard", "assist" }) do
+			gdb15.hudDensity = d15
+			HM15.refresh(true)
+			local used15, body15 = groups15(hudstats15())
+			ok(active15("t15.temp"),
+				"15.4i[" .. d15 .. "]: 组已占满(party="
+				.. tostring(used15.party and used15.party.used or "-")
+				.. "/2)后注册的 temp 仍然 active(temp 不参与组限额; 读数为 " .. tostring(body15) .. ")")
+			ok((used15.party and used15.party.used or 0) <= 2,
+				"15.4j[" .. d15 .. "]: temp 未被算进 party 占用(占用口径与总限额一致: 临时层不占常驻名额)")
+		end
+
+		-- 15.5 恢复既有模块后: core 组不被组限额挤掉, aux 组上限 1 生效
+		for id, dens in pairs(saved15) do
+			if HM15.modules[id] then HM15.modules[id].densities = dens end
+		end
+		gdb15.enabled, gdb15.showIcon, gdb15.hideHud = true, true, false
+		_G.InCombatLockdown = function() return true end
+		_G.UnitExists = function(u) return u == "player" or u == "target" end
+		_G.UnitCanAttack = function() return true end
+		_G.UnitIsDead = function() return false end
+		_G.GetNumGroupMembers = function() return 5 end
+		HD15.sampleNow()
+		local coreBad15 = {}
+		for _, d15 in ipairs({ "minimal", "standard", "assist" }) do
+			gdb15.hudDensity = d15
+			HM15.refresh(true)
+			if not (active15("hud.band") and active15("hud.cast")) then
+				coreBad15[#coreBad15 + 1] = d15
+			end
+			local used15 = groups15(hudstats15())
+			ok(used15.core ~= nil, "15.5b[" .. d15 .. "]: hudstats 报出 core 组占用")
+		end
+		ok(#coreBad15 == 0, "15.5: 三档密度下信息带/施法条(core)始终在活跃列表"
+			.. (#coreBad15 > 0 and ("(被挤掉: " .. table.concat(coreBad15, ",") .. ")") or ""))
+		gdb15.hudDensity = "assist"
+		HM15.refresh(true)
+		ok(HM15.modules["hud.aux"].shown == true and not active15("t15.aux"),
+			"15.5c: aux 组上限 1 → hud.aux 占位时 t15.aux 被挡(辅助密度)")
+
+		-- 15.6 排序不变: P0→P3, 同级按注册序(seq 严格递增)
+		local ids15 = HM15.orderedIds()
+		local sortOk15, seqBad15 = true, nil
+		local prevP15, prevSeq15 = -1, -1
+		for i = 1, #ids15 do
+			local m = HM15.modules[ids15[i]]
+			if m then
+				if m.priority < prevP15 then sortOk15 = false end
+				if m.priority == prevP15 and m.seq <= prevSeq15 then sortOk15, seqBad15 = false, m.id end
+				prevP15, prevSeq15 = m.priority, m.seq
+			end
+		end
+		ok(sortOk15 and ids15[1] == "hud.temp",
+			"15.6: orderedIds 仍为 P0→P3 且同级按注册序"
+			.. (sortOk15 and "" or ("(乱序: " .. tostring(seqBad15) .. ")")))
+		local bandIdx15, partyIdx15, p3Idx15 = nil, nil, nil
+		for i = 1, #ids15 do
+			if ids15[i] == "hud.band" then bandIdx15 = i end
+			if ids15[i] == "t15.party1" then partyIdx15 = i end
+			if ids15[i] == "t15.party3" then p3Idx15 = i end
+		end
+		ok(bandIdx15 ~= nil and partyIdx15 ~= nil and bandIdx15 < partyIdx15,
+			"15.6b: core 模块排在新增 P2 模块之前(顺序决定谁先占限额)")
+
+		-- 15.7 隐藏/死亡态: 采样帧停 + Frame 数不随 refresh 增长 + 活跃模块清零
+		--[隐藏走真实链路(applyHudVisibility → setHudShown), 不直接改 hudShown]
+		gdb15.hideHud = true
+		if ui and ui.refreshNow then ui.refreshNow() else HM15.refresh(true) end
+		HM15.refresh(true)
+		local frames15 = HM15.stats.frames
+		local applies15, errors15 = HM15.stats.applies, HM15.stats.errors
+		for _ = 1, 40 do HM15.refresh(true) end
+		ok(HM15.tickerActive() == false, "15.7: 隐藏态采样帧已停(不空转)")
+		ok(HM15.activeCount() == 0, "15.7b: 隐藏态活跃模块=0")
+		ok(HM15.stats.frames == frames15, "15.7c: 隐藏态重复刷新不新建 Frame(实际 "
+			.. HM15.stats.frames .. " vs " .. frames15 .. ")")
+		ok(HM15.stats.applies == applies15 and HM15.stats.errors == errors15,
+			"15.7d: 隐藏态重复刷新不再触发模块显隐且无错误")
+		gdb15.hideHud = false
+		if ui and ui.refreshNow then ui.refreshNow() end
+		HM15.refresh(true)
+		ok(HM15.activeCount() > 0 and active15("hud.band"), "15.7e: 取消隐藏后信息带与模块恢复")
+		_G.UnitIsDead = function(u) return u == "player" end
+		HD15.sampleNow()
+		HM15.refresh(true)
+		ok(HD15.sceneRef.dead == true and HM15.tickerActive() == false and HM15.activeCount() == 0,
+			"15.7f: 死亡态同样暂停(采样帧停/活跃=0)")
+		_G.UnitIsDead = function() return false end
+		HD15.sampleNow()
+		HM15.refresh(true)
+
+		-- 15.8 /hgd hudstats 的「分组=」行可被正则解析, 且与 GROUP_LIMIT 对得上
+		gdb15.hudDensity = "standard"
+		HM15.refresh(true)
+		local txt15, okS15, eS15 = hudstats15()
+		ok(okS15 ~= nil, "15.8: /hgd hudstats 可执行" .. (okS15 and "" or ("(" .. tostring(eS15) .. ")")))
+		local used15, body15 = groups15(txt15)
+		ok(txt15:find("分组=", 1, true) ~= nil, "15.8b: hudstats 输出含「分组=」(原样: "
+			.. tostring(body15) .. ")")
+		local parseOk15 = true
+		for _, g in ipairs({ "core", "resource", "party", "aux" }) do
+			if not (used15[g] and used15[g].used and used15[g].cap) then parseOk15 = false end
+		end
+		ok(parseOk15, "15.8c: 「分组=」四组均可正则解析出 占用/限额")
+		ok(used15.core and used15.core.cap == (GL15 and GL15.standard and GL15.standard.core),
+			"15.8d: 分组行里的限额与 GROUP_LIMIT[密度] 一致")
+
+		-- 收尾复位(§15 之后的用例若新增, 从这里拿到的是默认档)
+		gdb15.hudDensity = "minimal"
+		gdb15.hudAutoAdapt = true
+		gdb15.hideHud = false
+		_G.InCombatLockdown = function() return false end
+		_G.GetNumGroupMembers = function() return 0 end
+		HD15.clearDynamic()
+		HD15.sampleNow()
+		HM15.refresh(true)
+	end
+end
+
+-- ============================================================
+-- §16 Adaptive HUD P1：四职责布局（Data/SpecRole + UI/HudLayout）
+--   依据 IMPLEMENTATION-BRIEF.md「P1」一节（简报行号基于 0224f92，按函数名/小节名定位；
+--   简报里的 P0 小节 "§14" 已被载具占用、P0 落到 §15，这里顺延为 §16）。
+--   断言口径: 只读 SpecRole/HudLayout 的公开读取口 + 现算 APL 池键集 + P0 活 frame 几何;
+--            不校验像素/观感(那属实机验收), 但"classic 与 P0 逐项一致"必须是可测量的,
+--            并且带负向对照(改 idle 表/换模板必须翻红), 否则断言就是恒真装饰。
+-- ============================================================
+do
+	local SR16 = _G.HuaGuDuo and _G.HuaGuDuo.SpecRole
+	local HL16 = _G.HuaGuDuo and _G.HuaGuDuo.HudLayout
+	local ui16 = _G.HuaGuDuo and _G.HuaGuDuo.UI
+	local HM16 = _G.HuaGuDuo and _G.HuaGuDuo.HudManager
+	local HD16 = _G.HuaGuDuo and _G.HuaGuDuo.HudData
+	local gdb16 = _G.HuaGuDuoDB
+	ok(type(SR16) == "table" and type(SR16.byKey) == "table",
+		"16.0: Data/SpecRole.lua 已加载并导出 byKey(专精职责声明表)")
+	ok(type(HL16) == "table" and type(HL16.template) == "function" and type(HL16.apply) == "function",
+		"16.0b: UI/HudLayout.lua 已加载并导出 template()/apply()")
+	if not (type(SR16) == "table" and type(SR16.byKey) == "table"
+		and type(HL16) == "table" and type(HL16.template) == "function"
+		and type(HL16.apply) == "function" and ui16 and HM16 and HD16 and gdb16) then
+		ok(false, "16.0c: SpecRole/HudLayout/UI/HudManager/HudData 任一缺失, §16 后续断言无法执行")
+	else
+		local ROLE_ORDER16 = { "healer", "tank", "ranged", "melee" }
+		local ROLE_SET16 = { healer = true, tank = true, ranged = true, melee = true }
+		local FLAVORS16 = { "TITAN", "MOP", "TBC", "VANILLA" }
+
+		-- 16.1 34 键完整性: 四端 APL 池现算键集(30/34/27/20), byKey 必须覆盖并集且恰为 34
+		--[池文件清单从兜底 TOC 现算, 不手抄文件名; 键名从 APL 文件的 key = "CLASS:SPEC" 现算]
+		local POOLS16 = { { pool = "titan", n = 30 }, { pool = "mop", n = 34 },
+			{ pool = "tbc", n = 27 }, { pool = "vanilla", n = 20 } }
+		local tocBody16 = readRepo("HuaGuDuo.toc") or ""
+		local function poolKeys16(pool)
+			local set, order, files = {}, {}, 0
+			for rel in tocBody16:gmatch("[^\r\n]+") do
+				local hit = rel:match("^(APL\\" .. pool .. "\\[^%s]-%.lua)$")
+				if hit then
+					files = files + 1
+					local body = readRepo((hit:gsub("\\", "/"))) or ""
+					for k in body:gmatch('key%s*=%s*"([A-Z]+:[A-Z]+)"') do
+						if not set[k] then set[k] = true order[#order + 1] = k end
+					end
+				end
+			end
+			return set, order, files
+		end
+		local union16, unionOrder16 = {}, {}
+		local poolBad16 = {}
+		for _, p in ipairs(POOLS16) do
+			local set, order, files = poolKeys16(p.pool)
+			if #order ~= p.n then
+				poolBad16[#poolBad16 + 1] = string.format("%s=%d/期望%d(文件%d)", p.pool, #order, p.n, files)
+			end
+			for k in pairs(set) do
+				if not union16[k] then union16[k] = true unionOrder16[#unionOrder16 + 1] = k end
+			end
+		end
+		ok(#poolBad16 == 0, "16.1: 四端 APL 池键数与冻结口径一致(30/34/27/20)"
+			.. (#poolBad16 > 0 and ("(实际 " .. table.concat(poolBad16, ", ") .. ")") or ""))
+		table.sort(unionOrder16)
+		ok(#unionOrder16 == 34, "16.1b: 四端池键并集恰为 34 键(实际 " .. #unionOrder16 .. ")")
+
+		-- 覆盖计算抽成函数: 同一份逻辑既验真实表, 也用来做负向对照(少一个键必须翻红)
+		local function coverage16(byKey, unionList)
+			local miss = {}
+			for _, k in ipairs(unionList) do
+				if type(byKey[k]) ~= "table" then miss[#miss + 1] = k end
+			end
+			return miss
+		end
+		local miss16 = coverage16(SR16.byKey, unionOrder16)
+		ok(#miss16 == 0, "16.1c: SpecRole.byKey ⊇ 四端池键集(缺 " .. #miss16 .. " 个"
+			.. (#miss16 > 0 and (": " .. table.concat(miss16, ",")) or "") .. ")")
+		-- 负向对照: 从真实表的副本里删一个键, 同一函数必须报缺(证明断言不是恒真)
+		local copy16 = {}
+		for k, v in pairs(SR16.byKey) do copy16[k] = v end
+		copy16[unionOrder16[1]] = nil
+		local missNeg16 = coverage16(copy16, unionOrder16)
+		local byKeyN16 = 0
+		for _ in pairs(SR16.byKey) do byKeyN16 = byKeyN16 + 1 end
+		ok(#missNeg16 == 1, "16.1c 负向对照: 删掉 " .. unionOrder16[1] .. " 后覆盖率断言必须报缺 1 个(实际 "
+			.. #missNeg16 .. ")")
+		local extra16 = {}
+		for k in pairs(SR16.byKey) do
+			if not union16[k] then extra16[#extra16 + 1] = k end
+		end
+		table.sort(extra16)
+		ok(byKeyN16 == 34 and #extra16 == 0,
+			"16.1d: byKey 恰为 34 键(实际 " .. byKeyN16 .. ", 多出 "
+			.. (#extra16 > 0 and table.concat(extra16, ",") or "无") .. ")")
+
+		-- 16.2 条目字段: role/resource(按 flavor)/trackedAuras/confidence
+		local CONFS16 = { declared = true, inferred = true, unavailable = true }
+		local fieldBad16 = {}
+		for k, e in pairs(SR16.byKey) do
+			if not ROLE_SET16[e.role] then fieldBad16[#fieldBad16 + 1] = k .. ".role=" .. tostring(e.role) end
+			if type(e.resource) ~= "table" then fieldBad16[#fieldBad16 + 1] = k .. ".resource" end
+			if type(e.trackedAuras) ~= "table" then fieldBad16[#fieldBad16 + 1] = k .. ".trackedAuras" end
+			if not CONFS16[tostring(e.confidence)] then fieldBad16[#fieldBad16 + 1] = k .. ".confidence" end
+		end
+		ok(#fieldBad16 == 0, "16.2: 34 键条目均含合法 role/resource/trackedAuras/confidence"
+			.. (#fieldBad16 > 0 and ("(异常 " .. table.concat(fieldBad16, ",") .. ")") or ""))
+		local roleCount16 = {}
+		for _, e in pairs(SR16.byKey) do roleCount16[e.role] = (roleCount16[e.role] or 0) + 1 end
+		ok((roleCount16.healer or 0) == 6 and (roleCount16.tank or 0) == 5
+			and (roleCount16.ranged or 0) == 12 and (roleCount16.melee or 0) == 11,
+			string.format("16.2b: 四职责分布 healer=%d tank=%d ranged=%d melee=%d(期望 6/5/12/11)",
+				roleCount16.healer or 0, roleCount16.tank or 0,
+				roleCount16.ranged or 0, roleCount16.melee or 0))
+		-- 资源按 flavor: 每个键每端都要有取值; 且猎人端差异必须真实存在(MOP 集中值 vs 其余法力)
+		local resMiss16 = {}
+		for k in pairs(SR16.byKey) do
+			for _, fl in ipairs(FLAVORS16) do
+				local r = SR16.resourceFor and SR16.resourceFor(k, fl)
+				if type(r) ~= "string" or r == "" then resMiss16[#resMiss16 + 1] = k .. "/" .. fl end
+			end
+		end
+		ok(#resMiss16 == 0, "16.2c: 34 键 × 4 端都有资源声明(缺 " .. #resMiss16 .. " 项"
+			.. (#resMiss16 > 0 and (": " .. table.concat(resMiss16, ",")) or "") .. ")")
+		local hunterMop16 = SR16.resourceFor and SR16.resourceFor("HUNTER:MARKSMANSHIP", "MOP")
+		local hunterTitan16 = SR16.resourceFor and SR16.resourceFor("HUNTER:MARKSMANSHIP", "TITAN")
+		ok(hunterMop16 ~= nil and hunterTitan16 ~= nil and hunterMop16 ~= hunterTitan16,
+			"16.2d: 资源按 flavor 覆盖生效(猎人 MOP=" .. tostring(hunterMop16)
+			.. " / TITAN=" .. tostring(hunterTitan16) .. ")")
+		ok(SR16.byKey["DRUID:FERAL"] and SR16.byKey["DRUID:FERAL"].role == "melee",
+			"16.2e: DRUID:FERAL 默认 melee(猫/熊同 token, 不自动判定)")
+
+		-- 16.3 解析优先级: 玩家覆盖 > 静态表 > nil(通用), 非法覆盖值不生效
+		local specKey16 = (_G.HuaGuDuo.APL and _G.HuaGuDuo.APL.key) or "MAGE:FIRE"
+		local decl16 = SR16.byKey[specKey16] and SR16.byKey[specKey16].role or nil
+		local r0, src0 = SR16.resolve(specKey16)
+		ok(decl16 ~= nil and r0 == decl16 and src0 == "declared",
+			"16.3: 无覆盖时按声明表解析(" .. specKey16 .. " → " .. tostring(r0)
+			.. "/" .. tostring(src0) .. ", 期望 " .. tostring(decl16) .. "/declared)")
+		gdb16.hudRoleOverride = { [specKey16] = "tank" }
+		local r1, src1 = SR16.resolve(specKey16)
+		ok(r1 == "tank" and src1 == "override",
+			"16.3b: 玩家覆盖优先于声明表(→ " .. tostring(r1) .. "/" .. tostring(src1) .. ")")
+		gdb16.hudRoleOverride = { [specKey16] = "dps" }
+		local r2, src2 = SR16.resolve(specKey16)
+		ok(r2 == decl16 and src2 == "declared",
+			"16.3c: 非法覆盖值被忽略并回落声明表(→ " .. tostring(r2) .. "/" .. tostring(src2) .. ")")
+		gdb16.hudRoleOverride = { [specKey16] = "tank" }
+		local r3, src3 = SR16.resolve(specKey16)
+		gdb16.hudRoleOverride = {}
+		local r4, src4 = SR16.resolve(specKey16)
+		ok(r3 == "tank" and r4 == decl16,
+			"16.3d: 覆盖表增删即时生效(有覆盖=" .. tostring(r3) .. " 清空后=" .. tostring(r4) .. ")")
+		local r5, src5 = SR16.resolve("PRIEST:VOID")
+		ok(r5 == nil and src5 == "nil",
+			"16.3e: 未知专精键 → nil/nil(落通用布局, 不猜测职责; 实际 "
+			.. tostring(r5) .. "/" .. tostring(src5) .. ")")
+		local r6, src6, e6 = SR16.resolve("DRUID:FERAL")
+		gdb16.hudRoleOverride = { ["DRUID:FERAL"] = "tank" }
+		local r7 = SR16.resolve("DRUID:FERAL")
+		gdb16.hudRoleOverride = {}
+		ok(r6 == "melee" and src6 == "declared" and r7 == "tank" and e6 ~= nil,
+			"16.3f: DRUID:FERAL 默认 melee + 玩家可覆盖为 tank(实际 " .. tostring(r6)
+			.. "→" .. tostring(r7) .. ")")
+		-- 静态扫描: 声明表不得自行判定猫/熊(禁止 GetShapeshiftForm / 角色 API 推断)
+		local srBody16 = readRepo("Data/SpecRole.lua") or ""
+		local autoDetect16 = {}
+		for _, tok in ipairs({ "GetShapeshiftForm", "UnitGroupRolesAssigned", "GetSpecialization",
+			"UnitPowerType", "GetPrimaryTalentTree" }) do
+			if srBody16:find(tok, 1, true) then autoDetect16[#autoDetect16 + 1] = tok end
+		end
+		ok(#autoDetect16 == 0, "16.3g: SpecRole 不做自动职责判定(静态扫描命中 "
+			.. #autoDetect16 .. (#autoDetect16 > 0 and (": " .. table.concat(autoDetect16, ",")) or "") .. ")")
+
+		-- 16.4 四套模板槽位两两不同 + role=nil → generic
+		local T16 = {}
+		for _, role in ipairs(ROLE_ORDER16) do T16[role] = HL16.template(role) end
+		local shapeBad16 = {}
+		for _, role in ipairs(ROLE_ORDER16) do
+			local t = T16[role]
+			if type(t) ~= "table" or type(t.slots) ~= "table" or #t.slots == 0 or t.id ~= role then
+				shapeBad16[#shapeBad16 + 1] = role
+			end
+		end
+		ok(#shapeBad16 == 0, "16.4: 四套模板都能返回带槽位的表且 id 与职责同名"
+			.. (#shapeBad16 > 0 and ("(异常 " .. table.concat(shapeBad16, ",") .. ")") or ""))
+		local function slotSet16(t)
+			local s, order = {}, {}
+			if type(t) == "table" and type(t.slots) == "table" then
+				for i = 1, #t.slots do
+					local k = t.slots[i].key
+					if not s[k] then s[k] = true order[#order + 1] = k end
+				end
+			end
+			return s, order
+		end
+		local function sameSet16(a, b)
+			for k in pairs(a) do if not b[k] then return false end end
+			for k in pairs(b) do if not a[k] then return false end end
+			return true
+		end
+		local diffBad16 = {}
+		for i = 1, #ROLE_ORDER16 do
+			for j = i + 1, #ROLE_ORDER16 do
+				local sa = slotSet16(T16[ROLE_ORDER16[i]])
+				local sb = slotSet16(T16[ROLE_ORDER16[j]])
+				if sameSet16(sa, sb) then
+					diffBad16[#diffBad16 + 1] = ROLE_ORDER16[i] .. "=" .. ROLE_ORDER16[j]
+				end
+			end
+		end
+		ok(#diffBad16 == 0, "16.4b: 四套模板槽位集合两两不同(防『只换图标』; 相同对: "
+			.. (#diffBad16 > 0 and table.concat(diffBad16, ",") or "无") .. ")")
+		local gen16, genErr16 = HL16.template(nil)
+		local genU16 = HL16.template("dps")
+		local genOk16 = type(gen16) == "table" and gen16.id == "generic" and type(gen16.slots) == "table"
+		ok(genOk16 and type(genU16) == "table" and genU16.id == "generic",
+			"16.4c: role=nil / 未知职责 → generic 且不报错(id=" .. tostring(gen16 and gen16.id) .. ")")
+		local function hasSlotKey16(t, key)
+			local _, order = slotSet16(t)
+			for _, k in ipairs(order) do if k == key then return true end end
+			return false
+		end
+		local healerOk16 = hasSlotKey16(T16.healer, "core") and hasSlotKey16(T16.healer, "party")
+			and hasSlotKey16(T16.healer, "resource")
+		local tankOk16 = hasSlotKey16(T16.tank, "self") and hasSlotKey16(T16.tank, "target")
+			and hasSlotKey16(T16.tank, "defensive")
+		local rangedOk16 = hasSlotKey16(T16.ranged, "targetRow") and hasSlotKey16(T16.ranged, "secondary")
+		--[melee: resource 与 core 同组(不各自独立成列), secondary 上限 1]
+		local meleeResGroup16, meleeSec16 = nil, nil
+		for i = 1, #(T16.melee.slots or {}) do
+			local s = T16.melee.slots[i]
+			if s.key == "resource" then meleeResGroup16 = s.group end
+		end
+		meleeSec16 = T16.melee.secondaryMax
+		ok(healerOk16 and tankOk16 and rangedOk16,
+			"16.4d: 治疗含 party / 坦克含 self+target+defensive / 远程含 secondary+targetRow")
+		ok(meleeResGroup16 == "core" and meleeSec16 == 1
+			and T16.ranged.secondaryMax == 2 and T16.healer.secondaryMax == 0,
+			"16.4e: melee 的 resource 与 core 同组且 secondary 上限 1(实际 group="
+			.. tostring(meleeResGroup16) .. ", max=" .. tostring(meleeSec16) .. ")")
+
+		-- 16.5 classic 与 P0 **公式**逐项一致: 参照物是 HudLayout.p0Template()(复刻 layoutResBars 的
+		-- 三槽尺寸/锚点公式) + 当前 classic 活 frame 的实测值; 不是 P0(339fcfc) 代码的运行产物,
+		-- 真正的 P0 基线对拍靠 gates.sh 第 5/6 组的逐拍 diff(见 P1-REPORT §6)
+		--[参照值取 P0 活 frame(不是自证): 面板尺寸 + 三槽实际宽高]
+		local band16 = ui16.hudBand
+		local liveSlots16 = band16 and band16.slots or nil
+		local p0Ref16 = nil
+		local function snapshotP0_16()
+			local panel16 = _G.HuaGuDuoPanel
+			if not (panel16 and liveSlots16) then return nil end
+			local ref = { panel = { w = panel16:GetWidth(), h = panel16:GetHeight() }, slots = {} }
+			for i = 1, 3 do
+				local f = liveSlots16[i]
+				ref.slots[i] = {
+					w = f and f:GetWidth() or nil,
+					h = f and f:GetHeight() or nil,
+				}
+			end
+			return ref
+		end
+		local oldLayout16 = gdb16.hudRoleLayout
+		gdb16.hudRoleLayout = "classic"
+		ui16.layoutHud()
+		p0Ref16 = snapshotP0_16()
+		local framesBefore16 = HM16.stats.frames
+		local d0_16 = HL16.apply("classic")
+		local framesAfter16 = HM16.stats.frames
+		ok(type(d0_16) == "table" and d0_16.mode == "classic" and type(d0_16.slots) == "table"
+			and #d0_16.slots == 3,
+			"16.5: classic 模式输出 P0 三槽描述符(mode=" .. tostring(d0_16 and d0_16.mode)
+			.. ", 槽数=" .. tostring(d0_16 and d0_16.slots and #d0_16.slots) .. ")")
+		local dKeys16 = { "left", "center", "right" }
+		local keyBad16 = {}
+		for i = 1, 3 do
+			if not (d0_16 and d0_16.slots and d0_16.slots[i] and d0_16.slots[i].key == dKeys16[i]) then
+				keyBad16[#keyBad16 + 1] = i .. ":" .. tostring(d0_16 and d0_16.slots and d0_16.slots[i]
+					and d0_16.slots[i].key)
+			end
+		end
+		ok(#keyBad16 == 0, "16.5b: classic 槽位顺序固定 left/center/right(异常 "
+			.. (#keyBad16 > 0 and table.concat(keyBad16, ",") or "无") .. ")")
+		-- 与 P0 活 frame 逐项比对(面板尺寸 + 三槽宽高)
+		local function sameAsP0_16(desc, ref)
+			if type(desc) ~= "table" or desc.mode ~= "classic" then return false, "非 classic 描述符" end
+			if type(desc.slots) ~= "table" or #desc.slots ~= 3 then return false, "槽数不为 3" end
+			if type(ref) ~= "table" then return false, "无 P0 参照" end
+			local function eq(a, b)
+				a, b = tonumber(a), tonumber(b)
+				if a == nil or b == nil then return false end
+				return math.abs(a - b) < 0.01
+			end
+			if not (desc.panel and eq(desc.panel.w, ref.panel.w) and eq(desc.panel.h, ref.panel.h)) then
+				return false, string.format("面板 %sx%s ≠ P0 %sx%s",
+					tostring(desc.panel and desc.panel.w), tostring(desc.panel and desc.panel.h),
+					tostring(ref.panel.w), tostring(ref.panel.h))
+			end
+			for i = 1, 3 do
+				if not (eq(desc.slots[i].w, ref.slots[i].w) and eq(desc.slots[i].h, ref.slots[i].h)) then
+					return false, string.format("第%d槽 %sx%s ≠ P0 %sx%s", i,
+						tostring(desc.slots[i].w), tostring(desc.slots[i].h),
+						tostring(ref.slots[i].w), tostring(ref.slots[i].h))
+				end
+			end
+			-- 锚点口径: 中心锚面板中心, 两侧以中心槽左右边为基准各留 gap(与 P0 layoutResBars 同构)
+			local want = {
+				{ anchor = "RIGHT", to = "mid.LEFT", sign = -1 },
+				{ anchor = "CENTER", to = "panel.CENTER", sign = 0 },
+				{ anchor = "LEFT", to = "mid.RIGHT", sign = 1 },
+			}
+			for i = 1, 3 do
+				local s = desc.slots[i]
+				local w = want[i]
+				if s.anchor ~= w.anchor or s.to ~= w.to then
+					return false, string.format("第%d槽锚点 %s/%s ≠ %s/%s", i,
+						tostring(s.anchor), tostring(s.to), w.anchor, w.to)
+				end
+				local gap = tonumber(desc.gap) or 0
+				local off = tonumber(s.offset) or 0
+				if w.sign == 0 then
+					if math.abs(off) > 0.01 then return false, "中心槽偏移不为 0" end
+				elseif math.abs(off - w.sign * gap) > 0.01 then
+					return false, string.format("第%d槽偏移 %s ≠ %s", i, tostring(off), tostring(w.sign * gap))
+				end
+			end
+			return true
+		end
+		local same16, why16 = sameAsP0_16(d0_16, p0Ref16)
+		ok(same16, "16.5c: classic 布局与 P0 三槽公式一致(参照 p0Template, 并与活 frame 交叉; 非 P0 产物对拍)"
+			.. (same16 and "" or ("; " .. tostring(why16))))
+		-- 负向对照: 同一比较器喂 healer 模板必须判不一致(否则 16.5c 恒真)
+		local neg16, negWhy16 = sameAsP0_16(T16.healer, p0Ref16)
+		ok(neg16 == false, "16.5c 负向对照: healer 模板不得通过 classic 一致性比较(判定: "
+			.. tostring(neg16) .. "; " .. tostring(negWhy16) .. ")")
+		ok(framesAfter16 == framesBefore16,
+			"16.5d: classic 不新建 Frame(前 " .. framesBefore16 .. " / 后 " .. framesAfter16 .. ")")
+		local pstat0_16 = HL16.partyStats and HL16.partyStats() or {}
+		ok(pstat0_16.registered ~= true and HL16.partyOn and HL16.partyOn() == false,
+			"16.5e: classic 不注册 UNIT_HEALTH、不启用队伍列")
+		local d1_16 = HL16.apply("classic")
+		local function canon16(d)
+			if type(d) ~= "table" or type(d.slots) ~= "table" then return "<nil>" end
+			local parts = { tostring(d.mode), tostring(d.panel and d.panel.w), tostring(d.panel and d.panel.h) }
+			for i = 1, #d.slots do
+				local s = d.slots[i]
+				parts[#parts + 1] = table.concat({ tostring(s.key), tostring(s.anchor), tostring(s.to),
+					tostring(s.w), tostring(s.h), tostring(s.offset) }, ":")
+			end
+			return table.concat(parts, "|")
+		end
+		ok(canon16(d0_16) == canon16(d1_16), "16.5f: classic 反复应用结果幂等(尺寸漂移会翻红)")
+
+		-- 16.6 注册表三处一致: SETTINGS.keys / applyDefaults / 导出与恢复键集
+		local keyE16 = nil
+		for _, e in ipairs(ui16.SETTINGS.keys) do
+			if e.key == "hudRoleLayout" then keyE16 = e end
+		end
+		ok(keyE16 ~= nil and keyE16.kind == "enum" and keyE16.def == "classic"
+			and keyE16.group == "setting" and keyE16.spage == 3,
+			"16.6: hudRoleLayout 已登记(enum/默认 classic/group=setting/spage=3; 实际 "
+			.. tostring(keyE16 and keyE16.def) .. "/" .. tostring(keyE16 and keyE16.group)
+			.. "/" .. tostring(keyE16 and keyE16.spage) .. ")")
+		local enumOk16 = false
+		if keyE16 and type(keyE16.enum) == "table" then
+			local seen16 = {}
+			for _, v in ipairs(keyE16.enum) do seen16[v] = true end
+			enumOk16 = seen16.classic == true and seen16.auto == true and #keyE16.enum == 2
+		end
+		ok(enumOk16, "16.6b: hudRoleLayout 枚举恰为 classic/auto(默认 classic 即 P0 行为)")
+		local ovE16 = nil
+		for _, e in ipairs(ui16.SETTINGS.keys) do
+			if e.key == "hudRoleOverride" then ovE16 = e end
+		end
+		ok(ovE16 ~= nil and ovE16.kind == "map" and ovE16.group == "spec"
+			and ovE16.export ~= true and ovE16.reset ~= true,
+			"16.6c: hudRoleOverride 属按专精表(map/spec, 不进设置串、不参与恢复默认)")
+		local fresh16 = {}
+		ui16.applyDefaults(fresh16)
+		ok(fresh16.hudRoleLayout == "classic" and type(fresh16.hudRoleOverride) == "table",
+			"16.6d: applyDefaults 补齐默认值(hudRoleLayout=" .. tostring(fresh16.hudRoleLayout)
+			.. ", hudRoleOverride=" .. type(fresh16.hudRoleOverride) .. ")")
+		local exp16, rst16, expHasOv16 = {}, {}, false
+		for _, e in ipairs(ui16.SETTINGS.keys) do
+			if e.export then
+				exp16[e.key] = true
+				if e.key == "hudRoleOverride" then expHasOv16 = true end
+			end
+			if e.reset then rst16[e.key] = true end
+		end
+		ok(exp16.hudRoleLayout == true and expHasOv16 == false,
+			"16.6e: 导出键集含 hudRoleLayout 且不含 hudRoleOverride(实际 "
+			.. tostring(exp16.hudRoleLayout) .. "/" .. tostring(expHasOv16) .. ")")
+		ok(rst16.hudRoleLayout == true and rst16.hudRoleOverride ~= true,
+			"16.6f: 恢复默认键集含 hudRoleLayout 且不含 hudRoleOverride")
+		local expStr16 = ui16.settingsExportString and ui16.settingsExportString() or ""
+		ok(expStr16:find("hudRoleLayout=classic", 1, true) ~= nil
+			and expStr16:find("hudRoleOverride", 1, true) == nil,
+			"16.6g: 设置串含 hudRoleLayout=classic、不含 hudRoleOverride")
+
+		-- 16.7 新文件与 TOC: 5 TOC 各登记一次; 新文件不含客户端探测标识
+		local tocNames16 = { "HuaGuDuo.toc", "HuaGuDuo_Vanilla.toc", "HuaGuDuo_TBC.toc",
+			"HuaGuDuo_Wrath.toc", "HuaGuDuo_Mists.toc" }
+		local tocMiss16, tocDup16 = {}, {}
+		for _, tn in ipairs(tocNames16) do
+			local body = readRepo(tn) or ""
+			for _, line in ipairs({ "Data\\SpecRole.lua", "UI\\HudLayout.lua" }) do
+				local n = 0
+				for l in body:gmatch("[^\r\n]+") do
+					if l:gsub("%s+$", "") == line then n = n + 1 end
+				end
+				if n == 0 then tocMiss16[#tocMiss16 + 1] = tn .. ":" .. line end
+				if n > 1 then tocDup16[#tocDup16 + 1] = tn .. ":" .. line .. "x" .. n end
+			end
+		end
+		ok(#tocMiss16 == 0 and #tocDup16 == 0,
+			"16.7: 5 个 TOC 各登记 Data\\SpecRole.lua 与 UI\\HudLayout.lua 恰好一次(缺失 "
+			.. #tocMiss16 .. " / 重复 " .. #tocDup16 .. ")")
+		local discBad16 = {}
+		for _, rel in ipairs({ "Data/SpecRole.lua", "UI/HudLayout.lua" }) do
+			local body = readRepo(rel) or ""
+			for _, tok in ipairs({ "C_", "GetBuildInfo", "WOW_PROJECT_ID" }) do
+				if body:find(tok, 1, true) then discBad16[#discBad16 + 1] = rel .. ":" .. tok end
+			end
+		end
+		ok(#discBad16 == 0, "16.7b: 两个新文件不含 C_*/GetBuildInfo/WOW_PROJECT_ID"
+			.. (#discBad16 > 0 and ("(命中 " .. table.concat(discBad16, ",") .. ")") or ""))
+
+		-- 16.8 治疗队伍列: 仅"队伍/团队 + HUD 可见 + auto + healer"注册 UNIT_HEALTH,
+		--      0.2s 合并, 单元格只 Ensure 一次(性能热点按简报口径)
+		local realTime16 = GetTime
+		local now16 = 6000
+		GetTime = function() return now16 end
+		local prevDensity16, prevHide16 = gdb16.hudDensity, gdb16.hideHud
+		gdb16.enabled, gdb16.showIcon, gdb16.hideHud = true, true, false
+		gdb16.hudDensity = "assist"
+		_G.InCombatLockdown = function() return true end
+		_G.UnitExists = function(u) return u == "player" or u == "target" end
+		_G.UnitCanAttack = function() return true end
+		_G.UnitIsDead = function() return false end
+		_G.GetNumGroupMembers = function() return 5 end
+		_G.UnitHealth = function(u) return (u == "player") and 9000 or 5000 end
+		_G.UnitHealthMax = function() return 10000 end
+		gdb16.hudRoleOverride = { [specKey16] = "healer" }
+		gdb16.hudRoleLayout = "auto"
+		HD16.reset(); HD16.sampleNow()
+		HL16.apply("auto")
+		HM16.refresh(true)
+		local st16 = HL16.state and HL16.state() or {}
+		local pst16 = HL16.partyStats and HL16.partyStats() or {}
+		ok(st16.role == "healer" and st16.source == "override",
+			"16.8: auto 模式按覆盖解析出 healer(实际 " .. tostring(st16.role)
+			.. "/" .. tostring(st16.source) .. ")")
+		ok(HL16.partyOn and HL16.partyOn() == true and pst16.registered == true,
+			"16.8b: 小队 5 人 + HUD 可见 → 启用队伍列并注册 UNIT_HEALTH")
+		ok(HM16.modules["hud.party"] ~= nil and HM16.modules["hud.party"].shown == true,
+			"16.8c: 队伍列以 hud.party 模块参与调度(密度/分组限额/隐藏不空转同一套)")
+		ok(pst16.cells == 5, "16.8d: 小队 5 人 → 5 个单元格(实际 " .. tostring(pst16.cells) .. ")")
+		local basePaint16 = pst16.paints or 0
+		now16 = now16 + 0.25
+		fireEvent("UNIT_HEALTH", "player")
+		local afterPaint16 = (HL16.partyStats and HL16.partyStats().paints) or basePaint16
+		ok(afterPaint16 == basePaint16 + 1,
+			"16.8e: 过了 0.2s 窗口后一次事件触发一次重绘(" .. basePaint16 .. "→" .. afterPaint16 .. ")")
+		fireEvent("UNIT_HEALTH", "party1")
+		fireEvent("UNIT_HEALTH", "player")
+		fireEvent("UNIT_HEALTH", "party2")
+		local afterPaint216 = (HL16.partyStats and HL16.partyStats().paints) or afterPaint16
+		ok(afterPaint216 == afterPaint16,
+			"16.8f: 同一 0.2s 窗口内多次事件被合并(不逐事件重绘; " .. afterPaint16
+			.. "→" .. afterPaint216 .. ")")
+		ok((HL16.partyStats().skipped or 0) >= 2,
+			"16.8g: 合并计数可见(skipped=" .. tostring(HL16.partyStats().skipped) .. ")")
+		local cells16 = HL16.partyStats().cells
+		local regions16 = HM16.stats.regions
+		for _ = 1, 5 do HM16.refresh(true) end
+		ok(HL16.partyStats().cells == cells16 and HM16.stats.regions == regions16,
+			"16.8h: 单元格只 Ensure 一次(粘住 " .. cells16 .. " 格; 区域数 "
+			.. regions16 .. "→" .. HM16.stats.regions .. ")")
+		-- 16.9 /hgd hudstats 必须报出当前职责与来源(简报 P1 验收第 6 条: 实机排查口径)
+		do
+			local out19, n19 = {}, 0
+			local realPrint19 = print
+			print = function(...)
+				n19 = n19 + 1
+				local parts = {}
+				for i = 1, select("#", ...) do parts[i] = tostring(select(i, ...)) end
+				out19[n19] = table.concat(parts, " ")
+			end
+			local okH19, errH19 = pcall(slashFn or function() end, "hudstats")
+			print = realPrint19
+			local txt19 = table.concat(out19, "\n")
+			ok(okH19 and txt19:find("职责=healer", 1, true) ~= nil
+				and txt19:find("来源=override", 1, true) ~= nil,
+				"16.9: /hgd hudstats 输出当前职责与来源(期望 职责=healer / 来源=override)"
+				.. (okH19 and "" or ("(" .. tostring(errH19) .. ")")))
+			ok(txt19:find("槽位=core,party,resource", 1, true) ~= nil,
+				"16.9b: hudstats 报出当前模板槽位(core,party,resource)")
+		end
+		-- 单人: 不注册
+		_G.GetNumGroupMembers = function() return 0 end
+		HD16.reset(); HD16.sampleNow()
+		HL16.apply("auto"); HM16.refresh(true)
+		ok(HL16.partyStats().registered == false and HL16.partyOn() == false,
+			"16.8i: 单人(无队伍)时不注册 UNIT_HEALTH、不显示队伍列")
+		-- 团队: 上限分档(团队 10 格)
+		_G.GetNumGroupMembers = function() return 25 end
+		HD16.reset(); HD16.sampleNow()
+		HL16.apply("auto"); HM16.refresh(true)
+		local raidCells16 = (HL16.partyStats and HL16.partyStats().cells) or 0
+		ok(raidCells16 <= 10 and HL16.partyStats().registered == true,
+			"16.8j: 团队按上限分档(25 人 → 实际 " .. raidCells16 .. " 格 ≤10)")
+		-- HUD 隐藏: 注销
+		gdb16.hideHud = true
+		if ui16.applyHudVisibility then ui16.applyHudVisibility() end
+		HM16.refresh(true)
+		ok(HL16.partyStats().registered == false,
+			"16.8k: HUD 隐藏时注销 UNIT_HEALTH(隐藏不空转)")
+		-- 恢复输入条件后切回 classic: 列与事件一并退出
+		gdb16.hideHud = false
+		gdb16.hudRoleLayout = "classic"
+		if ui16.applyHudVisibility then ui16.applyHudVisibility() end
+		HL16.apply("classic"); HM16.refresh(true)
+		ok(HL16.partyOn() == false and HL16.partyStats().registered == false,
+			"16.8l: 切回 classic 立即停用队伍列与事件(配置级回退)")
+
+		-- 收尾复位: 后续若新增小节, 从这里拿到的是默认档
+		gdb16.hudRoleLayout = oldLayout16 or "classic"
+		gdb16.hudRoleOverride = {}
+		gdb16.hudDensity = prevDensity16 or "minimal"
+		gdb16.hideHud = prevHide16 == true
+		_G.GetNumGroupMembers = function() return 0 end
+		_G.InCombatLockdown = function() return false end
+		HL16.apply(gdb16.hudRoleLayout)
+		GetTime = realTime16
+		HM16.refresh(true)
+	end
+end
+
+-- ============================================================
+-- §17 Adaptive HUD P1（补完）：auto 模式由职责模板驱动**实际布局**
+--   §16 只验了模板结构与 classic 一致性 —— 那时 auto 的 3 槽几何仍走 P0 原路径,
+--   等于"四职责布局没有真正生效". 本节按实施计划 §5.2 的验收口径补:
+--   1) 四职责在 auto 下的锚点/尺寸集合两两不同, 且 live frame 真的被摆到位;
+--   2) 切职责后重新布局, 旧职责专属槽位必须清空(无残留), 模块显隐不推动槽位;
+--   3) 未知专精回 generic; 4) classic 恒等(仍与 P0 逐项一致) 且不留 auto 残留;
+--   5) 不新增 OnUpdate、Frame/区域计数不随 refresh 增长。
+-- ============================================================
+do
+	local HL17 = _G.HuaGuDuo and _G.HuaGuDuo.HudLayout
+	local ui17 = _G.HuaGuDuo and _G.HuaGuDuo.UI
+	local HM17 = _G.HuaGuDuo and _G.HuaGuDuo.HudManager
+	local HD17 = _G.HuaGuDuo and _G.HuaGuDuo.HudData
+	local gdb17 = _G.HuaGuDuoDB
+	ok(type(HL17) == "table" and type(HL17.layoutRole) == "function"
+		and type(HL17.roleGeom) == "function" and type(HL17.reapply) == "function",
+		"17.0: HudLayout 已导出 roleGeom/layoutRole/reapply（auto 实际布局入口）")
+	if not (type(HL17) == "table" and type(HL17.layoutRole) == "function"
+		and ui17 and HM17 and HD17 and gdb17) then
+		ok(false, "17.0b: HudLayout/UI/HudManager/HudData 任一缺失, §17 无法执行")
+	else
+		local prevMode17, prevOv17, prevHide17 = gdb17.hudRoleLayout, gdb17.hudRoleOverride, gdb17.hideHud
+		local prevDensity17 = gdb17.hudDensity
+		local specKey17 = (_G.HuaGuDuo.APL and _G.HuaGuDuo.APL.key) or "MAGE:FIRE"
+		gdb17.enabled, gdb17.showIcon, gdb17.hideHud = true, true, false
+		gdb17.hudDensity = "assist"
+		gdb17.hudRoleLayout = "auto"
+		--[2027-01-02 P2: 目标状态行改由 hud.target 模块按 S 状态决定显隐(S0 非战斗不出),
+		-- 而本节断言的是"布局器把目标行摆到位/切职责不残留", 因此固定在 S1(战斗中) 跑]
+		_G.InCombatLockdown = function() return true end
+		_G.UnitAffectingCombat = function() return true end
+		_G.UnitExists = function(u) return u == "player" or u == "target" end
+		_G.UnitCanAttack = function() return true end
+		_G.UnitIsDead = function() return false end
+		_G.UnitName = function(u) return (u == "target") and "训练假人" or "玩家" end
+		_G.UnitHealth = function(u) return (u == "target") and 6200 or 9000 end
+		_G.UnitHealthMax = function() return 10000 end
+		_G.GetNumGroupMembers = function() return 5 end
+
+		local function setRole17(role)
+			if role then
+				gdb17.hudRoleOverride = { [specKey17] = role }
+			else
+				gdb17.hudRoleOverride = {}
+			end
+			HD17.reset(); HD17.sampleNow()
+			HL17.apply("auto")
+			ui17.layoutHud()
+			return HL17.state()
+		end
+		local function el17() return HL17.elements and HL17.elements() or nil end
+		local function fnum17(v) return string.format("%.2f", tonumber(v) or -1) end
+		--[签名 = 面板尺寸 + 核心槽锚点/尺寸 + 侧槽显隐 + 资源/施法/目标行锚点与宽度。
+		-- 只取"布局器真的写下去的值"(state.geom), 再用 live frame 交叉验一次(17.2)]
+		local function sig17()
+			local g = HL17.state().geom
+			if type(g) ~= "table" then return "<none>" end
+			local parts = {
+				"panel:" .. fnum17(g.panelW) .. "x" .. fnum17(g.panelH),
+				"mid:" .. tostring(g.mid.anchor) .. "/" .. tostring(g.mid.ref) .. "/"
+					.. fnum17(g.mid.dx) .. "/" .. fnum17(g.mid.dy) .. "/" .. fnum17(g.mid.w),
+				"res:" .. tostring(g.res.anchor) .. "/" .. tostring(g.res.ref) .. "/" .. fnum17(g.res.w),
+				"cast:" .. tostring(g.cast.anchor) .. "/" .. tostring(g.cast.ref) .. "/" .. fnum17(g.cast.w),
+				"left:" .. tostring(g.slots.left and g.slots.left.show == true),
+				"right:" .. tostring(g.slots.right and g.slots.right.show == true),
+				"target:" .. tostring(g.target.show == true),
+				"party:" .. tostring(g.party.show == true),
+			}
+			return table.concat(parts, "|")
+		end
+		local ROLES17 = { "healer", "tank", "ranged", "melee" }
+		local sigs17 = {}
+		for _, role in ipairs(ROLES17) do
+			local st = setRole17(role)
+			ok(st.role == role and st.source == "override",
+				"17.1: auto 按覆盖解析 " .. role .. "(实际 " .. tostring(st.role) .. "/"
+				.. tostring(st.source) .. ")")
+			sigs17[role] = sig17()
+		end
+		local diffPairs17 = {}
+		for i = 1, #ROLES17 do
+			for j = i + 1, #ROLES17 do
+				if sigs17[ROLES17[i]] == sigs17[ROLES17[j]] then
+					diffPairs17[#diffPairs17 + 1] = ROLES17[i] .. "=" .. ROLES17[j]
+				end
+			end
+		end
+		ok(#diffPairs17 == 0, "17.1b: 四职责 auto 的锚点/尺寸集合两两不同(相同对: "
+			.. (#diffPairs17 > 0 and table.concat(diffPairs17, ",") or "无") .. ")")
+		--[live 交叉验: 布局器写的值必须真的落到 frame 上(尺寸/显隐), 否则签名只是自说自话]
+		local liveBad17 = {}
+		for _, role in ipairs(ROLES17) do
+			setRole17(role)
+			local e = el17()
+			local g = HL17.state().geom
+			if not (e and e.panel and g) then
+				liveBad17[#liveBad17 + 1] = role .. ":缺元素"
+			else
+				local mid = e.slots[e.mid or 2]
+				if math.abs((mid:GetWidth() or -1) - g.mid.w) > 0.01
+					or math.abs((mid:GetHeight() or -1) - g.mid.h) > 0.01 then
+					liveBad17[#liveBad17 + 1] = role .. ":核心槽尺寸未落"
+				end
+				if math.abs((e.panel:GetWidth() or -1) - g.panelW) > 0.01
+					or math.abs((e.panel:GetHeight() or -1) - g.panelH) > 0.01 then
+					liveBad17[#liveBad17 + 1] = role .. ":面板尺寸未落"
+				end
+				if e.slots[1] and e.slots[1]:IsShown() ~= (g.slots.left and g.slots.left.show == true) then
+					liveBad17[#liveBad17 + 1] = role .. ":左槽显隐未落"
+				end
+				if e.slots[3] and e.slots[3]:IsShown() ~= (g.slots.right and g.slots.right.show == true) then
+					liveBad17[#liveBad17 + 1] = role .. ":右槽显隐未落"
+				end
+				local tr = HL17.targetRow and HL17.targetRow()
+				if tr and tr:IsShown() ~= (g.target.show == true) then
+					liveBad17[#liveBad17 + 1] = role .. ":目标行显隐未落"
+				end
+			end
+		end
+		ok(#liveBad17 == 0, "17.2: 布局器写下的尺寸/显隐真的落到 live frame(异常 "
+			.. (#liveBad17 > 0 and table.concat(liveBad17, ";") or "无") .. ")")
+
+		-- 17.3 切职责重新布局 + 旧职责专属槽位清空(不残留)
+		local e17 = el17()
+		local function residue(state)  -- 返回"当前还残留着上一个职责元素"的列表
+			local bad = {}
+			local g = HL17.state().geom
+			if not g or not e17 then return { "缺几何" } end
+			if g.party.show ~= true and HL17.partyOn() then bad[#bad + 1] = "队伍列仍启用" end
+			local tr = HL17.targetRow and HL17.targetRow()
+			if g.target.show ~= true and tr and tr:IsShown() then bad[#bad + 1] = "目标行仍显示" end
+			if g.slots.left and g.slots.left.show ~= true and e17.slots[1] and e17.slots[1]:IsShown() then
+				bad[#bad + 1] = "左槽仍显示"
+			end
+			if g.slots.right and g.slots.right.show ~= true and e17.slots[3] and e17.slots[3]:IsShown() then
+				bad[#bad + 1] = "右槽仍显示"
+			end
+			if state then bad[#bad + 1] = "state=" .. tostring(state.role) end
+			return bad
+		end
+		setRole17("healer")
+		local healerParty17 = HL17.partyOn()
+		setRole17("melee")
+		local badAfterMelee = residue()
+		ok(HL17.partyOn() == false and #badAfterMelee == 0,
+			"17.3: 治疗 → 近战: 队伍列退出、目标行隐藏、左槽隐藏(残留: "
+			.. (#badAfterMelee > 0 and table.concat(badAfterMelee, ",") or "无") .. ")")
+		setRole17("tank")
+		local badAfterTank = residue()
+		local trTank = HL17.targetRow and HL17.targetRow()
+		ok(#badAfterTank == 0 and trTank ~= nil and trTank:IsShown() == true,
+			"17.3b: 近战 → 坦克: 目标行显示、侧槽全隐藏(残留: "
+			.. (#badAfterTank > 0 and table.concat(badAfterTank, ",") or "无") .. ")")
+		setRole17("ranged")
+		local badAfterRanged = residue()
+		ok(#badAfterRanged == 0 and e17.slots[1]:IsShown() == true and e17.slots[3]:IsShown() == true,
+			"17.3c: 坦克 → 远程: 两个次级槽恢复显示且无残留(残留: "
+			.. (#badAfterRanged > 0 and table.concat(badAfterRanged, ",") or "无") .. ")")
+		ok(healerParty17 == true, "17.3d: 治疗状态确实启用过队伍列(否则 17.3 是空断言)")
+
+		-- 17.4 未知专精 → generic(不报错, 不残留职责专属区)
+		local savedKey17 = _G.HuaGuDuo.APL and _G.HuaGuDuo.APL.key
+		if _G.HuaGuDuo.APL then _G.HuaGuDuo.APL.key = "PRIEST:VOID" end
+		gdb17.hudRoleOverride = {}
+		HD17.reset(); HD17.sampleNow()
+		local okG17, errG17 = pcall(function()
+			HL17.apply("auto")
+			ui17.layoutHud()
+		end)
+		local gGen17 = HL17.state().geom
+		ok(okG17 and HL17.state().role == nil and gGen17 and gGen17.role == "generic"
+			and gGen17.party.show == false and gGen17.target.show == false
+			and gGen17.slots.left.show == false and gGen17.slots.right.show == false,
+			"17.4: 未知专精键 → generic 且不报错、无队伍列/目标行/次级槽"
+			.. (okG17 and "" or ("(" .. tostring(errG17) .. ")")))
+		if _G.HuaGuDuo.APL then _G.HuaGuDuo.APL.key = savedKey17 end
+
+		-- 17.5 classic 恒等: 切回 classic 后几何回到 P0, 且不留 auto 残留
+		setRole17("tank")   -- 先在 auto 下摆一套"有目标行"的布局
+		gdb17.hudRoleLayout = "classic"
+		HL17.apply("classic")
+		ui17.layoutHud()
+		local e5 = el17()
+		local panel5 = _G.HuaGuDuoPanel
+		local p0 = HL17.p0Template()
+		local tr5 = HL17.targetRow and HL17.targetRow()
+		ok(HL17.state().mode == "classic" and HL17.state().geom == nil,
+			"17.5: 切回 classic 后 state 回到 classic 且不保留角色几何")
+		ok(e5 and e5.slots[1]:IsShown() and e5.slots[3]:IsShown()
+			and not (tr5 and tr5:IsShown()) and HL17.partyOn() == false,
+			"17.5b: classic 恢复三槽显示、隐藏目标行、队伍列退出(无 auto 残留)")
+		ok(panel5 and math.abs(panel5:GetWidth() - p0.panel.w) < 0.01
+			and math.abs(panel5:GetHeight() - p0.panel.h) < 0.01
+			and math.abs(e5.slots[2]:GetWidth() - p0.slots[2].w) < 0.01
+			and math.abs(e5.slots[1]:GetWidth() - p0.slots[1].w) < 0.01,
+			"17.5c: classic 面板与三槽尺寸回到 P0")
+		gdb17.hudRoleLayout = "auto"
+
+		-- 17.6 稳定槽位: 模块显隐(临时提示/辅助信息)不推动槽位
+		setRole17("ranged")
+		local function slotSnap17()
+			local e = el17()
+			local out = {}
+			for i = 1, #e.slots do
+				out[i] = string.format("%s:%sx%s", tostring(e.slots[i]:IsShown()),
+					fnum17(e.slots[i]:GetWidth()), fnum17(e.slots[i]:GetHeight()))
+			end
+			return table.concat(out, ",")
+		end
+		local before17 = slotSnap17()
+		HM17.push("t17", "临时提示", 3, 3)
+		HM17.refresh(true)
+		HM17.layout()
+		local after17 = slotSnap17()
+		ok(before17 == after17, "17.6: 模块显隐/临时提示不推动槽位(前 " .. before17
+			.. " / 后 " .. after17 .. ")")
+
+		-- 17.7 Frame/区域计数不随 refresh 增长(auto + 目标行 + 队伍列都已创建过)
+		local frames17, regions17 = HM17.stats.frames, HM17.stats.regions
+		for _ = 1, 10 do HM17.refresh(true) end
+		ok(HM17.stats.frames == frames17 and HM17.stats.regions == regions17,
+			"17.7: 连续 10 次 refresh 后 Frame/区域计数不变(" .. frames17 .. "/" .. regions17
+			.. " → " .. HM17.stats.frames .. "/" .. HM17.stats.regions .. ")")
+
+		-- 17.8 不新增 OnUpdate(逐帧回调会毁掉隐藏不空转的口径)
+		local body17 = readRepo("UI/HudLayout.lua") or ""
+		ok(body17:find('SetScript("OnUpdate"', 1, true) == nil
+			and body17:find("SetScript('OnUpdate'", 1, true) == nil,
+			"17.8: HudLayout 未新增任何 OnUpdate 回调")
+
+		-- 17.9 切专精即时重算：模拟 SPELLS_CHANGED（不新增 OnUpdate，只监听既有事件）
+		setRole17("ranged")
+		local watcher19 = HL17.specWatcher and HL17.specWatcher()
+		ok(watcher19 ~= nil and watcher19:IsEventRegistered("SPELLS_CHANGED") == true,
+			"17.9: auto 下注册了 SPELLS_CHANGED（切专精即时重算的触发口）")
+		local ev19 = watcher19 and watcher19._scripts and watcher19._scripts["OnEvent"]
+		ok(type(ev19) == "function", "17.9a: 监听帧带 OnEvent 处理器")
+		local APL19 = _G.HuaGuDuo.APL
+		local savedKey19 = APL19 and APL19.key
+		if type(ev19) == "function" and APL19 then
+			local sigBefore19 = sig17()
+			APL19.key = "PRIEST:DISCIPLINE"          -- 模拟切到治疗专精
+			ev19(watcher19, "SPELLS_CHANGED")
+			local st19 = HL17.state()
+			local sigAfter19 = sig17()
+			ok(st19.role == "healer" and st19.key == "PRIEST:DISCIPLINE" and sigAfter19 ~= sigBefore19,
+				"17.9b: SPELLS_CHANGED 一拍后 role 与几何切到新专精("
+				.. tostring(st19.role) .. "/" .. tostring(st19.key) .. ")")
+			ok(HL17.partyOn() == true, "17.9c: 切到治疗专精后队伍列随布局启用")
+			ok(HL17.handleSpecChanged() == false,
+				"17.9d: 同一专精键重复触发不重排（防抖，不会把布局来回抖）")
+			-- classic 下同事件不得改变布局
+			gdb17.hudRoleLayout = "classic"
+			HL17.apply("classic")
+			ui17.layoutHud()
+			APL19.key = "WARRIOR:PROTECTION"
+			ev19(watcher19, "SPELLS_CHANGED")
+			ok(HL17.state().mode == "classic" and HL17.state().role == nil,
+				"17.9e: classic 下 SPELLS_CHANGED 不改职责、不改布局")
+			APL19.key = savedKey19
+			gdb17.hudRoleLayout = "auto"
+		else
+			--[2027-01-02 P2-fix: 监听帧/Handler 缺失不再"跳过" —— 跳过等于把"切专精即时重算"
+			-- 这条能力悄悄判成通过; 现在缺失就是失败, 让门禁如实变红]
+			ok(false, "17.9b: 监听帧 OnEvent 缺失, 无法验证切专精重算(判失败)")
+			ok(false, "17.9c: 监听帧 OnEvent 缺失, 无法验证队伍列随布局启用(判失败)")
+			ok(false, "17.9d: 监听帧 OnEvent 缺失, 无法验证同键重复触发不重排(判失败)")
+			ok(false, "17.9e: 监听帧 OnEvent 缺失, 无法验证 classic 下不改职责(判失败)")
+		end
+
+		-- 收尾复位(默认仍为 classic)
+		gdb17.hudRoleLayout = prevMode17 or "classic"
+		gdb17.hudRoleOverride = prevOv17 or {}
+		gdb17.hudDensity = prevDensity17 or "minimal"
+		gdb17.hideHud = prevHide17 == true
+		_G.GetNumGroupMembers = function() return 0 end
+		--[本节把战斗态固定成 true, 收尾还原(后续小节默认按非战斗档起步)]
+		_G.InCombatLockdown = function() return false end
+		_G.UnitAffectingCombat = function() return false end
+		if ui17.applyHudVisibility then ui17.applyHudVisibility() end
+		HL17.apply(gdb17.hudRoleLayout)
+		ui17.layoutHud()
+		HM17.refresh(true)
+	end
+end
+
+-- ============================================================
+-- §18 Adaptive HUD P2：动态状态 S0–S4（实施计划 §5.3）
+--   口径: 只读 HudData.state/stateRef、HudManager.stateOf/active、HudPanels 的行文本;
+--   每个状态都用"构造场景 → 断言活跃模块集合"验证, 并带负向可翻红的点:
+--     ① S3 只突出触发模块(把 S3 放开成全部模块 → 18.4 必须翻红);
+--     ② S4 不显示陈旧值(能力缺失时保留上一次文本 → 18.5b/18.14 必须翻红)。
+--   另覆盖: 换目标/脱战后动态量归零、无新增常驻 OnUpdate、单模块异常只计数、
+--           trackedAuras 未声明不显示(且每条声明都能在 Data/BurstPolicy.lua 找到依据)。
+-- ============================================================
+do
+	local HD18 = _G.HuaGuDuo and _G.HuaGuDuo.HudData
+	local HM18 = _G.HuaGuDuo and _G.HuaGuDuo.HudManager
+	local HP18 = _G.HuaGuDuo and _G.HuaGuDuo.HudPanels
+	local SR18 = _G.HuaGuDuo and _G.HuaGuDuo.SpecRole
+	local HL18 = _G.HuaGuDuo and _G.HuaGuDuo.HudLayout
+	local ui18 = _G.HuaGuDuo and _G.HuaGuDuo.UI
+	local gdb18 = _G.HuaGuDuoDB
+	ok(type(HP18) == "table" and type(HP18.targetRow) == "function"
+		and type(HP18.targetText) == "function" and type(HP18.auraText) == "function",
+		"18.0: UI/HudPanels.lua 已加载并导出目标状态行/追踪光环行")
+	ok(type(HD18) == "table" and type(HD18.state) == "function" and type(HD18.stateRef) == "table"
+		and type(HM18) == "table" and type(HM18.stateOf) == "function",
+		"18.0b: HudData 导出 state/stateRef, HudManager 导出 stateOf(状态机可断言)")
+	if not (type(HP18) == "table" and type(HP18.targetRow) == "function"
+		and type(HD18) == "table" and type(HD18.state) == "function"
+		and type(HM18) == "table" and type(HM18.stateOf) == "function"
+		and type(SR18) == "table" and ui18 and gdb18) then
+		ok(false, "18.0c: HudPanels/HudData/HudManager/SpecRole/UI 任一缺失, §18 无法执行")
+	else
+		local E18 = _G.HuaGuDuo.Engine
+		local realGetTime18 = GetTime
+		local prev18 = {
+			role = gdb18.hudRoleLayout, ov = gdb18.hudRoleOverride, den = gdb18.hudDensity,
+			auto = gdb18.hudAutoAdapt, hide = gdb18.hideHud, key = _G.HuaGuDuo.APL and _G.HuaGuDuo.APL.key,
+			group = _G.GetNumGroupMembers,
+		}
+		local real18 = {
+			aoe = E18.getAOECount, hp = E18.targetHpPct,
+			ict = _G.InCombatLockdown, uac = _G.UnitAffectingCombat,
+			exists = _G.UnitExists, canAttack = _G.UnitCanAttack, dead = _G.UnitIsDead,
+			hpU = _G.UnitHealth, hpM = _G.UnitHealthMax, powU = _G.UnitPower, powM = _G.UnitPowerMax,
+			name = _G.UnitName, conn = _G.UnitIsConnected, buff = _G.HGD_getBuff,
+			caps = HD18.capabilities,
+		}
+		gdb18.enabled, gdb18.showIcon, gdb18.hideHud = true, true, false
+		gdb18.hudDensity, gdb18.hudAutoAdapt = "standard", true
+		gdb18.hudRoleLayout = "classic"
+		gdb18.hudRoleOverride = {}
+
+		--[§15/§17 注册的临时测试模块会一直占着限额与活跃集合, 这里临时关掉(收尾恢复),
+		-- 否则"活跃模块集合"的断言会被别的用例的模块污染]
+		local muted18 = {}
+		for id, m in pairs(HM18.modules) do
+			if id:match("^t1%d%.") then
+				muted18[id] = m.densities
+				m.densities = {}
+			end
+		end
+		--[§17 可能把布局停在 auto(职责模板要目标行); 本节验的是 classic 下的状态机,
+		-- 先把布局复位到 classic, 否则目标行会被"职责布局要这行"的规则放出来]
+		if HL18 and type(HL18.apply) == "function" then
+			HL18.apply("classic")
+			if ui18.layoutHud then ui18.layoutHud() end
+		end
+
+		--[场景构造: 只改桩 + 一次采样, 不直接写 sceneRef(断言的是真实读取链路)]
+		local function build(o)
+			o = o or {}
+			_G.InCombatLockdown = function() return o.combat == true end
+			_G.UnitAffectingCombat = function() return o.combat == true end
+			_G.UnitExists = function(u) return u == "player" or (o.target ~= false and u == "target") end
+			_G.UnitCanAttack = function() return true end
+			_G.UnitIsDead = function(u) return o.dead == true and u == "target" end
+			_G.UnitHealth = function(u) return o.targetHp or 6200 end
+			_G.UnitHealthMax = function() return 10000 end
+			_G.UnitPower = function() return o.power or 5000 end
+			_G.UnitPowerMax = function() return 10000 end
+			_G.UnitName = function(u) return (u == "target") and "训练假人" or "测试者" end
+			_G.UnitIsConnected = function() return true end
+			_G.GetNumGroupMembers = function() return o.group or 0 end
+			E18.getAOECount = function() return o.multi or 1 end
+			E18.targetHpPct = function() return o.selfHp or 80 end
+			_G.HGD_getBuff = o.buff or function() return 0, 0 end
+			if ui18.applyHudVisibility then ui18.applyHudVisibility() end
+			HD18.reset()
+			HD18.sampleNow()
+			HM18.refresh(true)
+			return HD18.stateRef.level
+		end
+		local function isActive(id)
+			for i = 1, #HM18.active do if HM18.active[i] == id then return true end end
+			return false
+		end
+		local function activeList()
+			local t = {}
+			for i = 1, #HM18.active do t[#t + 1] = HM18.active[i] end
+			table.sort(t)
+			return table.concat(t, ",")
+		end
+		local function panelSize()
+			local p = _G.HuaGuDuoPanel
+			if not p then return "-" end
+			return string.format("%.1fx%.1f", p:GetWidth(), p:GetHeight())
+		end
+
+		-- 18.1 S0 非战斗: 隐藏推荐与目标依赖, 保留常驻项
+		local lv0 = build({ combat = false })
+		ok(lv0 == 0 and HD18.stateRef.label == "S0", "18.1: 非战斗 → S0(实际 " .. tostring(lv0) .. "/"
+			.. tostring(HD18.stateRef.label) .. ")")
+		ok(not isActive("hud.band"), "18.1b: S0 隐藏推荐(hud.band 不在活跃集合; 实际 [" .. activeList() .. "])")
+		ok(isActive("hud.cast"), "18.1c: S0 保留常驻项(施法条仍显示)")
+		ok(not isActive("hud.aux") and not isActive("hud.target") and not isActive("hud.party"),
+			"18.1d: S0 目标依赖信息全隐藏(aux/target/party)")
+		ok(HM18.stateOf("hud.band") == "S0" and HM18.stateOf("hud.cast") == nil,
+			"18.1e: stateOf 报出被状态策略挡掉的模块(推荐=S0, 常驻项=nil 表示不受状态限制)")
+
+		-- 18.2 S1 普通战斗: 极简组合(推荐+常驻), 目标态/光环行不冒出来
+		local lv1 = build({ combat = true })
+		ok(lv1 == 1, "18.2: 战斗且无关注触发 → S1(实际 " .. tostring(lv1) .. ")")
+		ok(isActive("hud.band") and isActive("hud.cast"),
+			"18.2b: S1 显示推荐与常驻项(实际 [" .. activeList() .. "])")
+		ok(not isActive("hud.target") and not isActive("hud.aura"),
+			"18.2c: S1 不显示目标状态行/追踪光环行(只在 S2 突出)")
+		local sizeS1 = panelSize()
+
+		-- 18.3 S2 需关注: 只突出影响当前决策的资源/光环/目标态, 不放大整体
+		local lv2 = build({ combat = true, multi = 3 })
+		ok(lv2 == 2 and HD18.stateRef.code == "multi", "18.3: 战斗+多目标 → S2(" .. tostring(lv2)
+			.. "/" .. tostring(HD18.stateRef.code) .. ")")
+		ok(isActive("hud.target"), "18.3b: S2 突出目标状态行(实际 [" .. activeList() .. "])")
+		ok(isActive("hud.band"), "18.3c: S2 不隐藏推荐本体(只突出决策相关信息)")
+		ok(panelSize() == sizeS1, "18.3d: S2 不放大整体(面板尺寸 " .. panelSize() .. " == S1 " .. sizeS1 .. ")")
+
+		-- 18.4 S3 紧急: 只突出触发模块(负向注入点: 放开成全部模块 → 本条翻红)
+		local lv3 = build({ combat = true, selfHp = 20 })
+		ok(lv3 == 3 and HD18.stateRef.code == "hp", "18.4: 战斗+自身低血 → S3(" .. tostring(lv3)
+			.. "/" .. tostring(HD18.stateRef.code) .. ")")
+		ok(activeList() == "hud.temp", "18.4b: S3 只突出触发模块(活跃=[" .. activeList()
+			.. "]; 期望只有 hud.temp)")
+		ok(not isActive("hud.band") and not isActive("hud.cast") and not isActive("hud.target"),
+			"18.4c: S3 推荐/常驻/目标行全部让位(不并列突出)")
+
+		-- 18.5 S4 数据不可用: 隐藏该模块并标记, 不显示 0 值/陈旧值
+		build({ combat = true, multi = 3 })
+		local tr18 = HP18.targetRow()
+		local txt18 = HP18.targetText()
+		ok(tr18 ~= nil and type(txt18) == "string" and txt18:find("训练假人", 1, true) ~= nil,
+			"18.5: S2 下目标状态行有正文(" .. tostring(txt18) .. "; 若无正文则下面的陈旧值断言无意义)")
+		local capsReal = real18.caps()
+		local capsBad = {}
+		for k, v in pairs(capsReal) do capsBad[k] = v end
+		capsBad.UnitHealth, capsBad.UnitHealthMax = false, false
+		HD18.capabilities = function() return capsBad end
+		HM18.refresh(true)
+		local okCond18, why18 = HM18.effectiveCond("hud.target")
+		ok(HM18.stateOf("hud.target") == "S4", "18.5b: caps.UnitHealth=false → 目标行进入 S4(实际 "
+			.. tostring(HM18.stateOf("hud.target")) .. ")")
+		ok(okCond18 == false and why18 == "UnitHealth",
+			"18.5c: 对应模块生效条件=false 且原因=UnitHealth(实际 " .. tostring(okCond18) .. "/"
+			.. tostring(why18) .. ")")
+		ok(not isActive("hud.target"), "18.5d: S4 模块不再进活跃集合(实际 [" .. activeList() .. "])")
+		local stale18 = HP18.targetText()
+		ok(stale18 == nil or stale18 == "", "18.5e: S4 不显示陈旧值(当前文本 " .. tostring(stale18) .. ")")
+		ok(HP18.targetRow() == tr18, "18.5f: S4 只隐藏/清空, 不销毁重建行(Frame 计数不涨)")
+		HD18.capabilities = real18.caps
+		HM18.refresh(true)
+		ok(isActive("hud.target") and HM18.stateOf("hud.target") == nil,
+			"18.5g: 能力恢复后目标行回到正常显示(实际 [" .. activeList() .. "])")
+
+		-- 18.6 换目标/脱战后动态量归零
+		build({ combat = true, buff = function() return 999, 2 end })
+		local k18 = _G.HuaGuDuo.APL and _G.HuaGuDuo.APL.key
+		if k18 ~= "MAGE:FIRE" and _G.HuaGuDuo.APL then _G.HuaGuDuo.APL.key = "MAGE:FIRE" end
+		HD18.sampleNow()
+		ok(HD18.sceneRef.targetHpPct ~= nil and HD18.sceneRef.powerPct ~= nil,
+			"18.6: 战斗中有单位快照读数(目标生命=" .. tostring(HD18.sceneRef.targetHpPct)
+			.. " 自身资源=" .. tostring(HD18.sceneRef.powerPct) .. ")")
+		_G.UnitExists = function(u) return u == "player" end
+		HD18.sampleNow()
+		ok(HD18.sceneRef.targetHpPct == nil and HD18.sceneRef.targetConnected == nil
+			and HD18.sceneRef.multiCount == nil,
+			"18.6b: 换掉/丢掉目标后目标依赖动态量归零(不留上一目标残留)")
+		_G.InCombatLockdown = function() return false end
+		_G.UnitAffectingCombat = function() return false end
+		fireEvent("PLAYER_REGEN_ENABLED")
+		ok(HD18.sceneRef.targetHpPct == nil and HD18.sceneRef.targetConnected == nil
+			and HD18.sceneRef.multi == false and HD18.sceneRef.danger == false,
+			"18.6c: 脱战后战斗瞬时动态量全部归零(目标生命/连接/多目标/危险)")
+
+		-- 18.7 无新增常驻 OnUpdate: 隐藏/脱战时采样帧与合并帧都停
+		ok(HM18.tickerActive() == false, "18.7: S0(脱战)采样帧停止(不空转)")
+		ok(HD18.mergeActive() == false, "18.7b: 无待合并单位事件时合并帧隐藏(不是常驻 OnUpdate)")
+		HP18.fadeTick(1)
+		ok(HP18.fadeActive() == false and HP18.pendingFades() == 0,
+			"18.7c: 淡出走完即隐藏(空闲不留常驻 OnUpdate)")
+		local hpBody18 = readRepo("UI/HudPanels.lua") or ""
+		local upCount18 = 0
+		for _ in hpBody18:gmatch('SetScript%("OnUpdate"') do upCount18 = upCount18 + 1 end
+		ok(hpBody18 ~= "" and upCount18 <= 1,
+			"18.7d: HudPanels 的 OnUpdate 只有淡出帧一个(实际 " .. upCount18 .. "; 且用后自停)")
+		ok(HP18.fadeActive() == false, "18.7e: 淡出帧闲即隐藏(不是逐帧空转的常驻回调)")
+		local hdBody18 = readRepo("Core/HudData.lua") or ""
+		local mergeCalls18 = 0
+		for _ in hdBody18:gmatch('SetScript%("OnUpdate"') do mergeCalls18 = mergeCalls18 + 1 end
+		ok(mergeCalls18 <= 1, "18.7f: HudData 只有一个合并帧 OnUpdate(与 P0 的 debounce 帧复用, 实际 "
+			.. mergeCalls18 .. ")")
+
+		-- 18.8 单模块抛异常: 只计数, 其它模块仍显示
+		local errBefore18 = HM18.stats.errors
+		HM18.register("t18.boom", {
+			priority = 2, densities = { "minimal", "standard", "assist" },
+			Show = function() error("t18 注入异常") end,
+			Hide = function() end,
+		})
+		build({ combat = true })
+		ok(HM18.stats.errors > errBefore18, "18.8: 单模块抛异常只计数(stats.errors "
+			.. errBefore18 .. "→" .. HM18.stats.errors .. ")")
+		ok(isActive("hud.band") and isActive("hud.cast"),
+			"18.8b: 其它模块仍正常显示(实际 [" .. activeList() .. "])")
+		ok(HM18.modules["t18.boom"].shown == false, "18.8c: 抛异常的模块自己被标为未显示(不假装成功)")
+		HM18.modules["t18.boom"].densities = {}
+
+		-- 18.9 trackedAuras 未声明 → 不显示(不猜)
+		local APL18 = _G.HuaGuDuo.APL
+		local savedKey18 = APL18 and APL18.key
+		if APL18 then APL18.key = "WARRIOR:PROTECTION" end
+		ok(SR18.trackedFor("WARRIOR:PROTECTION") == nil,
+			"18.9: 未声明 trackedAuras 的专精返回 nil(不编造)")
+		build({ combat = true, multi = 3, buff = function() return 999, 3 end })
+		ok(HD18.sceneRef.auraHits == nil and HD18.sceneRef.auraTracked == 0,
+			"18.9b: 未声明时不做光环扫描(auraHits=nil≠0, 不把'没扫'当成'没有')")
+		ok(not isActive("hud.aura"), "18.9c: 未声明即不显示追踪光环行(实际 [" .. activeList() .. "])")
+
+		-- 18.10 trackedAuras 有依据: 每条声明都能在 Data/BurstPolicy.lua 的 SELF_PROC 找到同名条目
+		if APL18 then APL18.key = "MAGE:FIRE" end
+		local fireList18 = SR18.trackedFor("MAGE:FIRE")
+		ok(type(fireList18) == "table" and #fireList18 > 0 and type(fireList18[1].name) == "string",
+			"18.10: MAGE:FIRE 声明了关键触发光环("
+			.. (type(fireList18) == "table" and tostring(fireList18[1] and fireList18[1].name) or "nil") .. ")")
+		local bpBody18 = readRepo("Data/BurstPolicy.lua") or ""
+		local procStart18 = bpBody18:find("local SELF_PROC = {", 1, true)
+		local procEnd18 = procStart18 and bpBody18:find("--急速类爆发标签", procStart18, true) or nil
+		local procBlock18 = (procStart18 and procEnd18) and bpBody18:sub(procStart18, procEnd18) or ""
+		local guessBad18 = {}
+		for _, key in ipairs(SR18.keys()) do
+			local list = SR18.trackedFor(key)
+			if list then
+				if procBlock18 == "" or procBlock18:find('["' .. key .. '"]', 1, true) == nil then
+					guessBad18[#guessBad18 + 1] = key .. ":声明表里没有该专精"
+				end
+				for i = 1, #list do
+					local nm = list[i].name
+					if procBlock18 == "" or procBlock18:find('"' .. nm .. '"', 1, true) == nil then
+						guessBad18[#guessBad18 + 1] = key .. "/" .. tostring(nm) .. ":仓库无依据"
+					end
+				end
+			end
+		end
+		ok(#guessBad18 == 0, "18.10b: trackedAuras 每条都有仓库依据(Data/BurstPolicy.lua SELF_PROC); 无依据 "
+			.. (#guessBad18 > 0 and table.concat(guessBad18, "; ") or "0 条"))
+
+		-- 18.11 S2 光环触发: 声明过的光环命中 → 进入 S2 并显示光环行
+		build({ combat = true, buff = function() return 999, 2 end })
+		local lvAura18 = HD18.stateRef.level
+		ok(lvAura18 == 2 and HD18.stateRef.code == "aura",
+			"18.11: 关键光环命中 → S2(" .. tostring(lvAura18) .. "/" .. tostring(HD18.stateRef.code) .. ")")
+		ok(isActive("hud.aura") and (HP18.auraText() or ""):find("法术连击", 1, true) ~= nil,
+			"18.11b: 光环行显示命中内容(" .. tostring(HP18.auraText()) .. ")")
+		build({ combat = true, buff = function() return 0, 0 end })
+		HP18.fadeTick(0.3)   -- 状态切换退出是 0.15s 淡出, 走完后必须清空
+		ok(not isActive("hud.aura") and (HP18.auraText() or "") == "",
+			"18.11c: 光环消失后行淡出并清空, 退出活跃集合(不留旧文本; 当前 "
+			.. tostring(HP18.auraText()) .. ")")
+
+		-- 18.12 稳定槽位: 状态切换不推动信息带槽位/面板尺寸
+		local function slotSig18()
+			local out = { panelSize() }
+			for i = 1, #band.slots do
+				out[#out + 1] = string.format("%sx%s", band.slots[i]:GetWidth(), band.slots[i]:GetHeight())
+			end
+			return table.concat(out, "|")
+		end
+		build({ combat = true })
+		local sigS1 = slotSig18()
+		build({ combat = true, multi = 3 })
+		local sigS2 = slotSig18()
+		build({ combat = true, selfHp = 20 })
+		local sigS3 = slotSig18()
+		build({ combat = false })
+		local sigS0 = slotSig18()
+		ok(sigS1 == sigS2 and sigS2 == sigS3 and sigS3 == sigS0,
+			"18.12: 状态切换不推动槽位(S1=" .. sigS1 .. " S0=" .. sigS0 .. ")")
+
+		-- 18.13 单位事件合并窗口: 0.15s 内多事件只提交一次, 且 HUD 隐藏时注销
+		build({ combat = true })
+		local T18 = 5000
+		GetTime = function() return T18 end
+		ok(HD18.unitEventsOn() == true, "18.13: HUD 可见时单位事件已注册")
+		local ev0, cm0 = HD18.unitStats.events, HD18.unitStats.commits
+		fireEvent("UNIT_HEALTH", "target")
+		fireEvent("UNIT_AURA", "player")
+		fireEvent("UNIT_POWER_UPDATE", "player")
+		fireEvent("UNIT_CONNECTION", "target")
+		ok(HD18.unitStats.events == ev0 + 4, "18.13b: 四个单位事件都被收下(实际 "
+			.. (HD18.unitStats.events - ev0) .. ")")
+		ok(HD18.unitStats.commits == cm0 and HD18.mergeActive() == true,
+			"18.13c: 窗口内不立即提交(合并帧在等窗口)")
+		fireEvent("UNIT_HEALTH", "party9")
+		ok(HD18.unitStats.events == ev0 + 4,
+			"18.13d: 非 player/target 单位不进合并窗口(unit 路径由客户端过滤, event 路径由本层过滤)")
+		HD18.mergeTick(0.05)
+		ok(HD18.unitStats.commits == cm0, "18.13e: 窗口未到不提交")
+		HD18.mergeTick(0.2)
+		ok(HD18.unitStats.commits == cm0 + 1 and HD18.mergeActive() == false,
+			"18.13f: 窗口到点只提交一次(4 事件 → 1 次快照; 实际 " .. (HD18.unitStats.commits - cm0) .. ")")
+		gdb18.hideHud = true
+		ui18.applyHudVisibility()
+		HM18.refresh(true)
+		ok(HD18.unitEventsOn() == false, "18.13g: HUD 隐藏时注销单位事件(不空转)")
+		local evH = HD18.unitStats.events
+		fireEvent("UNIT_HEALTH", "target")
+		ok(HD18.unitStats.events == evH, "18.13h: 注销后事件不再进入 HUD 数据层")
+		gdb18.hideHud = false
+		ui18.applyHudVisibility()
+		HM18.refresh(true)
+
+		-- 18.13i 注册路径不赌 API: 走的一定是"真的注册上了"的那条(unit 或 event), 且事件确实在
+		local evF13 = HD18.eventFrame
+		local mode13 = HD18.unitRegisterMode and HD18.unitRegisterMode() or "?"
+		local canUnit13 = evF13 ~= nil and type(evF13.RegisterUnitEvent) == "function"
+		local expect13 = canUnit13 and "unit" or "event"
+		ok(mode13 == expect13 and evF13 ~= nil and evF13:IsEventRegistered("UNIT_HEALTH") == true
+			and HD18.unitStats.mode == mode13,
+			"18.13i: 单位事件走的是帧真正支持的主路径(mode=" .. tostring(mode13)
+			.. ", 期望 " .. tostring(expect13) .. ")")
+
+		-- 18.14 S4 不得渲染 0 值/编造百分比: 先让它真的显示, 再抽掉能力, 必须立刻清空
+		build({ combat = true, multi = 3 })
+		HP18.fadeTick(1)   -- 先把可能挂着的淡出走完, 让"当前文本"是稳态
+		local shownTxt18 = HP18.targetText()
+		ok(type(shownTxt18) == "string" and shownTxt18 ~= "",
+			"18.14a: 前置——S2 下目标行确实有正文(" .. tostring(shownTxt18) .. ")")
+		HD18.capabilities = function() return capsBad end
+		HM18.refresh(true)
+		local txtS4 = HP18.targetText()
+		ok(txtS4 == nil or txtS4 == "", "18.14: S4 下目标行立即清空, 不渲染任何数值(当前 "
+			.. tostring(txtS4) .. ")")
+		ok((txtS4 or ""):find("0%", 1, true) == nil and (txtS4 or ""):find("%%", 1, true) == nil,
+			"18.14b: S4 下不出现 0%/编造百分比")
+		HD18.capabilities = real18.caps
+		HM18.refresh(true)
+
+		-- 18.15 D1 回归: 宿主面板显隐归"可见性层(hudFade/setHudShown)", P2 状态只改内容,
+		-- 不得把面板一起 Hide —— 否则 S0 的 cast/resource、S3 的 temp、S4 的其余模块全被藏掉
+		local hp15 = _G.HuaGuDuoPanel
+		build({ combat = true })
+		local bandMod15 = HM18.modules["hud.band"]
+		--[直接打模块出口, 不经过调度层的签名早退: 这才是"D1 根因"的精确断言 ——
+		-- hud.band 的 Hide/Show 一旦碰宿主面板, 面板里的常驻项会被连带藏掉]
+		local hidOK15 = pcall(function() bandMod15.Hide() end)
+		ok(hidOK15 and hp15 ~= nil and hp15:IsShown() == true,
+			"18.15: hud.band.Hide 只清推荐内容, 不得隐藏宿主面板(实际 shown="
+			.. tostring(hp15 and hp15:IsShown()) .. ")")
+		local showOK15 = pcall(function() bandMod15.Show() end)
+		ok(showOK15 and hp15 ~= nil and hp15:IsShown() == true,
+			"18.15b: hud.band.Show 不负责面板显隐(面板仍可见)")
+		build({ combat = false })
+		ok(hp15 ~= nil and hp15:IsShown() == true,
+			"18.15c: S0 结束后宿主面板仍可见(实际 " .. tostring(hp15 and hp15:IsShown()) .. ")")
+
+		-- 18.16 S0×hudFade: 脱战渐隐到 0 后, 悬停必须能唤回(alpha=1 且面板可见);
+		-- hudFade 关闭时同样可见(渐隐只是 alpha, 不接管显隐)
+		local prevFade16 = gdb18.hudFade
+		gdb18.hudFade = true
+		build({ combat = false })
+		if ui18.hudFade and hp15 then
+			ui18.hudFade.setHover(false)
+			ui18.hudFade.tick(1)
+			ui18.hudFade.setHover(true)
+			ui18.hudFade.tick(1)
+			local a16 = hp15:GetAlpha() or 0
+			ok(hp15:IsShown() == true and a16 > 0.99,
+				"18.16: S0 悬停唤回(shows=" .. tostring(hp15:IsShown()) .. " alpha=" .. tostring(a16) .. ")")
+			gdb18.hudFade = false
+			ui18.hudFade.setHover(false)
+			ui18.hudFade.tick(1)
+			ok(hp15:IsShown() == true and (hp15:GetAlpha() or 0) > 0.99,
+				"18.16b: hudFade=off 时 S0 面板仍可见 alpha=1(实际 alpha="
+				.. tostring(hp15:GetAlpha()) .. ")")
+		else
+			ok(false, "18.16: UI.hudFade 审计口缺失, 无法验证 S0 悬停唤回(判失败)")
+		end
+		gdb18.hudFade = prevFade16
+
+		-- 18.17 S3: 唯一活跃的触发模块必须真的看得见(父面板可见 + 该行 IsShown)
+		build({ combat = true, selfHp = 20 })
+		local tempRow17 = HM18.tempRow and HM18.tempRow() or nil
+		ok(isActive("hud.temp") and hp15 ~= nil and hp15:IsShown() == true,
+			"18.17: S3 紧急提示在面板可见的前提下活跃(实际 [" .. activeList() .. "])")
+		ok(tempRow17 ~= nil and tempRow17:IsShown() == true,
+			"18.17b: S3 下临时提示行真的可见(不为空面板; 实际 " .. tostring(tempRow17 and tempRow17:IsShown()) .. ")")
+
+		-- 18.18 S4: 只藏受影响模块, 不全黑(其余模块与宿主面板保持)
+		HD18.capabilities = function() return capsBad end
+		build({ combat = true })
+		ok(hp15 ~= nil and hp15:IsShown() == true, "18.18: S4 下宿主面板仍可见(不全黑)")
+		ok(isActive("hud.band") and isActive("hud.cast"),
+			"18.18b: S4 只藏受影响模块, 推荐/施法条仍在(实际 [" .. activeList() .. "])")
+		HD18.capabilities = real18.caps
+		build({ combat = true })
+
+		-- 18.19 战斗状态判不出: 按"非战斗"口径(S0, code=combat-unknown), 不再整条判 S4
+		local prevICT, prevUAC = _G.InCombatLockdown, _G.UnitAffectingCombat
+		_G.InCombatLockdown, _G.UnitAffectingCombat = nil, nil
+		HD18.reset()
+		HD18.sampleNow()
+		HM18.refresh(true)
+		ok(HD18.stateRef.level == 0 and HD18.stateRef.code == "combat-unknown",
+			"18.19: 战斗判不出 → 按非战斗 S0(实际 S" .. tostring(HD18.stateRef.level) .. "/"
+			.. tostring(HD18.stateRef.code) .. ")")
+		ok(hp15 ~= nil and hp15:IsShown() == true and isActive("hud.cast"),
+			"18.19b: 战斗判不出时不整条关掉(面板可见 + 常驻项仍在)")
+		_G.InCombatLockdown, _G.UnitAffectingCombat = prevICT, prevUAC
+		build({ combat = true })
+
+		-- 18.20 R1: S0/S3 清掉的推荐槽位不得被 0.05s 显示循环(updateDisplay→bandApply)重绘回来
+		local ex20 = _G.HuaGuDuo.Executor
+		local hb20 = ui18.hudBand
+		local function slotSig20()
+			local t = {}
+			for i = 1, (hb20 and hb20.total or 3) do
+				t[#t + 1] = string.format("%.2f", (hb20 and hb20.slotAlpha(i)) or 0)
+			end
+			return table.concat(t, ",")
+		end
+		local function paint20()
+			for _, id in ipairs({ 116, 133, 6603 }) do
+				ex20.lastSpellID, ex20.lastMacro, ex20._displayPos = id, nil, nil
+				ui18.refreshNow()
+			end
+		end
+		local prevChain20 = ex20.getRecommendationChain
+		ex20.getRecommendationChain = function()
+			return { { id = 133, icon = "Interface\\Icons\\Spell_Fire_FlameBolt", name = "火球术" },
+				{ id = 116, icon = "Interface\\Icons\\Spell_Frost_FrostBolt02", name = "寒冰箭" } }
+		end
+		build({ combat = true })
+		paint20()
+		local sigS1 = slotSig20()
+		ok(sigS1 ~= "0.00,0.00,0.00", "18.20a: 前置——S1 下 3 槽能被正常绘制(实际 [" .. sigS1 .. "])")
+		build({ combat = false })
+		for _ = 1, 3 do paint20() end
+		ok(slotSig20() == "0.00,0.00,0.00",
+			"18.20: S0 连续 3 拍(0.05s 显示循环)后推荐槽位仍为空(实际 [" .. slotSig20() .. "])")
+		ok(not isActive("hud.band") and hp15:IsShown() == true,
+			"18.20b: S0 稳态 band 仍不活跃且面板可见(实际 [" .. activeList() .. "])")
+		build({ combat = true, selfHp = 20 })
+		paint20()
+		paint20()
+		ok(slotSig20() == "0.00,0.00,0.00" and isActive("hud.temp") and not isActive("hud.band"),
+			"18.20c: S3 下推荐变化后仍只有 temp、槽位为空(实际 [" .. slotSig20() .. "] / ["
+			.. activeList() .. "])")
+		build({ combat = true })
+		paint20()
+		ok(slotSig20() ~= "0.00,0.00,0.00" and isActive("hud.band"),
+			"18.20d: 离开 S0/S3 后 S1 恢复绘制(实际 [" .. slotSig20() .. "])")
+		build({ combat = true, multi = 3 })
+		paint20()
+		ok(slotSig20() ~= "0.00,0.00,0.00", "18.20e: S2 下同样正常绘制(实际 [" .. slotSig20() .. "])")
+		ex20.getRecommendationChain = prevChain20
+		build({ combat = true })
+
+		--[收尾: 全部桩与存档回到 §18 之前]
+		for id, dens in pairs(muted18) do
+			if HM18.modules[id] then HM18.modules[id].densities = dens end
+		end
+		GetTime = realGetTime18
+		E18.getAOECount, E18.targetHpPct = real18.aoe, real18.hp
+		_G.InCombatLockdown, _G.UnitAffectingCombat = real18.ict, real18.uac
+		_G.UnitExists, _G.UnitCanAttack, _G.UnitIsDead = real18.exists, real18.canAttack, real18.dead
+		_G.UnitHealth, _G.UnitHealthMax = real18.hpU, real18.hpM
+		_G.UnitPower, _G.UnitPowerMax = real18.powU, real18.powM
+		_G.UnitName, _G.UnitIsConnected = real18.name, real18.conn
+		_G.HGD_getBuff = real18.buff
+		_G.GetNumGroupMembers = prev18.group or function() return 0 end
+		if APL18 then APL18.key = savedKey18 end
+		gdb18.hudRoleLayout = prev18.role or "classic"
+		gdb18.hudRoleOverride = prev18.ov or {}
+		gdb18.hudDensity = prev18.den or "minimal"
+		gdb18.hudAutoAdapt = prev18.auto ~= false
+		gdb18.hideHud = prev18.hide == true
+		if ui18.applyHudVisibility then ui18.applyHudVisibility() end
+		HD18.reset(); HD18.sampleNow()
+		HM18.refresh(true)
+	end
+end
+
+-- ============================================================
+-- §19 Adaptive HUD P3：版本化配置档（实施计划 §5.4）
+--   口径: 只读 HudProfile 的 parse/preview/apply/capture/serialize 与 db 快照比对;
+--   要覆盖: 版本不符拒绝且保留原配置 / 未知字段忽略 / 值域限幅 / 导入串不执行 Lua /
+--           导出键集==恢复默认键集 / 空存档 applyDefaults 与注册表默认逐键一致 /
+--           预览与取消不改 db / 导出→导入往返一致 / 模块独立开关真的挡住调度层.
+--   负向可翻红点:
+--     ① 版本校验(apply 忽略 ver 不匹配 → 19.1/19.1b 翻红);
+--     ② 预览取消(preview 顺手写 db → 19.7b/19.7f 翻红).
+-- ============================================================
+do
+	local HP19 = _G.HuaGuDuo and _G.HuaGuDuo.HudProfile
+	local ui19 = _G.HuaGuDuo and _G.HuaGuDuo.UI
+	local HM19 = _G.HuaGuDuo and _G.HuaGuDuo.HudManager
+	local gdb19 = _G.HuaGuDuoDB
+	local has19 = type(HP19) == "table" and type(HP19.parse) == "function"
+		and type(HP19.preview) == "function" and type(HP19.apply) == "function"
+		and type(HP19.capture) == "function" and type(HP19.serialize) == "function"
+	ok(has19 and type(HP19.stage) == "function" and type(HP19.cancel) == "function"
+		and type(HP19.commit) == "function" and type(HP19.moduleOn) == "function",
+		"19.0: Core/HudProfile.lua 已加载并导出 parse/preview/apply/capture/serialize/stage/cancel/commit")
+	if not (has19 and type(HP19.stage) == "function" and ui19 and gdb19) then
+		ok(false, "19.0b: HudProfile/UI/db 任一缺失, §19 后续断言无法执行")
+	else
+		local function copyOne(t)
+			local o = {}
+			if type(t) == "table" then
+				for k, v in pairs(t) do
+					if type(v) == "table" then
+						local inner = {}
+						for k2, v2 in pairs(v) do inner[k2] = v2 end
+						o[k] = inner
+					else
+						o[k] = v
+					end
+				end
+			end
+			return o
+		end
+		local function deepEq(a, b)
+			if type(a) ~= type(b) then return false end
+			if type(a) ~= "table" then return a == b end
+			for k, v in pairs(a) do if not deepEq(v, b[k]) then return false end end
+			for k in pairs(b) do if a[k] == nil then return false end end
+			return true
+		end
+		local SC19 = { "hudDensity", "hudAutoAdapt", "hudRoleLayout", "scale", "hudSideScale", "hudAlpha" }
+		local function snap19()
+			local s = {
+				modules = copyOne(gdb19.hudModules), roles = copyOne(gdb19.hudRoleOverride),
+				stamp = copyOne(gdb19.hudProfile),
+			}
+			for _, k in ipairs(SC19) do s[k] = gdb19[k] end
+			return s
+		end
+		local function snapEq19(a, b, skipStamp)
+			for _, k in ipairs(SC19) do
+				if a[k] ~= b[k] then return false, k .. "(" .. tostring(a[k]) .. "→" .. tostring(b[k]) .. ")" end
+			end
+			if not deepEq(a.modules, b.modules) then return false, "hudModules" end
+			if not deepEq(a.roles, b.roles) then return false, "hudRoleOverride" end
+			if not skipStamp and not deepEq(a.stamp, b.stamp) then return false, "hudProfile" end
+			return true, nil
+		end
+		local function applyStr(s)
+			local p = HP19.parse(s)
+			if type(p) ~= "table" then return false, { reason = "parse" } end
+			return HP19.apply(p, gdb19)
+		end
+
+		-- 起点: HUD 可见 + classic 默认, 之后再逐项断言
+		gdb19.enabled, gdb19.showIcon, gdb19.hideHud = true, true, false
+		gdb19.hudDensity, gdb19.hudAutoAdapt, gdb19.hudRoleLayout = "minimal", true, "classic"
+		gdb19.scale, gdb19.hudSideScale, gdb19.hudAlpha = 1, 0.75, 1
+		gdb19.hudModules, gdb19.hudRoleOverride, gdb19.hudProfile = {}, {}, {}
+		if ui19.applyHudVisibility then ui19.applyHudVisibility() end
+		if HM19 and HM19.refresh then HM19.refresh(true) end
+
+		-- 19.1 版本不符: 整份拒绝, 原配置一字不动(含版本戳)
+		applyStr("HGDP1 ver=1 density=assist alpha=0.55")
+		local base1 = snap19()
+		local ok1, rep1 = applyStr("HGDP1 ver=99 density=minimal alpha=0.3")
+		ok(ok1 == false and rep1 and rep1.reason == "version",
+			"19.1: 版本不符整份拒绝(实际 ok=" .. tostring(ok1) .. ", reason="
+			.. tostring(rep1 and rep1.reason) .. ")")
+		local same1, why1 = snapEq19(snap19(), base1)
+		ok(same1, "19.1b: 版本不符后保留原配置(首个差异 " .. tostring(why1) .. ")")
+		local pv1 = HP19.preview("HGDP1 ver=99 density=minimal", gdb19)
+		ok(pv1.ok == false and pv1.reason == "version", "19.1c: 预览阶段就拒绝版本不符")
+		ok(HP19.VERSION ~= nil and ui19.CONFIG_VERSION == 30,
+			"19.1d: 配置档版本独立于 CONFIG_VERSION(未改 " .. tostring(ui19.CONFIG_VERSION) .. ")")
+
+		-- 19.2 未知字段安全忽略, 合法字段照常生效
+		local p2, rep2 = HP19.parse("HGDP1 ver=1 density=standard ghostField=1 "
+			.. "modules.hud.ghost=false roles.NOT_A_SPEC=tank specs.NOPE:X.modules.hud.aura=false")
+		ok(type(p2) == "table", "19.2: 含未知字段的串仍可解析(不报错)")
+		local ok2, repApp2 = HP19.apply(p2, gdb19)
+		ok(ok2 == true and gdb19.hudDensity == "standard",
+			"19.2b: 未知字段不影响合法字段(density=standard)")
+		ok(repApp2 and type(repApp2.ignored) == "table" and #repApp2.ignored >= 3,
+			"19.2c: 未知字段逐条记入应用报告(实际 "
+			.. tostring(repApp2 and repApp2.ignored and #repApp2.ignored) .. ")")
+		local gm19 = type(gdb19.hudModules) == "table" and gdb19.hudModules["*"] or {}
+		ok(type(gm19) == "table" and gm19["hud.ghost"] == nil, "19.2d: 未知模块 id 不写入存档")
+		ok(gdb19.hudRoleOverride["NOT_A_SPEC"] == nil, "19.2e: 非法专精键不写入职责覆盖")
+
+		-- 19.3 值域: 数值限幅(复用注册表 min/max) + 非法枚举不落盘
+		applyStr("HGDP1 ver=1 density=standard alpha=5 sideScale=0.01 scale=99")
+		ok(gdb19.hudAlpha == 1.0 and gdb19.hudSideScale == 0.5 and gdb19.scale == 3.0,
+			string.format("19.3: 超界值按注册表 min/max 限幅(alpha=%s side=%s scale=%s)",
+				tostring(gdb19.hudAlpha), tostring(gdb19.hudSideScale), tostring(gdb19.scale)))
+		ok(gdb19.hudDensity == "standard", "19.3b: 合法枚举照常生效")
+		local pv3 = HP19.preview("HGDP1 ver=1 alpha=5", gdb19)
+		ok(pv3.ok == true and type(pv3.clamped) == "table" and #pv3.clamped >= 1,
+			"19.3c: 预览报告标出被限幅的字段")
+		local keep3 = gdb19.hudDensity
+		local ok3 = applyStr("HGDP1 ver=1 density=impossible")
+		ok(ok3 == true and gdb19.hudDensity == keep3, "19.3d: 非法枚举值不落盘(保留原配置)")
+
+		-- 19.4 导入串是纯文本: 不执行任何 Lua
+		_G.__HGD_P3_PWNED = nil
+		local okEvil, p4 = pcall(HP19.parse,
+			"HGDP1 ver=1 density=minimal evil=os.exit(9) x=_G.__HGD_P3_PWNED=1 return os")
+		ok(okEvil and type(p4) == "table", "19.4: 含 Lua 片段的串按纯文本解析(不报错/不执行)")
+		ok(_G.__HGD_P3_PWNED == nil, "19.4b: 导入串不执行任何 Lua(标记仍为 nil)")
+		local okApply4 = pcall(HP19.apply, p4, gdb19)
+		ok(okApply4 and _G.__HGD_P3_PWNED == nil, "19.4c: 应用含 Lua 片段的串也不执行(仅合法字段生效)")
+		local bad4 = HP19.parse("return function() _G.__HGD_P3_PWNED=1 end")
+		ok(bad4 == nil, "19.4d: 非配置档格式(无 HGDP1 头)直接拒绝")
+		ok(_G.__HGD_P3_PWNED == nil, "19.4e: 拒绝路径同样不执行 Lua")
+
+		-- 19.5 导出键集 == 恢复默认键集; 配置档 map 不进平铺设置串
+		local function sameSet19(a, b)
+			if #a ~= #b then return false end
+			local m = {}
+			for _, k in ipairs(a) do m[k] = (m[k] or 0) + 1 end
+			for _, k in ipairs(b) do
+				if not m[k] or m[k] == 0 then return false end
+				m[k] = m[k] - 1
+			end
+			return true
+		end
+		local exportKeys19, resetKeys19 = {}, {}
+		for _, e in ipairs(SET11.keys) do
+			if e.export then exportKeys19[#exportKeys19 + 1] = e.key end
+			if e.reset and e.group == "setting" then resetKeys19[#resetKeys19 + 1] = e.key end
+		end
+		ok(sameSet19(exportKeys19, resetKeys19),
+			"19.5: 导出键集 == 恢复默认键集(" .. #exportKeys19 .. " 项)")
+		local flat19 = ui19.settingsExportString and ui19.settingsExportString() or ""
+		ok(not flat19:find("hudModules", 1, true) and not flat19:find("hudProfile", 1, true)
+			and not flat19:find("=table", 1, true),
+			"19.5b: 配置档 map 键不进平铺导出串(无 hudModules/hudProfile/=table)")
+
+		-- 19.6 空存档 applyDefaults 与注册表默认逐键一致 + 新键登记
+		local fresh19 = {}
+		ui19.applyDefaults(fresh19)
+		local bad19 = {}
+		for _, e in ipairs(SET11.keys) do
+			if e.group == "setting" and e.kind ~= "map" and e.def ~= SET11.unset and e.def ~= nil then
+				if fresh19[e.key] ~= e.def then bad19[#bad19 + 1] = e.key end
+			end
+		end
+		ok(#bad19 == 0, "19.6: 空存档 applyDefaults 与注册表默认逐键一致"
+			.. (#bad19 == 0 and "" or ("(不一致: " .. table.concat(bad19, ",") .. ")")))
+		ok(type(fresh19.hudModules) == "table" and type(fresh19.hudProfile) == "table",
+			"19.6b: 新增 map 键在空存档里被补成表")
+		ok(SET11.fields and SET11.fields.hudModules == "map" and SET11.fields.hudProfile == "map",
+			"19.6c: 新增键已登记注册表(kind=map)")
+		local sp19 = {}
+		for _, e in ipairs(SET11.keys) do sp19[e.key] = e.spage end
+		ok(sp19.hudModules == 3 and sp19.hudProfile == 3, "19.6d: 新增键落在 HUD 页(spage=3)")
+
+		-- 19.7 预览/取消不落盘; 只有 commit 才写入
+		applyStr("HGDP1 ver=1 density=minimal alpha=1")
+		gdb19.hudModules = {}
+		local base7 = snap19()
+		local pv7 = HP19.preview("HGDP1 ver=1 density=assist alpha=0.4 modules.hud.aura=false", gdb19)
+		ok(pv7.ok == true and type(pv7.changes) == "table" and #pv7.changes >= 3,
+			"19.7: 预览返回变更清单(实际 " .. tostring(pv7.changes and #pv7.changes) .. " 项)")
+		local same7, why7 = snapEq19(snap19(), base7)
+		ok(same7, "19.7b: 预览不改 db(首个差异 " .. tostring(why7) .. ")")
+		local st7 = HP19.stage("HGDP1 ver=1 density=assist", gdb19)
+		ok(type(st7) == "table" and st7.ok == true and HP19.pending() ~= nil,
+			"19.7c: stage 暂存预览(命令两步式)")
+		local same7b, why7b = snapEq19(snap19(), base7)
+		ok(same7b, "19.7d: 暂存仍不落盘(首个差异 " .. tostring(why7b) .. ")")
+		ok(HP19.cancel() == true and HP19.pending() == nil, "19.7e: cancel 清空暂存")
+		local same7c, why7c = snapEq19(snap19(), base7)
+		ok(same7c, "19.7f: 取消后 db 与预览前逐键一致(首个差异 " .. tostring(why7c) .. ")")
+		HP19.stage("HGDP1 ver=1 density=assist", gdb19)
+		local okc7 = HP19.commit(gdb19)
+		ok(okc7 == true and gdb19.hudDensity == "assist" and HP19.pending() == nil,
+			"19.7g: commit 才真正写入, 并清空暂存")
+
+		-- 19.8 导出 → 导入 往返一致(含按专精模块覆盖与职责覆盖)
+		applyStr("HGDP1 ver=1 density=standard alpha=0.8")
+		gdb19.hudModules = { ["*"] = { ["hud.aura"] = false }, ["MAGE:FIRE"] = { ["hud.cast"] = false } }
+		gdb19.hudRoleOverride = { ["DRUID:FERAL"] = "tank" }
+		local base8 = snap19()
+		local str8 = HP19.serialize(HP19.capture(gdb19))
+		ok(type(str8) == "string" and str8:match("^HGDP1 ") ~= nil,
+			"19.8: 导出串带格式头 HGDP1(" .. tostring(type(str8) == "string" and #str8 or -1) .. " 字节)")
+		ok(not str8:find("loadstring", 1, true) and not str8:find("function", 1, true),
+			"19.8b: 导出串是 k=v 纯文本(无 loadstring/function)")
+		applyStr("HGDP1 ver=1 density=minimal alpha=0.35")
+		gdb19.hudModules, gdb19.hudRoleOverride = {}, {}
+		local ok8 = applyStr(str8)
+		local same8, why8 = snapEq19(snap19(), base8, true)
+		ok(ok8 == true and same8, "19.8c: 导出→导入往返一致(首个差异 " .. tostring(why8) .. ")")
+		ok(gdb19.hudModules["MAGE:FIRE"] and gdb19.hudModules["MAGE:FIRE"]["hud.cast"] == false,
+			"19.8d: 按专精的模块覆盖随配置档往返")
+		ok(gdb19.hudRoleOverride["DRUID:FERAL"] == "tank", "19.8e: 职责覆盖随配置档往返")
+
+		-- 19.9 版本戳 + 模块独立开关真的挡住调度层
+		local ok9 = applyStr("HGDP1 ver=1 density=standard")
+		ok(ok9 == true and type(gdb19.hudProfile) == "table" and gdb19.hudProfile.version == HP19.VERSION,
+			"19.9: 应用后写入版本戳(db.hudProfile.version == " .. tostring(HP19.VERSION) .. ")")
+		if HM19 and type(HM19.register) == "function" then
+			local savedMods19 = gdb19.hudModules
+			HM19.register("t19.switch", {
+				priority = 1, category = "test", displayGroup = "aux", temp = true,
+				densities = { "minimal", "standard", "assist" },
+				Show = function() end, Hide = function() end,
+			})
+			local function active19(id)
+				for i = 1, #(HM19.active or {}) do if HM19.active[i] == id then return true end end
+				return false
+			end
+			gdb19.hudModules = { ["*"] = {} }
+			if HM19.refresh then HM19.refresh(true) end
+			local on19 = active19("t19.switch")
+			gdb19.hudModules = { ["*"] = { ["t19.switch"] = false } }
+			if HM19.refresh then HM19.refresh(true) end
+			local off19 = active19("t19.switch")
+			ok(on19 == true and off19 == false,
+				"19.9b: 模块独立开关让调度层不再显示该模块(开=" .. tostring(on19)
+				.. "/关=" .. tostring(off19) .. ")")
+			ok(HP19.moduleOn("t19.switch", gdb19) == false and HP19.moduleOn("hud.band", gdb19) == true,
+				"19.9c: moduleOn 只对显式关闭的模块返回 false")
+
+			-- 19.9d P3 模块开关 × R1 重绘门: 两套门必须叠加(显式关闭优先), 不是二选一.
+			-- 场景 S1(正常绘制)下把 hud.band 显式关掉, 连续 3 拍 0.05s 显示循环后槽位仍为空,
+			-- 且 HudManager.bandContentAllowed() 必须回答 false(重绘门也被关闭门压住).
+			local HD19 = _G.HuaGuDuo.HudData
+			local E19 = _G.HuaGuDuo.Engine
+			local ex19 = _G.HuaGuDuo.Executor
+			local hb19 = ui19.hudBand
+			local function slotSig19()
+				local t = {}
+				for i = 1, (hb19 and hb19.total or 3) do
+					t[#t + 1] = string.format("%.2f", (hb19 and hb19.slotAlpha(i)) or 0)
+				end
+				return table.concat(t, ",")
+			end
+			local prev19 = {
+				ict = _G.InCombatLockdown, uac = _G.UnitAffectingCombat,
+				hp = E19.targetHpPct, aoe = E19.getAOECount,
+				chain = ex19.getRecommendationChain, last = ex19.lastSpellID,
+			}
+			local function buildS19(combat)
+				_G.InCombatLockdown = function() return combat == true end
+				_G.UnitAffectingCombat = function() return combat == true end
+				E19.targetHpPct = function() return 80 end
+				E19.getAOECount = function() return 1 end
+				HD19.reset(); HD19.sampleNow(); HM19.refresh(true)
+			end
+			local function paint19(id)
+				ex19.lastSpellID, ex19.lastMacro, ex19._displayPos = id, nil, nil
+				ui19.refreshNow()
+			end
+			gdb19.showIcon, gdb19.hideHud = true, false
+			if ui19.applyHudVisibility then ui19.applyHudVisibility() end
+			ex19.getRecommendationChain = function()
+				return { { id = 133, icon = "Interface\\Icons\\Spell_Fire_FlameBolt", name = "火球术" } }
+			end
+			gdb19.hudModules = { ["*"] = {} }
+			buildS19(true)
+			paint19(133)
+			local sigOn19 = slotSig19()
+			gdb19.hudModules = { ["*"] = { ["hud.band"] = false } }
+			HM19.refresh(true)
+			for _ = 1, 3 do paint19(116) end
+			local allowOff19 = HM19.bandContentAllowed and HM19.bandContentAllowed()
+			local sigOff19 = slotSig19()
+			ok(sigOn19 ~= "0.00,0.00,0.00" and sigOff19 == "0.00,0.00,0.00" and allowOff19 == false,
+				"19.9d: 显式关闭 band 时 R1 重绘门同样拒绝(开=[" .. sigOn19 .. "] 关=[" .. sigOff19
+				.. "] bandContentAllowed=" .. tostring(allowOff19) .. ")")
+			ex19.getRecommendationChain = prev19.chain
+			ex19.lastSpellID = prev19.last
+			_G.InCombatLockdown, _G.UnitAffectingCombat = prev19.ict, prev19.uac
+			E19.targetHpPct, E19.getAOECount = prev19.hp, prev19.aoe
+			HD19.reset(); HD19.sampleNow(); HM19.refresh(true)
+
+			local m19 = HM19.modules and HM19.modules["t19.switch"]
+			if m19 then m19.densities = {} end
+			gdb19.hudModules = savedMods19
+			if HM19.refresh then HM19.refresh(true) end
+		end
+
+		-- 19.10 面板与命令入口(源码级: 只追加, 不重排 PAGES)
+		local s6src = io.open(here .. "/UI/Settings6.lua", "rb")
+		local s6body = s6src and (s6src:read("*a") or "") or ""
+		if s6src then s6src:close() end
+		local wired19 = s6body:find("profileImport", 1, true) and s6body:find("profileExport", 1, true)
+			and s6body:find("addModuleBool", 1, true)
+		ok(wired19 ~= nil, "19.10: 设置面板已追加模块开关 + 配置档导入/导出入口")
+		ok(s6body:find("legacyPageMap = LEGACY_TO_NEW", 1, true) ~= nil
+			and s6body:find('{ id = 5, label = "高级与诊断"', 1, true) ~= nil,
+			"19.10b: PAGES/折叠结构未被重排(仍是五页)")
+		local uisrc19 = io.open(here .. "/UI/UI.lua", "rb")
+		local uibody19 = uisrc19 and (uisrc19:read("*a") or "") or ""
+		if uisrc19 then uisrc19:close() end
+		ok(uibody19:find('msg == "profile"', 1, true) ~= nil,
+			"19.10c: 命令入口加在既有 /hgd 体系里(/hgd profile)")
+		if slashFn then
+			local realPrint19 = print
+			local out19 = {}
+			print = function(...)
+				local t = {}
+				for i = 1, select("#", ...) do t[i] = tostring(select(i, ...)) end
+				out19[#out19 + 1] = table.concat(t, " ")
+			end
+			local baseCmd19 = snap19()
+			local okA = pcall(slashFn, "profile")
+			local okB = pcall(slashFn, "profile export")
+			local okC = pcall(slashFn, "profile import HGDP1 ver=1 density=assist")
+			local okD = pcall(slashFn, "profile cancel")
+			print = realPrint19
+			local txt19 = table.concat(out19, "\n")
+			ok(okA and okB and okC and okD and txt19:find("配置档", 1, true) ~= nil
+				and txt19:find("HGDP1", 1, true) ~= nil,
+				"19.10d: /hgd profile 子命令可执行且输出配置档串")
+			local sameCmd19, whyCmd19 = snapEq19(snap19(), baseCmd19)
+			ok(sameCmd19, "19.10e: 命令导入只预览(未 apply, db 不变; 首个差异 "
+				.. tostring(whyCmd19) .. ")")
+		end
+
+		-- 19.11 D1: 导出串必须能被自己导入(全关也不能撞 MAX_LEN);
+		-- 旧 MAX_LEN=4096 时"每专精关 3 个模块"就 4874 字、全关 9593 字, 会被自家 parse 以 too-long 拒.
+		local sr19 = io.open(here .. "/Data/SpecRole.lua", "rb")
+		local srsrc19 = sr19 and (sr19:read("*a") or "") or ""
+		if sr19 then sr19:close() end
+		local specKeys19, seen19 = {}, {}
+		local SR19 = _G.HuaGuDuo.SpecRole
+		for k in srsrc19:gmatch('byKey%["([%u_]+:[%u_]+)"%]') do
+			if not seen19[k] and SR19 and SR19.get(k) ~= nil then
+				seen19[k] = true; specKeys19[#specKeys19 + 1] = k
+			end
+		end
+		table.sort(specKeys19)
+		local allOff19 = { version = HP19.VERSION, density = "standard", adaptive = true,
+			global = { roleLayout = "classic", scale = 1, sideScale = 0.75, alpha = 1, modules = {} },
+			roles = {}, specs = {} }
+		for _, id in ipairs(HP19.MODULES) do allOff19.global.modules[id] = false end
+		for _, key in ipairs(specKeys19) do
+			local inner = {}
+			for _, id in ipairs(HP19.MODULES) do inner[id] = false end
+			allOff19.specs[key] = { modules = inner }
+		end
+		local allOffStr19 = HP19.serialize(allOff19)
+		ok(#specKeys19 >= 20 and #allOffStr19 > 4096 and #allOffStr19 <= HP19.MAX_LEN,
+			"19.11: 全关导出串在 MAX_LEN 内(专精 " .. #specKeys19 .. " 个, 串长 "
+			.. #allOffStr19 .. ", 上限 " .. tostring(HP19.MAX_LEN) .. ")")
+		local pvAll19 = HP19.preview(allOffStr19, gdb19)
+		ok(pvAll19.ok == true and #(pvAll19.ignored or {}) == 0 and #(pvAll19.rejected or {}) == 0,
+			"19.11b: 全关导出能被自己导入且零忽略零拒绝(实际 ok=" .. tostring(pvAll19.ok)
+			.. " ignored=" .. tostring(#(pvAll19.ignored or {}))
+			.. (pvAll19.ignored and pvAll19.ignored[1] and ("[" .. tostring(pvAll19.ignored[1]) .. "]") or "")
+			.. " rejected=" .. tostring(#(pvAll19.rejected or {})) .. ")")
+		local okAll19, repAll19 = HP19.apply(pvAll19.profile, gdb19)
+		ok(okAll19 == true and HP19.moduleOn("hud.band", gdb19) == false
+			and HP19.moduleOn("hud.resource", gdb19) == false,
+			"19.11c: 全关应用成功且模块确实关闭(applied="
+			.. tostring(repAll19 and repAll19.applied) .. ")")
+		local tooLong19 = "HGDP1 ver=1 " .. string.rep("x", HP19.MAX_LEN + 1)
+		local pvTL19 = HP19.preview(tooLong19, gdb19)
+		ok(pvTL19.ok == false and pvTL19.reason == "too-long",
+			"19.11d: 超过 MAX_LEN 仍以 too-long 拒绝(实际 " .. tostring(pvTL19.reason) .. ")")
+
+		-- 19.12 D2: 未知字段/非法值必须出现在报告里(preview 与 apply 同口径), 不能静默吞掉.
+		local mix19 = "HGDP1 ver=1 density=assist bogus=1 another_bad"
+			.. " modules.WEIRD_ID=false modules.hud.band=false scale=abc roleLayout=weird"
+		local pvMix19 = HP19.preview(mix19, gdb19)
+		local ignMix19, rejMix19 = #(pvMix19.ignored or {}), #(pvMix19.rejected or {})
+		ok(pvMix19.ok == true and ignMix19 == 3 and rejMix19 == 2,
+			string.format("19.12: 预览报告未知 %d 条/拒绝 %d 条(期望 3/2)", ignMix19, rejMix19))
+		local okMix19
+		local repMix19
+		HP19.stage(mix19, gdb19)
+		okMix19, repMix19 = HP19.commit(gdb19)
+		ok(okMix19 == true and #(repMix19.ignored or {}) == 3 and #(repMix19.rejected or {}) == 2,
+			"19.12b: 暂存后 commit 的报告与预览同口径(未知 "
+			.. tostring(#(repMix19.ignored or {})) .. " 条/拒绝 "
+			.. tostring(#(repMix19.rejected or {})) .. " 条)")
+		local pvBad19 = HP19.preview("HGDP1 ver=1 adaptive=yes", gdb19)
+		ok(#(pvBad19.rejected or {}) == 1,
+			"19.12c: 非法 bool 进 rejected(实际 " .. tostring(#(pvBad19.rejected or {})) .. " 条)")
+		ok(s6body:find("#pv.rejected", 1, true) ~= nil and s6body:find("#pv.clamped", 1, true) ~= nil,
+			"19.12d: 导入预览面板展示拒绝/限幅条数")
+
+
+		-- 收尾: 恢复 §19 之前的 HUD 存档
+		gdb19.hudDensity, gdb19.hudAutoAdapt, gdb19.hudRoleLayout = "minimal", true, "classic"
+		gdb19.scale, gdb19.hudSideScale, gdb19.hudAlpha = 1, 0.75, 1
+		gdb19.hudModules, gdb19.hudRoleOverride, gdb19.hudProfile = {}, {}, {}
+		if ui19.applyHudVisibility then ui19.applyHudVisibility() end
+		if HM19 and HM19.refresh then HM19.refresh(true) end
 	end
 end
 

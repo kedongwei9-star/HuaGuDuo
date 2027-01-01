@@ -8,11 +8,11 @@
 
 | flavor | 客户端（安装目录） | 客户端版本 | Interface | 选取的 TOC | APL 池目录 | 专精数 | 池内文件 | TOC 内 .lua |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Vanilla 经典旧世 | `_classic_era_` | 1.15.9 | 11509 | `HuaGuDuo_Vanilla.toc` | `APL/vanilla/` | 20 | 20 | 41 |
-| TBC 燃烧远征 | `_anniversary_` | 2.5.6 | 20506 | `HuaGuDuo_TBC.toc` | `APL/tbc/` | 27 | 27 | 48 |
-| Wrath 巫妖王 / 泰坦 | `_classic_titan_` | 3.80.2 | 38002 | `HuaGuDuo_Wrath.toc` | `APL/titan/` | 30 | 30 | 51 |
-| Mists 熊猫人 | `_classic_` | 5.5.4 | 50504 | `HuaGuDuo_Mists.toc` | `APL/mop/` | 34 | 34 | 55 |
-| （兜底） | 任意/未识别 | — | `11509,20506,38002,50504` | `HuaGuDuo.toc` | 四端全量 | 111 | 111 | 132 |
+| Vanilla 经典旧世 | `_classic_era_` | 1.15.9 | 11509 | `HuaGuDuo_Vanilla.toc` | `APL/vanilla/` | 20 | 20 | 45 |
+| TBC 燃烧远征 | `_anniversary_` | 2.5.6 | 20506 | `HuaGuDuo_TBC.toc` | `APL/tbc/` | 27 | 27 | 52 |
+| Wrath 巫妖王 / 泰坦 | `_classic_titan_` | 3.80.2 | 38002 | `HuaGuDuo_Wrath.toc` | `APL/titan/` | 30 | 30 | 55 |
+| Mists 熊猫人 | `_classic_` | 5.5.4 | 50504 | `HuaGuDuo_Mists.toc` | `APL/mop/` | 34 | 34 | 59 |
+| （兜底） | 任意/未识别 | — | `11509,20506,38002,50504` | `HuaGuDuo.toc` | 四端全量 | 111 | 111 | 136 |
 
 - 「TOC 内 .lua」= 该 TOC 里以 `.lua` 结尾的加载行数（与 `tools/check_toc.py` 同口径），
   2026-12-31 语音下线后实测值；历史轮次的数字与差值来源见 §6.1。
@@ -70,15 +70,15 @@ Vanilla 为 diff=24 且与基线完全一致 —— 不是 diff=0，原因见 §
 | 项 | Vanilla | TBC | Wrath | Mists | 兜底 |
 | --- | --- | --- | --- | --- | --- |
 | Interface | 11509 | 20506 | 38002 | 50504 | `11509,20506,38002,50504` |
-| TOC 内 .lua（本轮实测，载具战轮：+`Core\Vehicle.lua`） | 41 | 48 | 51 | 55 | 132 |
+| TOC 内 .lua（本轮实测，P3 轮：在 P2 基础上 +`Core\HudProfile.lua`） | 45 | 52 | 55 | 59 | 136 |
 | APL 池文件 / 专精 | 20 | 27 | 30 | 34 | 111 |
 | 兼容冒烟 | 55 / 0 | 68 / 0 | 72 / 0 | 74 / 0 | — |
 | 逐专精逐拍（对 M3 基线） | 20 专精 / 360 拍 **diff=24（§6.3）** | 27 / 486 diff=0 | 30 / 540 diff=0 | 34 / 612 diff=0 | 111 专精 / 1998 拍（Vanilla 段 diff=24） |
-| UI 加载冒烟（`ui_smoke`） | 525 / 0 | 524 / 0 | 524 / 0 | 524 / 0 | 524 / 0 |
-| 预置存档回归（`HGD_SEED_SV=1`） | 528 / 0 | 527 / 0 | 527 / 0 | 527 / 0 | 527 / 0 |
+| UI 加载冒烟（`ui_smoke`） | 842 / 0 | 841 / 0 | 841 / 0 | 841 / 0 | 841 / 0 |
+| 预置存档回归（`HGD_SEED_SV=1`） | 845 / 0 | 844 / 0 | 844 / 0 | 844 / 0 | 844 / 0 |
 | 实机（M6 四端） | 待 QA 签字 | 待 QA 签字 | 待 QA 签字 | 待 QA 签字 | — |
 
-- 安装包口径：**151 文件** = 132 `.lua` + 12 `.tga` + 5 个 TOC + 2 个根级合规物（`LICENSE`、`THIRD_PARTY_NOTICES.md`），
+- 安装包口径：**155 文件** = 136 `.lua` + 12 `.tga` + 5 个 TOC + 2 个根级合规物（`LICENSE`、`THIRD_PARTY_NOTICES.md`），
   五 TOC 版本 5.0.0，**包内音频 0 个**；`docs/ tools/ contracts/ .git/ *.ps1 *.json` 一律不进包。
 - 历史值更正：版本隔离轮候选包实测 **5003** 文件（133 `.lua` + 12 `.tga` + 4851 音频 + 5 TOC + 2 合规物），
   旧稿写 5005（多算 2，其算法未能复现）；本轮 150 = 5003 − 4851（音频）− 2（`Data\VoiceIndex.lua`、`UI\Voice.lua`）。
@@ -99,13 +99,17 @@ Vanilla 为 diff=24 且与基线完全一致 —— 不是 diff=0，原因见 §
 | 审计稿 `c04a3f1`（无 `UI\Settings6.lua`、无 `Data\HealSpells.lua`） | 40 | 47 | 50 | 54 | 131 |
 | 集成基线 `ac9e7a6`（含 `UI\Settings6.lua`） | 41 | 48 | 51 | 55 | 132 |
 | 版本隔离轮 `fix/version-isolation`（`dc6c070`，含 `Data\HealSpells.lua`） | 42 | 49 | 52 | 56 | 133 |
-| 本轮实测（`feat/ui-vehicle`，基于 `refactor/remove-voice`：+`Core\Vehicle.lua`） | 41 | 48 | 51 | 55 | 132 |
+| P1 轮实测（`feat/hud-p1`，基于 `refactor/remove-voice`：+`Core\Vehicle.lua` +`Data\SpecRole.lua` +`UI\HudLayout.lua`） | 43 | 50 | 53 | 57 | 134 |
+| P2 轮实测（`feat/hud-p2`，基于 `feat/hud-p1`：+`UI\HudPanels.lua`） | 44 | 51 | 54 | 58 | 135 |
+| 本轮实测（`feat/hud-p3`，基于 `feat/hud-p2`：+`Core\HudProfile.lua`；基底仍为 `refactor/remove-voice`） | 45 | 52 | 55 | 59 | 136 |
 | APL 池文件 / 可加载专精 | 20 | 27 | 30 | 34 | 111 |
 
 - 逐段差值（四端与兜底同步，每个 flavor 段各登记一次）：
   `c04a3f1` 40 → `ac9e7a6` 41 = `UI\Settings6.lua`（`ff4f05b` 引入）；
   `ac9e7a6` 41 → `dc6c070` 42 = `Data\HealSpells.lua`（A01 治疗表迁出引擎）；
   `dc6c070` 42 → 本轮 40 = 删 `Data\VoiceIndex.lua` 与 `UI\Voice.lua` 两行（−2）。
+  P1 轮 43 → P2 轮 44 = 新增 `UI\HudPanels.lua`（动态状态行：目标状态行 + 追踪光环行）。
+  P2 轮 44 → P3 轮 45 = 新增 `Core\HudProfile.lua`（HUD 版本化配置档：导出/预览/应用/取消）。
 - **旧稿更正**：旧稿把 `41 | 48 | 51 | 55 | 132` 标成审计稿 `c04a3f1`，实测该组是集成基线 `ac9e7a6`；
   `c04a3f1` 实测为 `40 | 47 | 50 | 54 | 131`。旧稿把版本隔离轮兜底写成 `134`，实测 `133`（差 1，
   旧算法未能复现），现统一以 TOC 行数为准。
@@ -118,15 +122,15 @@ Vanilla 为 diff=24 且与基线完全一致 —— 不是 diff=0，原因见 §
 | --- | --- | --- | --- | --- | --- |
 | 审计稿（`ac9e7a6`） | 573 | 573 | 573 | 574 | 573 |
 | 版本隔离轮实测 | 581 | 580 | 580 | 580 | 580 |
-| 本轮实测（删语音 68 条 + A06/A04 新增 11 条 + P3 帮助页数 1 条） | 525 | 524 | 524 | 524 | 524 |
+| 本轮实测（P3：删语音 68 条 + A06/A04 新增 11 条 + P3 §19 配置档 54 条） | 842 | 841 | 841 | 841 | 841 |
 
 - 读数命令：`COMPAT_PROFILE=<vanilla|tbc|titan|mop> HGD_TOC=<对应 TOC> lua tools/ui_smoke.lua`
-  （包内复跑因无 `docs/` 会跳过 §13.6 的文档对拍，计数比源码树少 8 条：包内 517/516 vs 源码树 525/524，属预期）
+  （包内复跑因无 `docs/` 会跳过 §13.6 的文档对拍，计数比源码树少 8 条：包内 833/834 vs 源码树 841/842，属预期）
   （预置存档口径再加 `HGD_SEED_SV=1`；兜底口径用 `HGD_TOC=HuaGuDuo.toc`）。
 - 版本隔离轮的差值来自新增的 §13（A04 门控 5 条 + A06 文档读数 2 条）；桩同时补了 `Disable`/`Enable`/`IsEnabled`
   的启用态读回（此前落到"未知键空实现"，置灰行为无法断言）。
 - 本轮计数下降 68 条：删除语音音频/播报/音色用例（§5/§6/§7.5/§7.6/§11.5/§12.7/§12.13–.14），
-  另以 §12.7「已删键零命中 / 零残留」负向断言替代；预置存档口径同步为 528 / 527 / 527 / 527 / 527，0 失败。
+  另以 §12.7「已删键零命中 / 零残留」负向断言替代；预置存档口径同步为 845 / 844 / 844 / 844 / 844，0 失败。
   A06 轮又把 §13.6 从「写死文档数字」改成「文档值 == 现算值」并补 A04 P2 能力位用例，故 +11。
 
 ### 6.3 Vanilla 逐拍：是 diff=24，不是 diff=0（方向与技能名已更正）
