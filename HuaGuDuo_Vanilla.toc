@@ -29,6 +29,8 @@ Data\Mechanism.lua
 Data\BurstPolicy.lua
 # 2026-12-30 版本隔离 A01: 治疗技能表按 flavor 分键, 加载期登记(本端为空表, 不登记不报错)
 Data\HealSpells.lua
+# 2027-01-02 Adaptive HUD P1: 专精职责声明表(纯数据, 34 键; 只被 UI\HudLayout.lua 读取)
+Data\SpecRole.lua
 APL\HGD_APLUtil.lua
 APL\HGD_HealerCore.lua
 
@@ -69,6 +71,8 @@ Core\Vehicle.lua
 # M7 载具战(feat/ui-vehicle): 载具检测(走 Core\Compat 三级级联) + autoOff/keep/custom 三档 +
 # 载具循环槽(复用 APL 导入链路). 不碰安全按钮/键位; UI\HudManager/UI\UI 读它的休眠标记
 UI\HudManager.lua
+# 2027-01-02 Adaptive HUD P1: HUD 布局管理器(四职责模板 + classic 保持 P0 三槽路径)
+UI\HudLayout.lua
 UI\UI.lua
 # 2026-12-30 六页设置面板(feat/settings-6page): 新面板默认入口, 依赖 UI/UI.lua 的注册表与配色表
 UI\Settings6.lua
