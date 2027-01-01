@@ -2127,7 +2127,7 @@ local function fbRefresh()
 		--[文本达预算上限时如实说明"只保留了最近一段", 避免用户以为前半段被吞]
 		if tonumber(st.truncated) == 1 then
 			lines[#lines + 1] = string.format(
-				"文本达上限，仅保留最近 %.0f 秒（截断起点 %.1fs；更早事件已丢弃）",
+				"文本达上限，仅保留最近 %.1f 秒（截断起点 %.1f 秒；更早事件已丢弃）",
 				tonumber(st.keptSecs) or 0, tonumber(st.keptFrom) or 0)
 		end
 		lines[#lines + 1] = "已选中本段文本，请按 Ctrl+C（可反复点『复制本段(Ctrl+C)』重新选中）"

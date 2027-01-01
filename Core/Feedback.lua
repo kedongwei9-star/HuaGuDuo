@@ -718,6 +718,12 @@ local function fmtNum(v)
 	return string.format("%.2f", v)
 end
 
+--[秒数对外统一 1 位小数: 避免 57.799999999947 这种浮点尾巴进面板与文本]
+local function round1(v)
+	v = tonumber(v) or 0
+	return math.floor(v * 10 + 0.5) / 10
+end
+
 local function formatEvent(e)
 	local parts = { e.tag, string.format("t=%.2f", e.t) }
 	local order = FIELD_ORDER[e.tag] or {}
@@ -783,26 +789,37 @@ local function buildText(clipChannel, reason)
 	local dropN = state.drop
 	local truncated = 0
 	local keptFrom = 0
+	local keptN = #body
 	local text = assemble(body, dropN, 0, 0, clipChannel, reason)
 	if #text > FB.MAX_CHARS then
 		--[超预算: 整行丢头, 保留尾部(最近的事件对复盘最有用).
-		-- 头部 truncated=1 + kept_from=窗口起点, 面板据此提示"仅保留最近 X 秒"]
+		-- 只用"整行丢 + 重新组装", 绝不做按字节 sub: 字节切会把末行切成 "reason=user_sto"
+		-- 这种半行, 既解析不了也会让 X 行丢失. 头部 n/drop/kept_from 位数变化会让长度抖动,
+		-- 所以每轮都重新组装并复核, 直到放得下(最多再多丢几行)]
 		truncated = 1
-		local over = #text - FB.MAX_CHARS
 		local i = 1
+		local over = #text - FB.MAX_CHARS
 		while over > 0 and i <= #body do
 			over = over - (#body[i] + 1)
-			dropN = dropN + 1
 			i = i + 1
 		end
-		local rest = {}
-		for k = i, #body do rest[#rest + 1] = body[k] end
-		local firstKept = state.events[i]
-		keptFrom = (firstKept and firstKept.t) or (state.dur or rel())
-		text = assemble(rest, dropN, truncated, keptFrom, clipChannel, reason)
-		if #text > FB.MAX_CHARS then text = text:sub(1, FB.MAX_CHARS) end
+		local function rebuild(startIdx)
+			local rest = {}
+			for k = startIdx, #body do rest[#rest + 1] = body[k] end
+			local ev = state.events[startIdx]
+			local kf = (ev and ev.t) or (state.dur or rel())
+			return assemble(rest, state.drop + (startIdx - 1), 1, kf, clipChannel, reason), kf
+		end
+		text, keptFrom = rebuild(i)
+		while #text > FB.MAX_CHARS and i < #body do
+			i = i + 1
+			text, keptFrom = rebuild(i)
+		end
+		keptN = #body - i + 1
+		if keptN < 0 then keptN = 0 end
+		dropN = state.drop + (i - 1)
 	end
-	return text, truncated, keptFrom
+	return text, truncated, keptFrom, keptN, dropN
 end
 
 --[切段: 只在行边界切, 每段 ≤ maxBytes; 拼回必须与原文一致(预览"上一段/下一段"不丢内容)]
@@ -890,7 +907,7 @@ function FB.stop(reason, noCopy)
 	removeSink()
 	unhookEnable()
 	teardownFrames()
-	local text, truncatedN, keptFrom = buildText("editbox", state.reason)
+	local text, truncatedN, keptFrom, keptN, droppedN = buildText("editbox", state.reason)
 	--[剪贴板: 先按调用期能力试一次; 成功则把头部 clip= 改成 api(并把同一份文本重写一次, 保持剪贴板与预览一致).
 	-- noCopy: 非用户主动"停止并复制"的收尾(登出/禁用/上限自停/清空)不碰用户剪贴板.
 	-- 无论成败都不打印"已复制": 没有回读手段, 只能告诉用户"走了哪个通道"]
@@ -904,18 +921,24 @@ function FB.stop(reason, noCopy)
 		end
 	end
 	state.clip = clipChannel
+	--[计数单一事实源: n/drop 取自实际写进文本的行数(buildText 的返回值), 面板/命令只读这里,
+	-- 否则截断后面板会显示"事件数"= 缓冲条数, 与文本头 n= 对不上]
+	local keptCount = keptN or #state.events
+	local dropCount = droppedN or state.drop
 	state.result = {
 		text = text,
 		clip = clipChannel,
 		segments = FB.splitSegments(text, FB.SEG_CHARS),
 		reason = state.reason,
-		dur = state.dur,
-		n = #state.events,
-		drop = state.drop,
+		dur = round1(state.dur or 0),
+		n = keptCount,
+		drop = dropCount,
 		truncated = truncatedN or 0,
-		keptFrom = keptFrom or 0,
-		--[面板提示用: 超预算时只保留最近这么长一段(秒)]
-		keptSecs = (truncatedN == 1) and ((state.dur or 0) - (keptFrom or 0)) or (state.dur or 0),
+		keptFrom = round1(keptFrom or 0),
+		--[面板提示用: 超预算时只保留最近这么长一段(秒, 1 位小数)]
+		keptSecs = (truncatedN == 1)
+			and round1((state.dur or 0) - (keptFrom or 0))
+			or round1(state.dur or 0),
 	}
 	state.segIndex = 1
 	return true, state.result
@@ -1035,9 +1058,10 @@ end
 function FB.status()
 	return {
 		active = state.active == true,
-		n = #state.events,
-		secs = state.active and rel() or (state.dur or 0),
-		drop = state.drop or 0,
+		--[与文本头同源: 有结果时用结果里的 n/drop(截断后的真实行数), 录制中才用缓冲计数]
+		n = (state.result and state.result.n) or #state.events,
+		secs = state.active and rel() or (state.result and state.result.dur) or (state.dur or 0),
+		drop = (state.result and state.result.drop) or (state.drop or 0),
 		rec = state.rec,
 		clip = FB.clip(),
 		segments = FB.segmentCount(),

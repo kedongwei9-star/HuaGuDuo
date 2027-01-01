@@ -5533,6 +5533,8 @@ do
 		local st20c = FB20.status() or {}
 		ok(tonumber(st20c.truncated) == 1 and (tonumber(st20c.keptSecs) or 0) > 0,
 			"20.6h: status 暴露 truncated/keptSecs(kept=" .. tostring(st20c.keptSecs) .. "s)")
+		print(string.format("  · 20.6 实测: 满环长名 → %d 字符 / %d 段",
+			#text20c, FB20.segmentCount()))
 
 		-- 录制上限: 条数到顶自动停止(X reason=limit), 帧同时销毁
 		ok(type(FB20.MAX_SECONDS) == "number" and FB20.MAX_SECONDS > 0
@@ -5895,9 +5897,59 @@ do
 					.. " 字符=" .. #tH20 .. ")")
 				ok((tonumber(stH20.keptSecs) or 0) > 0 and (tonumber(stH20.keptSecs) or 0) < 160,
 					"20.14g: 保留下限 < 总时长(仅保留最近 " .. tostring(stH20.keptSecs) .. " 秒)")
-				print(string.format("  · 20.14f 实测: 160 s 高强度 → 保留 %d 字符 / 最近 %.0f s(起点 %.1f s)",
-					#tH20, tonumber(stH20.keptSecs) or 0, kf20 or 0))
+				print(string.format("  · 20.14f 实测: 160 s 高强度 → 保留 %d 字符 / %d 段 / 最近 %.1f s(起点 %.1f s)",
+					#tH20, FB20.segmentCount(), tonumber(stH20.keptSecs) or 0, kf20 or 0))
 				ok((tonumber(tH20:match("drop=(%d+)")) or 0) > 0, "20.14h: 环形/预算有丢旧事件(drop>0)")
+
+				--[N-e1: 预算兜底必须"整行截断"——每行都要能解析、末行必须是完整 X 行,
+				-- 绝不允许出现被字节切断的 "reason=user_sto" 这种残行]
+				local badEdges20, evLines20, badFirst20 = 0, 0, ""
+				local headSeen20 = false
+				for ln in tH20:gmatch("[^\n]+") do
+					if ln:sub(1, 7) == "HGD-FB " then
+						headSeen20 = true
+					elseif ln:sub(1, 2) == "X " then
+						--[Lua 模式没有 |, 拆成"结构匹配 + 枚举成员"两步; 残行(如 reason=user_sto)两处都会红]
+						local structOk20 = ln:match(
+							"^X t=%d+%.%d%d n=%d+ drop=%d+ truncated=[01] reason=[%a_]+$") ~= nil
+						local enumOk20 = (ln:find("reason=user_stop", 1, true)
+							or ln:find("reason=logout", 1, true)
+							or ln:find("reason=disabled", 1, true)
+							or ln:find("reason=error", 1, true)
+							or ln:find("reason=limit", 1, true)) ~= nil
+						if not (structOk20 and enumOk20) then
+							badEdges20 = badEdges20 + 1
+							if badFirst20 == "" then badFirst20 = ln end
+						end
+					else
+						evLines20 = evLines20 + 1
+						if not ln:match("^%u t=%d+%.%d%d ") then
+							badEdges20 = badEdges20 + 1
+							if badFirst20 == "" then badFirst20 = ln end
+						end
+					end
+				end
+				local lastLine20 = tH20:match("([^\n]+)$") or ""
+				ok(headSeen20 and badEdges20 == 0 and lastLine20:sub(1, 2) == "X ",
+					"20.14k: 截断后每行完整可解析且末行是 X(残行 " .. badEdges20.. " " .. badFirst20 .. ")")
+				ok(tH20:find("reason=user_sto\n", 1, true) == nil
+					and tH20:find("reason=user_sto$", 1, true) == nil
+					and lastLine20:find("reason=user_stop", 1, true) ~= nil,
+					"20.14k2: 无被切断的 reason 字段(" .. lastLine20 .. ")")
+				--[N-e2: 面板与文本头必须同一计数源]
+				local headN20 = tonumber(tH20:match(" n=(%d+)"))
+				local headDrop20 = tonumber(tH20:match(" drop=(%d+)"))
+				local stH20b = FB20.status() or {}
+				ok(headN20 == evLines20 and tonumber(stH20b.n) == headN20
+					and tonumber(stH20b.drop) == headDrop20,
+					"20.14l: 面板 n/drop 与文本头一致(head n=" .. tostring(headN20)
+					.. " 行=" .. evLines20 .. " 面板 n=" .. tostring(stH20b.n)
+					.. " drop=" .. tostring(stH20b.drop) .. "/" .. tostring(headDrop20) .. ")")
+				--[N-e3: keptSecs 不能带浮点尾巴]
+				local ks20 = tonumber(stH20b.keptSecs) or 0
+				ok(math.abs(ks20 * 10 - math.floor(ks20 * 10 + 0.5)) < 1e-9
+					and tostring(ks20):find("%.%d%d") == nil,
+					"20.14m: keptSecs 四舍五入到 1 位小数(实际 " .. tostring(ks20) .. ")")
 
 				-- 600 秒边界: 命中即停并写 reason=limit
 				clock20d = 3000
