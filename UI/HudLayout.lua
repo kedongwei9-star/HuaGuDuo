@@ -578,8 +578,14 @@ local specWatcher
 local function ensureSpecWatcher()
 	if specWatcher then return specWatcher end
 	specWatcher = CreateFrame("Frame", "HuaGuDuoHudRoleWatcher", UIParent)
-	specWatcher:RegisterEvent("SPELLS_CHANGED")
-	specWatcher:RegisterEvent("PLAYER_TALENT_UPDATE")
+	--[只订阅"四端都存在"的事件: SPELLS_CHANGED(学/删/重置技能与天赋) + CHARACTER_POINTS_CHANGED;
+	-- PLAYER_TALENT_UPDATE 在经典旧世客户端不一定存在, 不赌事件名(注册失败也只是少一个触发口)]
+	local function listen(ev)
+		local okr = pcall(function() specWatcher:RegisterEvent(ev) end)
+		return okr
+	end
+	listen("SPELLS_CHANGED")
+	listen("CHARACTER_POINTS_CHANGED")
 	specWatcher:SetScript("OnEvent", function() HudLayout.handleSpecChanged() end)
 	bumpFrames()
 	return specWatcher
