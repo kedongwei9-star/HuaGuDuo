@@ -783,7 +783,13 @@ HGDP1 ver=1 density=minimal adaptive=true roleLayout=classic scale=1 sideScale=0
 - 查询口：`HudProfile.moduleSwitch(id[, db]) → true/false/nil`、`moduleOn(id[, db]) → bool`。
   解析顺序：**按专精块 → 全局 `"*"` → `nil`（没登记，按开启）**；专精键来源与 `HudLayout.currentSpecKey` 相同（`APL.key`）。
 - `UI/HudManager.lua` 的 `switchOff(id)` 在 `effectiveCond` 与 `refresh` 的活跃判定里生效，
-  优先级**高于**能力门/状态门（用户显式关闭 = 最高优先级），`stateOf(id)` 会得到 `"off"`。
+  优先级**高于**密度门/能力门/状态门（用户显式关闭 = 最高优先级），`stateOf(id)` 会得到 `"off"`。
+- **与 R1 重绘门（`bandContentAllowed`）的叠加**：R1 的 0.05s 显示循环（`updateDisplay→bandApply`）
+  会问 `HudManager.bandContentAllowed()`；该函数**首行**先查 `switchOff("hud.band")`，
+  因此"显式关闭"同样压过重绘门——不会出现"设置里关了、显示循环又把推荐画回来"。
+  两套门是**与**关系（全部通过才画），顺序为：显式关闭 → 面板显隐 → 状态门 → 能力门。
+  `ui_smoke §19.9d` 在 S1（正常绘制）下显式关闭 `hud.band`，连拍 3 次仍为空且
+  `bandContentAllowed=false`，锁死"叠加而不是二选一"。
 - 关闭只影响**显示**：推荐计算、按键、施法、APL 全不受影响（组限额与场景签名不变）。
 - **紧急提示（`hud.temp`）不提供开关**：按验收口径"低血提示常开"，`HudProfile.MODULES` 故意不含它。
 
@@ -815,7 +821,8 @@ HGDP1 ver=1 density=minimal adaptive=true roleLayout=classic scale=1 sideScale=0
   19.2 未知字段忽略且合法字段生效；19.3 限幅 / 非法枚举不落盘；19.4 导入串不执行 Lua（含拒绝路径）；
   19.5 导出键集 == 恢复默认键集 + map 键不进平铺串；19.6 空存档 `applyDefaults` 与注册表默认逐键一致；
   19.7 预览/暂存/取消都不改 db，只有 `commit` 落盘；19.8 导出→导入往返一致（含按专精模块与职责覆盖）；
-  19.9 版本戳 + 模块开关真的挡住调度层；19.10 面板/命令入口与"未重排 PAGES"。
+  19.9 版本戳 + 模块开关真的挡住调度层；19.9d 显式关闭与 R1 重绘门叠加（显式关闭优先）；
+  19.10 面板/命令入口与"未重排 PAGES"。
 - **负向注入**：① `apply` 忽略 `ver` 不匹配 → 19.1/19.1b/19.1c 必须翻红；
   ② `preview` 顺手写 db → 19.7/19.7b/19.7d/19.7f 必须翻红。两条都已在 2027-01-02 实跑验证
   （见 `HGD-P3-EVIDENCE.md`）。
