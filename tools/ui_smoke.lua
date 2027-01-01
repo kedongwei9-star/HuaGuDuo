@@ -3280,6 +3280,12 @@ do
 		ok(HD15.capabilities() == caps15, "15.3d: 能力探测结果被缓存(两次调用同一实例, 不重复探测)")
 		fireEvent("SPELLS_CHANGED")
 		ok(HD15.capabilities() ~= caps15, "15.3e: SPELLS_CHANGED 让能力缓存失效并重建")
+		--[D2: PLAYER_ENTERING_WORLD 的失效是实打实的代码分支(装载期缓存不作数), 同样要断言 ——
+		-- 否则"缓存永不过期"或"只在 SPELLS_CHANGED 失效"两种实现都能让 15.3d/e 变绿]
+		local capsPew15 = HD15.capabilities()
+		fireEvent("PLAYER_ENTERING_WORLD")
+		ok(HD15.capabilities() ~= capsPew15,
+			"15.3f: PLAYER_ENTERING_WORLD 也让能力缓存失效并重建(进入世界后重探一次)")
 
 		--[15.4 组限额矩阵: 把既有常驻模块的密度集合临时清空, 只留下面 4 个 P2 模块,
 		-- 这样"被挤掉"只可能来自组限额, 不会与总限额 LIMIT 混淆; 末尾整段恢复]
@@ -3334,6 +3340,29 @@ do
 		end
 		ok(#capsBad15 == 0, "15.4g: 三档密度各组占用均未超 GROUP_LIMIT"
 			.. (#capsBad15 > 0 and ("(超限: " .. table.concat(capsBad15, " ") .. ")") or ""))
+
+		--[D3 端到端: "temp 不参与组限额"原先只有 group/cap 的结构性断言, 这里补真跑一遍 ——
+		-- 此刻 party 组已被 t15.party1/2 占满(2/2), 再注册一个 temp=true 且 displayGroup=party
+		-- 的模块: 若 temp 真参与限额, 它会被组限额挡在门外 → 15.4i 必翻红(负向注入见证据日志)]
+		local okTemp15 = HM15.register("t15.temp", {
+			priority = 2,
+			temp = true,
+			densities = { "minimal", "standard", "assist" },
+			displayGroup = "party",
+			Show = noop15, Hide = noop15,
+		})
+		ok(okTemp15, "15.4h: temp 模块注册成功(t15.temp, displayGroup=party, temp=true)")
+		for _, d15 in ipairs({ "minimal", "standard", "assist" }) do
+			gdb15.hudDensity = d15
+			HM15.refresh(true)
+			local used15, body15 = groups15(hudstats15())
+			ok(active15("t15.temp"),
+				"15.4i[" .. d15 .. "]: 组已占满(party="
+				.. tostring(used15.party and used15.party.used or "-")
+				.. "/2)后注册的 temp 仍然 active(temp 不参与组限额; 读数为 " .. tostring(body15) .. ")")
+			ok((used15.party and used15.party.used or 0) <= 2,
+				"15.4j[" .. d15 .. "]: temp 未被算进 party 占用(占用口径与总限额一致: 临时层不占常驻名额)")
+		end
 
 		-- 15.5 恢复既有模块后: core 组不被组限额挤掉, aux 组上限 1 生效
 		for id, dens in pairs(saved15) do
