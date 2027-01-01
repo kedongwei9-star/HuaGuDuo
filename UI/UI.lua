@@ -177,6 +177,13 @@ SETTINGS.keys = {
 	-- 不进设置串(跨端/跨专精的临时覆盖不该跟着导出串走), 也不参与恢复默认(避免误清玩家的熊德覆盖);
 	-- DRUID:FERAL 猫/熊同 token, 熊德只能靠这张表显式覆盖为 tank, 不做自动判定]
 	{ key = "hudRoleOverride", kind = "map", group = "spec", page = 2 },
+	--[2027-01-02 Adaptive HUD P3: HUD 模块独立开关(map: "*"=全局 / "CLASS:SPEC"=按专精覆盖;
+	-- 只存关闭项 false, 未列出=开启). 非标量不进平铺设置串, 由 Core/HudProfile 的配置档导入/导出;
+	-- spage=3 落在 HUD 显示页, 参与"恢复全部默认"(清成空表 = 全部开启)]
+	{ key = "hudModules", kind = "map", group = "internal", page = 2, spage = 3 },
+	--[2027-01-02 Adaptive HUD P3: 最近一次应用的配置档版本戳({version,scheme,appliedAt,fields}).
+	-- 只做审计与展示, 不作真源(扁平 db.* 永远是唯一真源)]
+	{ key = "hudProfile", kind = "map", group = "internal", page = 2, spage = 3 },
 	-- 内部/调试/按专精调参: 登记在册(禁止再散写), 不参与设置串
 	{ key = "autoBurst", kind = "bool", def = true, group = "internal", page = 3 },
 	{ key = "useDirectDispatch", kind = "bool", def = true, group = "internal", page = 2, ctl = "ddCb", spage = 5 },
@@ -5219,6 +5226,8 @@ print("花咕朵: /hgd diag 专精诊断 /hgd detect 施放对比 /hgd data 数�
 print("花咕朵: /hgd test 查看APL状态 /hgd test w 监控推荐10秒 /hgd export 导出设置 /hgd import <串> 导入设置 /hgd evalfloor <ms> 空闲求值下限")
 --[2026-12-30 M6 阶段1: HUD 调度层性能/场景读数(方案 §9 建议记录项); perf 为 QA 习惯叫法的别名]
 print("花咕朵: /hgd hudstats(/hgd perf) HUD 调度统计(密度/场景/刷新/活跃模块/Frame/错误)")
+--[2027-01-02 Adaptive HUD P3: HUD 配置档(先预览后应用; 纯文本, 不执行 Lua)]
+print("花咕朵: /hgd profile [export|import <串>|apply|cancel] HUD 配置档(导出/预览/应用/取消)")
 --[2026-12-30 M6 一键驱散: 开关/本端法术表/动作行/当前选择]
 print("花咕朵: /hgd dispel 一键驱散状态(开关/本端驱散法术/动作行/当前选择)")
 --[M7 载具战: 状态与三档切换]
@@ -5632,6 +5641,56 @@ if C_Spell and C_Spell.GetSpellCooldown then
 local ok, c = pcall(C_Spell.GetSpellCooldown, id2)
 if ok and c then
 print(string.format("C_Spell.GetSpellCooldown: start=%s dur=%s", tostring(c.startTime), tostring(c.duration)))
+end
+end
+elseif msg == "profile" or msg:match("^profile%s") then
+
+--[2027-01-02 Adaptive HUD P3: HUD 版本化配置档(纯文本 k=v, 不执行任何 Lua).
+-- 子命令: 空=状态 / export=导出 / import <串>=预览(不落盘) / apply=应用暂存 / cancel=取消暂存]
+local HP = HuaGuDuo.HudProfile
+if not (HP and type(HP.preview) == "function") then
+print("花咕朵[配置档] 模块未加载(Core/HudProfile.lua)")
+else
+local sub = rawMsg:match("^%S+%s+(.*)$") or ""
+if sub == "" then
+local r = HP.report()
+print(string.format("花咕朵[配置档] 版本=%s 暂存=%s 最近应用=%s", tostring(HP.VERSION),
+r.pending and "有(apply 应用 / cancel 取消)" or "无",
+r.last and (r.last.applied and (tostring(r.last.applied) .. " 个字段") or tostring(r.last.reason)) or "从未"))
+elseif sub == "export" then
+print("花咕朵[配置档] " .. HP.serialize(HP.capture(db)))
+elseif sub:match("^import%s") then
+local pv = HP.stage(sub:match("^import%s+(.+)$") or "", db)
+if not pv.ok then
+print("花咕朵[配置档] 已拒绝: " .. tostring(pv.reason) .. "（未改动任何设置）")
+else
+local parts = {}
+for i = 1, #pv.changes do
+parts[#parts + 1] = tostring(pv.changes[i].key) .. "=" .. tostring(pv.changes[i].to)
+end
+print(string.format("花咕朵[配置档] 预览 %d 项变更（尚未写入）: %s", #pv.changes, table.concat(parts, " ")))
+print("花咕朵[配置档] 确认无误后执行 /hgd profile apply; 放弃执行 /hgd profile cancel")
+end
+elseif sub == "apply" then
+local okA, repA = HP.commit(db)
+if okA then
+applyBrandScale(db.scale or 1)
+applyHudVisibility()
+if db.x or db.y then
+panel:ClearAllPoints()
+panel:SetPoint("CENTER", UIParent, "CENTER", db.x or 0, db.y or 0)
+end
+if HuaGuDuo.HudManager then HuaGuDuo.HudManager.refresh(true) end
+if UI.layoutHud then UI.layoutHud() end
+print(string.format("花咕朵[配置档] 已应用 %d 个字段", tonumber(repA and repA.applied) or 0))
+else
+print("花咕朵[配置档] 未应用: " .. tostring(repA and repA.reason or "无暂存"))
+end
+elseif sub == "cancel" then
+HP.cancel()
+print("花咕朵[配置档] 已取消暂存（未改动任何设置）")
+else
+print("花咕朵[配置档] 用法: /hgd profile | export | import <串> | apply | cancel")
 end
 end
 elseif msg == "export" then

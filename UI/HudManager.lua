@@ -571,6 +571,16 @@ local function levelNow()
 end
 HudManager.levelNow = levelNow
 
+--[2027-01-02 P3 模块独立开关: 配置层(db.hudModules)显式关闭的模块直接不进活跃集合.
+-- 只查显式 false(未登记 = 不受影响), 查询口归 Core/HudProfile, 调度层不重复解释存档结构]
+local function switchOff(id)
+	local HP = HuaGuDuo.HudProfile
+	if not (type(HP) == "table" and type(HP.moduleSwitch) == "function") then return false end
+	local ok, v = pcall(HP.moduleSwitch, id)
+	return ok and v == false
+end
+HudManager.switchOff = switchOff
+
 --[审计口: 当前状态下该模块被"状态策略/能力门"挡住的原因(S4 / S0..S3); 未被挡 = nil]
 function HudManager.stateOf(id)
 	local m = modules[id]
@@ -587,6 +597,7 @@ function HudManager.effectiveCond(id)
 	local ctx = { density = density(), auto = autoAdapt(), scene = sc,
 		suspended = (not hudShown) or (sc.dead == true), level = level, state = code, s4 = false }
 	if not m.densities[density()] then return false, "density" end
+	if switchOff(m.id) then return false, "switch" end
 	local okCap, which = capsOk(m)
 	if not okCap then return false, which end
 	if not stateAllowed(m, level) then return false, "S" .. tostring(level) end
@@ -657,6 +668,8 @@ local m = order[i]
 local active = m.densities[d] and true or false
 local tag = nil
 local capWhich = nil
+--[P3: 模块独立开关先于能力门/状态门生效(用户显式关闭 = 最高优先级)]
+if active and switchOff(m.id) then active = false tag = "off" end
 if active then
 local okCap, which = capsOk(m)
 if not okCap then

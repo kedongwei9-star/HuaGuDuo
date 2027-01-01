@@ -101,6 +101,9 @@ local META = {
 	hudAutoAdapt = { "场景自动适配", "按战斗/目标/队伍/移动自动调整显示组合", "changjingzidong hudautoadapt cjzd" },
 	--[Adaptive HUD P1: 四职责布局. 只改"看什么"(槽位/队伍列), 不改推荐与施法; 默认经典=P0 三槽]
 	hudRoleLayout = { "职责布局", "经典=保持 P0 三槽（默认）/ 自动=按专精职责换槽位模板（治疗另含队伍列）", "zhizebuju role layout zzbb" },
+	--[Adaptive HUD P3: 模块独立开关(map)与版本化配置档(map). 都只影响显示, 不碰推荐/施法与按键]
+	hudModules = { "模块开关", "逐个关闭 HUD 模块（只影响显示；推荐、按键与施法照常）", "mokuai switch mkkg mokuai" },
+	hudProfile = { "配置档", "HUD 配置档（版本化纯文本；先预览、确认后才写入）", "peizhidang profile pzd 配置档" },
 	hideAutoAttack = { "隐藏普攻兜底", "按专精保存：兜底回普攻时保持上一个技能图标", "yincangpugong hideautoattack ycpg" },
 	dispelEnabled = { "一键驱散（治疗）", "仅治疗专精生效；默认关闭；战斗中切换脱战后生效", "yijianqusan dispel yjqs" },
 	healThreshold_flash = { "快速治疗阈值", "血量低于该百分比才用快速治疗", "kuaisuzhiliao healflash kszl" },
@@ -539,6 +542,33 @@ local function addBool(page, card, y, key, sec)
 	return y - ROW_H
 end
 
+--[Adaptive HUD P3: 模块独立开关行(绑定 db.hudModules["*"][模块 id]).
+-- 与 addBool 的区别只在读写位置(单个 map 子键), 视觉/搜索/折叠口径完全一致;
+-- 关闭时只写 false, 重新开启时把该子键删掉(未列出 = 开启), 避免存档里堆 true]
+local function addModuleBool(page, card, y, label, tip, kw, moduleId, sec)
+	local row, info = baseRow(card, y, nil, label, tip, kw, page)
+	local cb = makeCheck(row, function(v)
+		local d = gdb()
+		if type(d.hudModules) ~= "table" then d.hudModules = {} end
+		local g = d.hudModules["*"]
+		if type(g) ~= "table" then g = {}; d.hudModules["*"] = g end
+		if v then g[moduleId] = nil else g[moduleId] = false end
+		S6.refresh()
+		if HuaGuDuo.HudManager then HuaGuDuo.HudManager.refresh(true) end
+	end)
+	cb:SetPoint("RIGHT", row, "RIGHT", -6, 0)
+	info.refresh = function()
+		local d = gdb()
+		local g = type(d.hudModules) == "table" and d.hudModules["*"]
+		local off = type(g) == "table" and g[moduleId] == false
+		cb:SetChecked(not off)
+	end
+	info.refresh()
+	INFO[#INFO + 1] = info
+	pushSearch(page, sec, label, nil, kw, buildingGroup and buildingGroup.id)
+	return y - ROW_H
+end
+
 local function enumOrder(key)
 	local e = KM[key]
 	local order = ENUM_ORDER[key]
@@ -834,11 +864,82 @@ local function importDialog()
 	})
 end
 
+--[Adaptive HUD P3: 配置档导入/导出. 导入固定两步(预览 → 应用), 取消只清暂存、不落盘;
+-- 串由 Core/HudProfile 解析(纯文本 k=v, 不执行 Lua), 面板只负责展示与确认]
+local function profileExportDialog()
+	local HP = HuaGuDuo.HudProfile
+	if not (HP and HP.serialize and HP.capture) then
+		print("花咕朵[配置档] 模块未加载(Core/HudProfile.lua)")
+		return
+	end
+	local s = HP.serialize(HP.capture(_G.HuaGuDuoDB))
+	S6.showDialog("导出配置档", "复制下面的配置档串（纯文本，不执行 Lua）；到别的角色/客户端用『导入配置档』粘贴", {
+		edit = true, text = s, ok = "关闭",
+	})
+	print("花咕朵[配置档] " .. s)
+end
+
+local function profileImportDialog()
+	local HP = HuaGuDuo.HudProfile
+	if not (HP and HP.stage and HP.commit) then
+		print("花咕朵[配置档] 模块未加载(Core/HudProfile.lua)")
+		return
+	end
+	S6.showDialog("导入配置档（1/2 预览）", "粘贴配置档串，先预览变更；确认后才写入存档（版本不符会被整份拒绝）", {
+		edit = true, text = "", ok = "预览",
+		onCancel = function() HP.cancel() end,
+		onOK = function(txt)
+			if not (txt and txt ~= "") then return end
+			local pv = HP.stage(txt, _G.HuaGuDuoDB)
+			if not pv.ok then
+				print("花咕朵[配置档] 已拒绝: " .. tostring(pv.reason) .. "（未改动任何设置）")
+				S6.showDialog("导入拒绝", "配置档被拒绝：" .. tostring(pv.reason) .. "\n原配置未改动。", {
+					ok = "关闭", onCancel = function() HP.cancel() end,
+				})
+				return
+			end
+			local lines = {}
+			for i = 1, #pv.changes do
+				local ch = pv.changes[i]
+				lines[#lines + 1] = string.format("%s：%s → %s", tostring(ch.key), tostring(ch.from), tostring(ch.to))
+			end
+			local msg = string.format("共 %d 项变更（尚未写入）：\n%s", #pv.changes,
+				#lines > 0 and table.concat(lines, "\n") or "（与当前配置一致）")
+			if type(pv.ignored) == "table" and #pv.ignored > 0 then
+				msg = msg .. string.format("\n忽略未知字段 %d 条", #pv.ignored)
+			end
+			S6.showDialog("确认导入配置档（2/2）", msg, {
+				ok = "应用", onCancel = function() HP.cancel() end,
+				onOK = function()
+					local okA, repA = HP.commit(_G.HuaGuDuoDB)
+					if not okA then
+						print("花咕朵[配置档] 未应用: " .. tostring(repA and repA.reason))
+						return
+					end
+					local u = HuaGuDuo.UI
+					if u then
+						if u.applyScale then u.applyScale(gdb().scale or 1) end
+						if u.applyHudVisibility then u.applyHudVisibility() end
+						if u.layoutHud then u.layoutHud() end
+					end
+					if HuaGuDuo.HudManager then HuaGuDuo.HudManager.refresh(true) end
+					--[只有当前就在 HUD 页时才重建(否则 rebuild 会把别的页的滚动子帧换掉)]
+					if curPage == 3 then S6.rebuild(3) else S6.refresh() end
+					print(string.format("花咕朵[配置档] 已应用 %d 个字段", tonumber(repA and repA.applied) or 0))
+				end,
+			})
+		end,
+	})
+end
+
 ACTIONS.apl = { label = "APL 方案", page = 2, run = function() legacyDialog("openAPLPicker", 2) end }
 ACTIONS.spell = { label = "自定义技能", page = 2, run = function() legacyDialog("openSpellList", 3) end }
 ACTIONS.aplImport = { label = "导入 APL", page = 2, run = function() legacyDialog("openAPLImport", 2) end }
 ACTIONS.import = { label = "导入设置", page = 2, run = importDialog }
 ACTIONS.export = { label = "导出设置", page = 2, run = exportDialog }
+--[Adaptive HUD P3: 配置档入口(与 /hgd profile 共用同一份 Core/HudProfile)]
+ACTIONS.profileImport = { label = "导入配置档", page = 3, run = profileImportDialog }
+ACTIONS.profileExport = { label = "导出配置档", page = 3, run = profileExportDialog }
 ACTIONS.resetPage = { label = "分区重置", page = 5, run = function() S6.resetChooser() end }
 ACTIONS.reload = { label = "重载界面", page = 5, run = function()
 	S6.showDialog("重载界面", "将重新加载全部插件界面（战斗中也安全，但会掉未保存的界面状态）。", {
@@ -962,6 +1063,17 @@ end
 local function hudAlphaFmt(v) return math.floor(v * 100 + 0.5) .. "%" end
 local function scaleFmt(v) return math.floor(v * 100 + 0.5) .. "%" end
 
+--[Adaptive HUD P3: HUD 页"模块开关"逐行清单（与 HudProfile.MODULES 一致）.
+-- 紧急提示(hud.temp)按验收口径常开不可关，故意不在此表]
+local HUD_MODULES = {
+	{ id = "hud.band", label = "推荐信息带", tip = "中心/左右三槽的推荐图标；关闭后推荐计算与按键照常", kw = "tuijian xinxidai tjd" },
+	{ id = "hud.resource", label = "职业资源", tip = "符文/连击点/资源轨道；关闭只影响显示", kw = "ziyuan resource zy" },
+	{ id = "hud.cast", label = "施法条", tip = "读条/引导轨道；关闭只影响显示", kw = "shifabiao cast sft" },
+	{ id = "hud.target", label = "目标状态行", tip = "目标名字与生命百分比（需要目标）", kw = "mubiao target mbz" },
+	{ id = "hud.aura", label = "追踪光环行", tip = "只显示专精声明表里登记过的光环", kw = "guanghuan aura gh" },
+	{ id = "hud.party", label = "队伍状态列", tip = "治疗职责 + auto 布局下的队伍列", kw = "duiwu party dw" },
+}
+
 local function buildPage3(pg)
 	local y = 0
 	local g, cy = beginGroup(pg, 3, y, "vis", "显示开关", true)
@@ -1003,6 +1115,22 @@ local function buildPage3(pg)
 	cy = addEnum(3, g.body, cy, "hudDensity", "密度")
 	cy = addBool(3, g.body, cy, "hudAutoAdapt", "密度")
 	cy = addEnum(3, g.body, cy, "hudRoleLayout", "密度")
+	--[P3: 信息密度之后追加模块独立开关与配置档入口(只追加, 不重排本页分组/折叠结构)]
+	cy = addInfo(3, g.body, cy, "模块开关", function()
+		local d = gdb()
+		local gm = type(d.hudModules) == "table" and d.hudModules["*"] or {}
+		local off = 0
+		for i = 1, #HUD_MODULES do if gm[HUD_MODULES[i].id] == false then off = off + 1 end end
+		return off == 0 and "全部开启" or (off .. " 个已关闭")
+	end, "密度", "mokuai kaiguan mkkg")
+	for i = 1, #HUD_MODULES do
+		local m = HUD_MODULES[i]
+		cy = addModuleBool(3, g.body, cy, m.label, m.tip, m.kw, m.id, "密度")
+	end
+	cy = addAction(3, g.body, cy, "profileImport", "密度", "导入配置档",
+		"粘贴版本化配置档串；先预览变更，确认后才写入（版本不符整份拒绝）", "daoru peizhidang drpzd", 150)
+	cy = addAction(3, g.body, cy, "profileExport", "密度", "导出配置档",
+		"导出当前 HUD 显示的版本化配置档（纯文本，不执行 Lua）", "daochu peizhidang dcpzd", 150)
 	cy = addBool(3, g.body, cy, "hideAutoAttack", "密度")
 	cy = addInfo(3, g.body, cy, "槽位", function() return "3 槽（中心 + 两侧，固定布局）" end, "密度", "caowei slots")
 	cy = addInfo(3, g.body, cy, "低血提示", function() return "常开（P0 由 HUD 调度层保证，不可关闭）" end, "密度", "dixue lowhp")
@@ -1933,7 +2061,10 @@ function S6.showDialog(title, msg, opts)
 		dlg.ok:SetPoint("BOTTOMRIGHT", dlg, "BOTTOMRIGHT", -16, 14)
 		dlg.cancel = makeButton(dlg, "取消", 90, 24)
 		dlg.cancel:SetPoint("RIGHT", dlg.ok, "LEFT", -8, 0)
-		dlg.cancel:SetScript("OnClick", function() dlg:Hide() end)
+		dlg.cancel:SetScript("OnClick", function()
+			dlg:Hide()
+			if dlg._onCancel then pcall(dlg._onCancel) end
+		end)
 		dlg.ok:SetScript("OnClick", function()
 			local txt = dlg.edit:GetText()
 			dlg:Hide()
@@ -1943,6 +2074,7 @@ function S6.showDialog(title, msg, opts)
 	dlg.title:SetText(title or "")
 	dlg.msg:SetText(msg or "")
 	dlg._onOK = opts.onOK
+	dlg._onCancel = opts.onCancel
 	dlg.ok.text:SetText(opts.ok or "确定")
 	if opts.edit then
 		dlg.edit:Show()

@@ -66,6 +66,8 @@ Core\Executor.lua
 Core\Dispel.lua
 # 2026-12-30 M6 阶段1: HUD 只读数据层(场景快照/推荐快照/能力探测), 先于调度层与 UI
 Core\HudData.lua
+# 2027-01-02 Adaptive HUD P3: HUD 版本化配置档(配置档↔扁平 db 双向映射; 纯文本导入, 不执行 Lua)
+Core\HudProfile.lua
 # 2026-12-30 M6 阶段1: HUD 统一调度层(模块注册/P0-P3/密度/场景/临时提示/性能账本)
 Core\Vehicle.lua
 # M7 载具战(feat/ui-vehicle): 载具检测(走 Core\Compat 三级级联) + autoOff/keep/custom 三档 +
