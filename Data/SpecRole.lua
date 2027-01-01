@@ -11,8 +11,9 @@ Data/SpecRole.lua  专精职责声明表（Adaptive HUD P1）
   - 纯数据 + 一个解析函数；不建 Frame、不注册事件、不读游戏状态、不调用任何客户端命名空间接口；
   - 不改 APL 文件/装载器/导入链路，不参与推荐与施法（四端逐拍 diff 因此恒为 0）；
   - 资源只写"能直接读到的量"，拿不到就声明为空字符串以外的保守值，不做推断；
-  - trackedAuras 只登记"已确认要展示"的光环：P1 尚未确认任何一条，故全部为空表（空表 = 不展示），
-    未声明即不显示，不填猜测（方案 §4.3/§4.4、设计 §7.4）。
+  - trackedAuras 只登记"已确认要展示"的光环：P1 全部为空表；P2 起只补"仓库里已有可靠依据"的
+    条目(依据 = Data/BurstPolicy.lua 的 SELF_PROC, 按专精声明的自身关键触发 Buff),
+    没有依据的一律留空表(空表 = 不展示), 不填猜测（方案 §4.3/§4.4、设计 §7.4）。
   - 版本差异只落在 resource 表的 flavor 键上（TITAN/MOP/TBC/VANILLA 由 Core/Compat 识别），
     本文件不写任何客户端探测标识（层级纪律检查会扫这些标识，注释里也不留样例）。
 
@@ -82,6 +83,32 @@ local function entry(role, resource, trackedAuras)
 	}
 end
 
+--[2027-01-02 P2 trackedAuras: 只登记仓库里已有可靠依据的条目, 没有依据就留空(空表 = 不展示)。
+-- 依据来源唯一且可核对: Data/BurstPolicy.lua 的 SELF_PROC —— 仓库自己按专精声明的
+-- "自身关键触发 Buff(短时 Proc, 触发即进入爆发窗口)", 属已有事实, 不是本文件新猜的结论。
+-- 规则:
+--   1) 只允许出现 SELF_PROC 里同专精已有的名字与层数门槛(ui_smoke §18.10b 逐条反查, 编造即红);
+--   2) SELF_PROC 未登记的专精一律空表(未声明 → 扫描都不做, 更不显示);
+--   3) 只用于 HUD 展示与 S2 "要不要突出光环行", 不参与推荐/施法判定。]
+local TRACKED = {
+	["MAGE:FIRE"] = { { name = "法术连击", minCount = 1 } },
+	["MAGE:FROST"] = { { name = "寒冰指", minCount = 1 } },
+	["MAGE:ARCANE"] = { { name = "飞弹速射", minCount = 1 } },
+	["WARRIOR:ARMS"] = { { name = "猝死", minCount = 1 } },
+	["WARRIOR:FURY"] = { { name = "血涌", minCount = 1 } },
+	["DEATHKNIGHT:FROST"] = { { name = "杀戮机器", minCount = 1 } },
+	["HUNTER:BEASTMASTERY"] = { { name = "荷枪实弹", minCount = 1 } },
+	["HUNTER:MARKSMANSHIP"] = { { name = "荷枪实弹", minCount = 1 } },
+	["HUNTER:SURVIVAL"] = { { name = "荷枪实弹", minCount = 1 } },
+	["SHAMAN:ENHANCEMENT"] = { { name = "漩涡武器", minCount = 4 } },
+	["WARLOCK:AFFLICTION"] = { { name = "夜幕", minCount = 1 } },
+	["WARLOCK:DEMONOLOGY"] = { { name = "熔火之心", minCount = 1 } },
+	["WARLOCK:DESTRUCTION"] = { { name = "反冲", minCount = 1 } },
+	["PALADIN:RETRIBUTION"] = { { name = "战争艺术", minCount = 1 } },
+	["DRUID:BALANCE"] = { { name = "月蚀", minCount = 1 } },
+	["DRUID:FERAL"] = { { name = "清晰预兆", minCount = 1 } },
+}
+
 -- ============================================================
 -- 34 键声明表（四端并集，顺序按职业字母序，便于人工核对）
 -- ============================================================
@@ -134,6 +161,11 @@ byKey["WARRIOR:ARMS"] = entry("melee", RAGE)
 byKey["WARRIOR:FURY"] = entry("melee", RAGE)
 byKey["WARRIOR:PROTECTION"] = entry("tank", RAGE)
 
+--[把 TRACKED 合并进声明表(只在有依据的专精上写非空表, 其余保持空表 = 不展示)]
+for key, list in pairs(TRACKED) do
+	if byKey[key] then byKey[key].trackedAuras = list end
+end
+
 -- ============================================================
 -- 读取口（只读，不写存档）
 -- ============================================================
@@ -144,6 +176,28 @@ end
 function SpecRole.get(key)
 	if type(key) ~= "string" then return nil end
 	return byKey[key]
+end
+
+--[P2: 取该专精声明的追踪光环; 未声明/非法键返回 nil(调用方据此"不扫描也不显示").
+-- 返回的是声明表本体(只读), 不复制、不写存档]
+function SpecRole.trackedFor(key)
+	local e = byKey[key]
+	if type(e) ~= "table" then return nil end
+	local list = e.trackedAuras
+	if type(list) ~= "table" or #list == 0 then return nil end
+	return list
+end
+
+--[审计口: 有非空 trackedAuras 的专精键集(冒烟据此逐条反查仓库依据)]
+function SpecRole.trackedKeys()
+	local out = {}
+	for k, e in pairs(byKey) do
+		if type(e) == "table" and type(e.trackedAuras) == "table" and #e.trackedAuras > 0 then
+			out[#out + 1] = k
+		end
+	end
+	table.sort(out)
+	return out
 end
 
 --[当前端名: 与 Core/Compat 的口径一致(TITAN/MOP/TBC/VANILLA), 认不出就是 nil(不猜)]

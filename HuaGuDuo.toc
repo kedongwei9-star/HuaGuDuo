@@ -193,6 +193,8 @@ Core\Vehicle.lua
 UI\HudManager.lua
 # 2027-01-02 Adaptive HUD P1: HUD 布局管理器(四职责模板 + classic 保持 P0 三槽路径)
 UI\HudLayout.lua
+# 2027-01-02 Adaptive HUD P2: 动态状态行(目标状态行/追踪光环行; 由 UI\HudManager 调度, 不碰推荐链路)
+UI\HudPanels.lua
 UI\UI.lua
 # 2026-12-30 六页设置面板(feat/settings-6page): 新面板默认入口, 依赖 UI/UI.lua 的注册表与配色表
 UI\Settings6.lua

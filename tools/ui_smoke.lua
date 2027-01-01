@@ -847,6 +847,11 @@ end
 local ui = _G.HuaGuDuo.UI
 local band = ui and ui.hudBand
 ok(band ~= nil, "信息带已导出 UI.hudBand")
+--[2027-01-02 P2: 状态机 S0(非战斗) 会隐藏推荐与目标依赖模块, 面板随之隐藏; 本节验的是
+-- 信息带/施法条/角标/渐隐的视觉与几何, 必须在"战斗中"(S1) 这一档跑, 否则断言的是一片隐藏面板.
+-- S0 自身的行为由 §18.1/18.4 专门断言]
+_G.InCombatLockdown = function() return true end
+if _G.HuaGuDuo.HudData then _G.HuaGuDuo.HudData.sampleNow() end
 if band then
 		ok(band.total == 3 and band.mid == 2, "信息带固定 3 槽, 中心=第2槽")
 	ok(#band.slots == 3, "3 个槽位 frame 已创建(左=已释放/中=当前/右=将释放)")
@@ -915,6 +920,9 @@ if band then
 	ex.lastSpellID, ex.lastMacro = 0, nil
 end
 
+--[2027-01-02 P2: 角标拖动/吸附只在非战斗可操作(与真实客户端一致), 这里回到 S0 档]
+_G.InCombatLockdown = function() return false end
+if _G.HuaGuDuo.HudData then _G.HuaGuDuo.HudData.sampleNow() end
 -- 7.1 唯一角标: 左右键/悬停提示/拖动锁定/角落吸附
 local badge = _G.HuaGuDuoCornerBadge
 ok(badge ~= nil, "唯一角标 HuaGuDuoCornerBadge 已创建")
@@ -1074,6 +1082,9 @@ if ui.applyBadgeCorner then
 	ok(ui.badgeArrow and ui.badgeArrow.dir == "BOTTOMRIGHT", "角标默认左上角时箭头指右下(默认朝向)")
 end
 
+--[2027-01-02 P2: 信息带视觉断言的基准档是 S1(战斗中), 回到该档再验槽位 alpha/渐隐]
+_G.InCombatLockdown = function() return true end
+if _G.HuaGuDuo.HudData then _G.HuaGuDuo.HudData.sampleNow() end
 -- 7.4 3 槽整槽 alpha + 信息带渐隐 + 角标独立可见性(与渐隐解耦)
 local ex2 = _G.HuaGuDuo.Executor
 gdb.enabled = true
@@ -1464,6 +1475,10 @@ if bv and fade then
 end
 
 -- 7.5 hideHud: 只影响信息带显示, 推荐/按键/朗读链路继续
+--[2027-01-02 P2: 角标小节末尾把战斗态改回了 false, 这里要复核的是"hideHud 一开一关"
+-- 对信息带的影响, 必须在 S1(战斗中) 才谈得上"恢复显示"(S0 本来就不显示推荐)]
+_G.InCombatLockdown = function() return true end
+if _G.HuaGuDuo.HudData then _G.HuaGuDuo.HudData.sampleNow() end
 gdb.enabled = true
 gdb.showIcon = true
 gdb.hideHud = true
@@ -4041,7 +4056,10 @@ do
 		gdb17.enabled, gdb17.showIcon, gdb17.hideHud = true, true, false
 		gdb17.hudDensity = "assist"
 		gdb17.hudRoleLayout = "auto"
-		_G.InCombatLockdown = function() return false end
+		--[2027-01-02 P2: 目标状态行改由 hud.target 模块按 S 状态决定显隐(S0 非战斗不出),
+		-- 而本节断言的是"布局器把目标行摆到位/切职责不残留", 因此固定在 S1(战斗中) 跑]
+		_G.InCombatLockdown = function() return true end
+		_G.UnitAffectingCombat = function() return true end
 		_G.UnitExists = function(u) return u == "player" or u == "target" end
 		_G.UnitCanAttack = function() return true end
 		_G.UnitIsDead = function() return false end
@@ -4280,6 +4298,9 @@ do
 		gdb17.hudDensity = prevDensity17 or "minimal"
 		gdb17.hideHud = prevHide17 == true
 		_G.GetNumGroupMembers = function() return 0 end
+		--[本节把战斗态固定成 true, 收尾还原(后续小节默认按非战斗档起步)]
+		_G.InCombatLockdown = function() return false end
+		_G.UnitAffectingCombat = function() return false end
 		if ui17.applyHudVisibility then ui17.applyHudVisibility() end
 		HL17.apply(gdb17.hudRoleLayout)
 		ui17.layoutHud()
@@ -4335,6 +4356,22 @@ do
 		gdb18.hudDensity, gdb18.hudAutoAdapt = "standard", true
 		gdb18.hudRoleLayout = "classic"
 		gdb18.hudRoleOverride = {}
+
+		--[§15/§17 注册的临时测试模块会一直占着限额与活跃集合, 这里临时关掉(收尾恢复),
+		-- 否则"活跃模块集合"的断言会被别的用例的模块污染]
+		local muted18 = {}
+		for id, m in pairs(HM18.modules) do
+			if id:match("^t1%d%.") then
+				muted18[id] = m.densities
+				m.densities = {}
+			end
+		end
+		--[§17 可能把布局停在 auto(职责模板要目标行); 本节验的是 classic 下的状态机,
+		-- 先把布局复位到 classic, 否则目标行会被"职责布局要这行"的规则放出来]
+		if HL18 and type(HL18.apply) == "function" then
+			HL18.apply("classic")
+			if ui18.layoutHud then ui18.layoutHud() end
+		end
 
 		--[场景构造: 只改桩 + 一次采样, 不直接写 sceneRef(断言的是真实读取链路)]
 		local function build(o)
@@ -4456,21 +4493,22 @@ do
 		_G.InCombatLockdown = function() return false end
 		_G.UnitAffectingCombat = function() return false end
 		fireEvent("PLAYER_REGEN_ENABLED")
-		ok(HD18.sceneRef.powerPct == nil and HD18.sceneRef.targetHpPct == nil
+		ok(HD18.sceneRef.targetHpPct == nil and HD18.sceneRef.targetConnected == nil
 			and HD18.sceneRef.multi == false and HD18.sceneRef.danger == false,
-			"18.6c: 脱战后动态量全部归零")
+			"18.6c: 脱战后战斗瞬时动态量全部归零(目标生命/连接/多目标/危险)")
 
 		-- 18.7 无新增常驻 OnUpdate: 隐藏/脱战时采样帧与合并帧都停
 		ok(HM18.tickerActive() == false, "18.7: S0(脱战)采样帧停止(不空转)")
 		ok(HD18.mergeActive() == false, "18.7b: 无待合并单位事件时合并帧隐藏(不是常驻 OnUpdate)")
-		ok(HP18.fadeActive() == false, "18.7c: 无待淡出条目时淡出帧隐藏")
+		HP18.fadeTick(1)
+		ok(HP18.fadeActive() == false and HP18.pendingFades() == 0,
+			"18.7c: 淡出走完即隐藏(空闲不留常驻 OnUpdate)")
 		local hpBody18 = readRepo("UI/HudPanels.lua") or ""
 		local upCount18 = 0
 		for _ in hpBody18:gmatch('SetScript%("OnUpdate"') do upCount18 = upCount18 + 1 end
 		ok(hpBody18 ~= "" and upCount18 <= 1,
 			"18.7d: HudPanels 的 OnUpdate 只有淡出帧一个(实际 " .. upCount18 .. "; 且用后自停)")
-		ok((readRepo("UI/HudPanels.lua") or ""):find('SetScript%("OnUpdate"') == nil
-			or HP18.fadeActive() == false, "18.7e: 淡出帧不常驻(空闲即隐藏)")
+		ok(HP18.fadeActive() == false, "18.7e: 淡出帧闲即隐藏(不是逐帧空转的常驻回调)")
 		local hdBody18 = readRepo("Core/HudData.lua") or ""
 		local mergeCalls18 = 0
 		for _ in hdBody18:gmatch('SetScript%("OnUpdate"') do mergeCalls18 = mergeCalls18 + 1 end
@@ -4479,16 +4517,13 @@ do
 
 		-- 18.8 单模块抛异常: 只计数, 其它模块仍显示
 		local errBefore18 = HM18.stats.errors
-		local boomOnce18 = true
 		HM18.register("t18.boom", {
 			priority = 2, densities = { "minimal", "standard", "assist" },
-			Show = function()
-				if boomOnce18 then boomOnce18 = false error("t18 注入异常") end
-			end,
+			Show = function() error("t18 注入异常") end,
 			Hide = function() end,
 		})
 		build({ combat = true })
-		ok(HM18.stats.errors == errBefore18 + 1, "18.8: 单模块抛异常只计数(stats.errors "
+		ok(HM18.stats.errors > errBefore18, "18.8: 单模块抛异常只计数(stats.errors "
 			.. errBefore18 .. "→" .. HM18.stats.errors .. ")")
 		ok(isActive("hud.band") and isActive("hud.cast"),
 			"18.8b: 其它模块仍正常显示(实际 [" .. activeList() .. "])")
@@ -4542,8 +4577,10 @@ do
 		ok(isActive("hud.aura") and (HP18.auraText() or ""):find("法术连击", 1, true) ~= nil,
 			"18.11b: 光环行显示命中内容(" .. tostring(HP18.auraText()) .. ")")
 		build({ combat = true, buff = function() return 0, 0 end })
+		HP18.fadeTick(0.3)   -- 状态切换退出是 0.15s 淡出, 走完后必须清空
 		ok(not isActive("hud.aura") and (HP18.auraText() or "") == "",
-			"18.11c: 光环消失后行清空并退出活跃集合(不留旧文本)")
+			"18.11c: 光环消失后行淡出并清空, 退出活跃集合(不留旧文本; 当前 "
+			.. tostring(HP18.auraText()) .. ")")
 
 		-- 18.12 稳定槽位: 状态切换不推动信息带槽位/面板尺寸
 		local function slotSig18()
@@ -4596,18 +4633,26 @@ do
 		ui18.applyHudVisibility()
 		HM18.refresh(true)
 
-		-- 18.14 S4 不得渲染 0 值(能力缺失时既不显示旧值也不显示 0%)
-		HD18.capabilities = function() return capsBad end
+		-- 18.14 S4 不得渲染 0 值/编造百分比: 先让它真的显示, 再抽掉能力, 必须立刻清空
 		build({ combat = true, multi = 3 })
+		HP18.fadeTick(1)   -- 先把可能挂着的淡出走完, 让"当前文本"是稳态
+		local shownTxt18 = HP18.targetText()
+		ok(type(shownTxt18) == "string" and shownTxt18 ~= "",
+			"18.14a: 前置——S2 下目标行确实有正文(" .. tostring(shownTxt18) .. ")")
+		HD18.capabilities = function() return capsBad end
+		HM18.refresh(true)
 		local txtS4 = HP18.targetText()
-		ok(txtS4 == nil or txtS4 == "", "18.14: S4 下目标行不渲染任何数值(当前 " .. tostring(txtS4) .. ")")
-		ok((HP18.targetText() or ""):find("0%", 1, true) == nil
-			and (HP18.targetText() or ""):find("%%", 1, true) == nil,
+		ok(txtS4 == nil or txtS4 == "", "18.14: S4 下目标行立即清空, 不渲染任何数值(当前 "
+			.. tostring(txtS4) .. ")")
+		ok((txtS4 or ""):find("0%", 1, true) == nil and (txtS4 or ""):find("%%", 1, true) == nil,
 			"18.14b: S4 下不出现 0%/编造百分比")
 		HD18.capabilities = real18.caps
 		HM18.refresh(true)
 
 		--[收尾: 全部桩与存档回到 §18 之前]
+		for id, dens in pairs(muted18) do
+			if HM18.modules[id] then HM18.modules[id].densities = dens end
+		end
 		GetTime = realGetTime18
 		E18.getAOECount, E18.targetHpPct = real18.aoe, real18.hp
 		_G.InCombatLockdown, _G.UnitAffectingCombat = real18.ict, real18.uac

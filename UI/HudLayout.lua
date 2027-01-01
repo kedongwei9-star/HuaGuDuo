@@ -534,9 +534,16 @@ function HudLayout.roleGeom(role, m)
 	return t
 end
 
---[目标状态行(auto 的 ranged/tank 才用): 只显示"名字 + 生命%", 拿不到就隐藏, 不编造]
+--[目标状态行(auto 的 ranged/tank 才用): 只显示"名字 + 生命%", 拿不到就隐藏, 不编造。
+-- 2027-01-02 P2: 行元素与文案的**唯一所有者**移交 UI/HudPanels.lua(它负责 S 状态/能力门/
+-- 淡出/S4 清空), 本文件只保留"摆在几何要求的锚点上"这一件事, 避免两处各画一行]
 local targetRow
 local function ensureTargetRow(panel)
+	local HP = HuaGuDuo.HudPanels
+	if HP and type(HP.ensureTargetRow) == "function" then
+		targetRow = HP.ensureTargetRow(panel) or targetRow
+		return targetRow
+	end
 	if targetRow or not panel then return targetRow end
 	targetRow = panel:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
 	targetRow:SetJustifyH("LEFT")
@@ -549,6 +556,8 @@ end
 HudLayout.targetRow = function() return targetRow end
 
 local function targetText()
+	local HP = HuaGuDuo.HudPanels
+	if HP and type(HP.buildTargetText) == "function" then return HP.buildTargetText() end
 	local HD = HuaGuDuo.HudData
 	local sc = HD and HD.sceneRef or nil
 	if not sc or not sc.hasTarget or sc.targetDead then return nil end
@@ -609,6 +618,10 @@ function HudLayout.layoutRole()
 	local plan = HudLayout.roleGeom(role, lastGeom)
 	local env = { panel = e.panel, mid = e.slots[e.mid or 2] }
 	if not env.mid then return nil end
+	--[2027-01-02 P2: 先把几何写进 state, 再摆位. hud.target 的显隐条件要读 state.geom
+	-- (职责布局有没有要目标行), 反过来写会让"切职责后的第一次刷新"读到上一套几何,
+	-- 目标行会漏显/漏隐]
+	state.geom = plan
 	e.panel:SetSize(plan.panelW, plan.panelH)
 	place(env.mid, plan.mid, env)
 	--[GCD 圈与待机字跟着核心槽走(与 P0 同锚点口径)]
@@ -655,8 +668,13 @@ function HudLayout.layoutRole()
 		e.castText:SetPoint("CENTER", e.castTrack, "CENTER", 0, 0)
 	end
 	local tr = ensureTargetRow(e.panel)
+	local HPpanel = HuaGuDuo.HudPanels
 	if tr then
-		if plan.target.show then
+		if HPpanel and type(HPpanel.placeTarget) == "function" then
+			--[2027-01-02 P2: 摆位归布局器, 显隐/文案归面板层(hud.target 模块按 S 状态与能力门决定).
+			-- 这里不直接 Show/Hide, 避免两个所有者互相打架]
+			HPpanel.placeTarget(plan.target.show and plan.target or nil, env)
+		elseif plan.target.show then
 			place(tr, plan.target, env)
 			local txt = targetText()
 			if txt then
@@ -678,7 +696,6 @@ function HudLayout.layoutRole()
 	else
 		state.partyAnchor = nil
 	end
-	state.geom = plan
 	return plan
 end
 
