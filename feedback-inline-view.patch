@@ -1,0 +1,716 @@
+diff --git a/Core/Feedback.lua b/Core/Feedback.lua
+index a289068..802404c 100644
+--- a/Core/Feedback.lua
++++ b/Core/Feedback.lua
+@@ -2,16 +2,17 @@
+ Core/Feedback.lua  实机一键采集（/hgd feedback | /hgd fb）
+ 
+ 用途: 把"当前专精这段时间的推荐/施放/光环/资源/目标/战斗/专精/载具/HUD"记成一段纯文本,
+-      停止后交给设置页预览窗（EditBox 选中 + 用户 Ctrl+C）。给作者排查"为什么推荐这个/为什么没打出去"
+-      提供一份可粘贴的现场快照。
++      停止后直接渲染在设置页采集窗内（可滚动 + 按段翻页, 不需要复制到别处才能读）。
++      给作者排查"为什么推荐这个/为什么没打出去"提供一份现场快照。
+ 
+ 边界（与 DESIGN.md 一致）:
+   - 只读消费: 不模拟点击、不自动施法、不自动选目标、不改 APL/Engine/Executor 决策;
+   - 推荐通道复用 Executor 既有但从未赋值的观测挂钩 HuaGuDuo.Trace（只在它为 nil 时占用, 停止只清自己的）;
+   - 不订阅任何事件直到用户点"开始采集"; 停止即销毁自建帧并复原 Trace（关闭态零帧零开销）;
++  - 录制期与窗口解耦: 关窗/最小化只隐藏界面, 不调用 stop, 录制在后台继续;
+   - 隐私: 不写玩家名/服务器/队友名; UnitName 取一次只用于把名字替换成 <me>/<target>;
+-  - 不写 SavedVariables（唯一例外: 连 EditBox 都不可用时, 落到 HuaGuDuoDB.feedbackExport 供退出游戏后取文件）;
+-  - 剪贴板: 四端都没有可核实的写剪贴板接口, 因此任何路径都不打印"已复制", 只报通道。
++  - 不写 SavedVariables（唯一例外: 采集窗不可用时, 落到 HuaGuDuoDB.feedbackExport 供退出游戏后取文件）;
++  - 不依赖剪贴板: 四端都没有可核实的写剪贴板接口, 也不再走 EditBox 全选/复制。
+ 
+ 数据格式: 首行 HGD-FB 头 + 单行一条 k=v 事件 + 末行 X 汇总, 全文 ≤ FB.MAX_CHARS(48000),
+ 按 FB.SEG_CHARS(4000) 切段; 超预算时整行丢头、只保留最近窗口, 头部 truncated=1 且 kept_from=窗口起点(相对秒)。
+@@ -26,8 +27,9 @@ HuaGuDuo.Feedback = FB
+ 
+ FB.VERSION = 1          -- schema 版本（头部 v=）
+ FB.MAX_CHARS = 48000    -- 全文硬上限（含头/尾行）: 覆盖 120 s 真实战斗(~34k 字符), 再长只保留尾部窗口
+-FB.SEG_CHARS = 4000     -- 单段上限（EditBox 安全值，老客户端也能整段选中）
+-FB.SEG_CHARS = 4000     -- 单段上限（规避老客户端 EditBox 字符上限）
++--[分段上限: 采集窗一屏只画一段(可滚动/翻页), 4000 字符既好读又不会让单个 FontString 过高.
++-- 分段只在 \n 边界切, 拼回与原文一致]
++FB.SEG_CHARS = 4000
+ --[录制上限(三者必须互相自洽: 环形缓冲先兜住, 聚合上限只做兜底, 不允许在 120 s 前触发).
+ -- 每类环形上限合计 1040 条, 单条成本 ≈40+名字(≤40)+mods(≤120) → 满配保留成本上界 ≈72k 字符,
+ -- 因此 MAX_BYTES=80000 只会在"名字/mods 异常长"时兜底; MAX_EVENTS=1200 高于 1040, 同样只兜底.
+@@ -80,7 +82,7 @@ local state = {
+ 	targetName = nil,
+ 	result = nil,
+ 	segIndex = 1,
+-	clip = "editbox",
++	clip = "inline",
+ }
+ local auraPrev = {}
+ 
+@@ -497,11 +499,11 @@ end
+ function FB.checkLimits()
+ 	if not state.active then return nil end
+ 	if rel() >= FB.MAX_SECONDS then
+-		FB.stopAndPreview("limit", true)
++		FB.stopAndPreview("limit")
+ 		return "limit"
+ 	end
+ 	if #state.events >= FB.MAX_EVENTS or (state.cost or 0) > FB.MAX_BYTES then
+-		FB.stopAndPreview("limit", true)
++		FB.stopAndPreview("limit")
+ 		return "limit"
+ 	end
+ 	return nil
+@@ -566,7 +568,7 @@ local function buildFrames()
+ 		elseif event == "PLAYER_REGEN_ENABLED" then
+ 			noteCombat(false)
+ 		elseif event == "PLAYER_LOGOUT" then
+-			FB.stop("logout", true)
++			FB.stop("logout")
+ 			FB.clear()
+ 		end
+ 	end)
+@@ -695,7 +697,7 @@ local function hookEnable()
+ 	state.originSetEnabled = orig
+ 	state.enableWrapper = function(v)
+ 		local r = orig(v)
+-		if v == false and state.active then FB.stop("disabled", true) end
++		if v == false and state.active then FB.stop("disabled") end
+ 		return r
+ 	end
+ 	ex.setEnabled = state.enableWrapper
+@@ -876,7 +878,7 @@ function FB.start()
+ 	state.hudSig = nil
+ 	state.result = nil
+ 	state.segIndex = 1
+-	state.clip = "editbox"
++	state.clip = "inline"
+ 	auraPrev = {}
+ 	state.playerName = (type(UnitName) == "function") and select(1, UnitName("player")) or nil
+ 	state.targetName = (type(UnitName) == "function") and select(1, UnitName("target")) or nil
+@@ -905,7 +907,7 @@ function FB.start()
+ 	return true
+ end
+ 
+-function FB.stop(reason, noCopy)
++function FB.stop(reason)
+ 	if not state.active then return false, "not-recording" end
+ 	state.active = false
+ 	state.reason = reason or "user_stop"
+@@ -913,19 +915,10 @@ function FB.stop(reason, noCopy)
+ 	removeSink()
+ 	unhookEnable()
+ 	teardownFrames()
+-	local text, truncatedN, keptFrom, keptN, droppedN = buildText("editbox", state.reason)
+-	--[剪贴板: 先按调用期能力试一次; 成功则把头部 clip= 改成 api(并把同一份文本重写一次, 保持剪贴板与预览一致).
+-	-- noCopy: 非用户主动"停止并复制"的收尾(登出/禁用/上限自停/清空)不碰用户剪贴板.
+-	-- 无论成败都不打印"已复制": 没有回读手段, 只能告诉用户"走了哪个通道"]
+-	local clipChannel = "editbox"
+-	if not noCopy and type(Compat.ClipboardWrite) == "function" then
+-		local okW, ch = pcall(Compat.ClipboardWrite, text)
+-		if okW and ch == "api" then
+-			clipChannel = "api"
+-			text = text:gsub("clip=%a+", "clip=api", 1)
+-			pcall(Compat.ClipboardWrite, text)
+-		end
+-	end
++	--[结果直接渲染在采集窗内: 不碰剪贴板, 也不依赖 EditBox 的全选/复制(实机不可用).
++	-- 头部 clip= 只用于说明这份文本"是怎么被看到的": 常规=inline(窗口内), 兜底=file(写存档)]
++	local clipChannel = "inline"
++	local text, truncatedN, keptFrom, keptN, droppedN = buildText(clipChannel, state.reason)
+ 	state.clip = clipChannel
+ 	--[计数单一事实源: n/drop 取自实际写进文本的行数(buildText 的返回值), 面板/命令只读这里,
+ 	-- 否则截断后面板会显示"事件数"= 缓冲条数, 与文本头 n= 对不上]
+@@ -950,12 +943,12 @@ function FB.stop(reason, noCopy)
+ 	return true, state.result
+ end
+ 
+---[面板与命令共用同一条"停止→预览"路径, 避免两套状态机]
+-function FB.stopAndPreview(reason, noCopy)
+-	local ok, res = FB.stop(reason, noCopy)
++--[面板与命令共用同一条"停止→打开窗口"路径, 避免两套状态机.
++-- 战斗中的受保护调用风险仍在: 战斗里不弹窗, 脱战后补开一次]
++function FB.stopAndPreview(reason)
++	local ok, res = FB.stop(reason)
+ 	if not ok then return false end
+ 	if type(InCombatLockdown) == "function" and InCombatLockdown() then
+-		-- 战斗中不弹窗(避免受保护调用风险), 脱战后补弹一次
+ 		FB._pendingPreview = true
+ 		FB.armPendingPreview()
+ 	else
+@@ -965,7 +958,7 @@ function FB.stopAndPreview(reason, noCopy)
+ end
+ 
+ function FB.clear()
+-	if state.active then FB.stop("user_stop", true) end
++	if state.active then FB.stop("user_stop") end
+ 	state.events, state.counts = {}, {}
+ 	state.cost = 0
+ 	state.result, state.segIndex = nil, 1
+@@ -1019,31 +1012,10 @@ function FB.clip()
+ 	return (state.result and state.result.clip) or state.clip
+ end
+ 
+--- 只报通道, 不承诺"已写入"
+-function FB.copyText(text)
+-	if type(text) ~= "string" or text == "" then return nil end
+-	if type(Compat.ClipboardWrite) ~= "function" then return "editbox" end
+-	local ok, ch = pcall(Compat.ClipboardWrite, text)
+-	if ok and ch == "api" then return "api" end
+-	return "editbox"
+-end
+-
+-function FB.copySegment(i)
+-	local seg = FB.segment(i)
+-	if not seg then return nil end
+-	local ch = FB.copyText(seg)
+-	if ch == "api" then
+-		FB.markClip("api")
+-	else
+-		FB.markClip("editbox")
+-	end
+-	return ch, seg
+-end
+-
+---[通道标注: 头部 clip= 永远写"实际走的那条", 便于作者判断这份文本是怎么来的]
+-function FB.markClip(ch)
++--[通道标注: 头部 clip= 写"这份文本实际是怎么被看到的"(inline=窗口内直接阅读, file=落存档兜底).
++-- 只在采集窗不可用、需要落文件时改一次; 不参与日常展示, 也不承诺任何剪贴板写入]
++local function setClipChannel(ch)
+ 	if type(ch) ~= "string" or not state.result then return false end
+-	if ch == "editbox" and state.result.clip == "api" then return false end
+ 	local text = state.result.text:gsub("clip=%a+", "clip=" .. ch, 1)
+ 	state.result.clip = ch
+ 	state.result.text = text
+@@ -1052,15 +1024,28 @@ function FB.markClip(ch)
+ 	return true
+ end
+ 
+--- 文件通道: 连 EditBox 都不可用时的最后兜底（退出游戏后从 WTF 取）
++-- 文件通道: 采集窗不可用时的最后兜底（退出游戏后从 WTF 取）
+ function FB.exportFile()
+ 	local db = _G.HuaGuDuoDB
+ 	if not state.result or type(db) ~= "table" then return false end
+-	FB.markClip("file")
++	setClipChannel("file")
+ 	db.feedbackExport = state.result.text
+ 	return true
+ end
+ 
++--[录制中的实时尾部: 重开窗口时先看最近几条事件(不序列化全文, 不改变停止后的结果).
++-- 走与最终文本同一个 formatEvent, 所以脱敏/截断口径完全一致; 只在 active 时有效]
++function FB.tailText(maxLines)
++	if not state.active then return nil end
++	maxLines = tonumber(maxLines) or 40
++	if maxLines < 1 then maxLines = 1 end
++	local first = #state.events - maxLines + 1
++	if first < 1 then first = 1 end
++	local out = {}
++	for i = first, #state.events do out[#out + 1] = formatEvent(state.events[i]) end
++	return table.concat(out, "\n")
++end
++
+ function FB.status()
+ 	return {
+ 		active = state.active == true,
+@@ -1102,13 +1087,15 @@ end
+ function FB.open()
+ 	local S6 = HuaGuDuo.Settings6
+ 	if S6 and type(S6.showFeedback) == "function" then
++		--[录制中与停止后都可打开: 录制中显示实时状态/最近事件, 停止后显示完整分段结果.
++		-- 打开窗口不改变录制状态, 关窗也不调用 stop]
+ 		local ok, dlg = pcall(S6.showFeedback)
+ 		if ok and dlg then return dlg end
+ 	end
+-	-- EditBox 路径不可用 → 文件通道 + 只打印头 3 行(不打印全文, 避免刷屏)
++	-- 采集窗不可用 → 文件通道 + 只打印头 3 行(不打印全文, 避免刷屏)
+ 	if state.result then
+ 		FB.exportFile()
+-		print("花咕朵[采集] 预览窗不可用，已写入 HuaGuDuoDB.feedbackExport（退出游戏后从 WTF 取文件）")
++		print("花咕朵[采集] 采集窗不可用，已写入 HuaGuDuoDB.feedbackExport（退出游戏后从 WTF 取文件）")
+ 		local shown = 0
+ 		for ln in state.result.text:gmatch("[^\n]+") do
+ 			print("花咕朵[采集] " .. ln)
+diff --git a/UI/Settings6.lua b/UI/Settings6.lua
+index aa09c1f..698656c 100644
+--- a/UI/Settings6.lua
++++ b/UI/Settings6.lua
+@@ -1086,7 +1086,7 @@ end }
+ ACTIONS.diag = { label = "诊断输出", page = 5, run = function() runSlash("diag") end }
+ ACTIONS.hudstats = { label = "HUD 统计", page = 5, run = function() runSlash("hudstats") end }
+ --[2027-01-02 实机反馈(feat/feedback-snapshot): 诊断组里的"实机采集"入口.
+--- 采集只读、开关同源(Core/Feedback), 预览/二次复制在本文件 §10b]
++-- 采集只读、开关同源(Core/Feedback), 窗口内阅读/滚动/翻页在本文件 §10b]
+ ACTIONS.feedback = { label = "实机采集", page = 5, run = function() if S6.showFeedback then S6.showFeedback() end end }
+ --[2027-01-02 旧面板退场: 「爆发策略（经典）」入口随 ACTIONS.burst 一并删除(推荐与爆发组本身保留)]
+ --[M7 载具: 载具循环的导入/查看/清除. 全部复用 APLImporter(沙箱编译 + importedAPLs 持久化),
+@@ -1379,7 +1379,7 @@ local function buildPage5(pg)
+ 	cy = addAction(5, g.body, cy, "diag", "诊断", "专精诊断输出到聊天框", "与 /hgd diag 同一条命令，只读", "zhenduan diag zd", 130)
+ 	cy = addAction(5, g.body, cy, "hudstats", "诊断", "HUD 调度统计", "密度/场景/刷新/活跃模块/Frame/错误（/hgd hudstats）", "hud tongji", 130)
+ 	cy = addAction(5, g.body, cy, "vehicle", "诊断", "载具诊断", "当前是否在载具/命中哪条 API/档位/载具循环状态（/hgd vehicle）", "zaiju vehicle zd", 130)
+-	cy = addAction(5, g.body, cy, "feedback", "诊断", "实机采集…（开始采集/停止并复制）", "采集当前专精的推荐/施放/光环/资源/目标并预览复制；只读，不施法不选目标（/hgd fb）", "shiji caiji sjcj feedback", 130)
++	cy = addAction(5, g.body, cy, "feedback", "诊断", "实机采集…（开始采集/窗口内查看）", "采集当前专精的推荐/施放/光环/资源/目标并直接在窗内阅读（可滚动/翻页）；只读，不施法不选目标（/hgd fb）", "shiji caiji sjcj feedback", 130)
+ 	cy = addInfo(5, g.body, cy, "迁移状态", cfgVersionText, "诊断", "qianyi migrate")
+ 	cy = addInfo(5, g.body, cy, "版本", versionText, "诊断", "banben version")
+ 	y = endGroup(g, cy, y)
+@@ -3093,19 +3093,75 @@ function S6.showDialog(title, msg, opts)
+ end
+ 
+ -- ============================================================
+--- §10b 实机采集（/hgd fb）: 控制 + 预览 + 二次复制
+--- 采集/序列化/剪贴板在 Core/Feedback.lua（只读消费，不碰推荐与施放链路）；
+--- 本文件只负责"画出来 + 把文本选中交给用户按 Ctrl+C"。
+--- 文案铁律: 走 EditBox 时只说"已选中，请按 Ctrl+C"，任何路径都不出现"已复制"（无回读证据）。
++-- §10b 实机采集（/hgd fb）: 控制 + 窗口内阅读
++-- 采集/序列化在 Core/Feedback.lua（只读消费，不碰推荐与施放链路）；
++-- 本文件只负责"画在窗口里"：长文本可滚动、按段翻页，不再依赖 EditBox 全选/复制。
++-- 关闭/最小化只隐藏窗口，录制在后台继续（停止只走主按钮或 /hgd fb stop）。
+ -- ============================================================
+ local fbUI
+ 
++local FB_BODY_W, FB_BODY_H = 528, 224
++
++--[文本量高: FontString 的 GetStringHeight/GetHeight 在四端并非都可用,
++-- 取不到就按"每行约 7px/字符"估算行数, 只影响滚动条长度, 不影响文字内容]
++local function fbTextHeight(fs)
++	local h = 0
++	if fs.GetStringHeight then
++		local ok, v = pcall(fs.GetStringHeight, fs)
++		if ok then h = tonumber(v) or 0 end
++	end
++	if h <= 0 and fs.GetHeight then
++		local ok, v = pcall(fs.GetHeight, fs)
++		if ok then h = tonumber(v) or 0 end
++	end
++	if h <= 0 then
++		local txt = ""
++		if fs.GetText then
++			local ok, v = pcall(fs.GetText, fs)
++			if ok and type(v) == "string" then txt = v end
++		end
++		local perLine = math.max(1, math.floor((FB_BODY_W - 36) / 7))
++		h = math.max(1, math.ceil(#txt / perLine)) * 14
++	end
++	return h
++end
++
++local function fbScrollTo(v)
++	if not fbUI then return end
++	v = tonumber(v) or 0
++	if v < 0 then v = 0 end
++	if v > (fbUI.maxScroll or 0) then v = fbUI.maxScroll or 0 end
++	fbUI.scroll:SetVerticalScroll(v)
++	fbUI.vscroll = v
++	--[滚动条与滚轮共用同一出口: 回写滑块时打标记, 避免 OnValueChanged 递归]
++	if fbUI.bar and not fbUI.barSyncing then
++		fbUI.barSyncing = true
++		fbUI.bar:SetValue(v)
++		fbUI.barSyncing = false
++	end
++end
++
++-- 文本换段/刷新后重算滚动范围: 内容高度=实测量高, 视口高度固定
++local function fbLayout()
++	if not fbUI then return end
++	local contentH = math.max(fbTextHeight(fbUI.body) + 10, FB_BODY_H)
++	fbUI.content:SetHeight(contentH)
++	local maxS = contentH - FB_BODY_H
++	if maxS < 0 then maxS = 0 end
++	fbUI.maxScroll = maxS
++	if fbUI.bar then
++		fbUI.bar:SetMinMaxValues(0, math.max(maxS, 1))
++		fbUI.bar:SetShown(maxS > 0)
++	end
++	if (fbUI.vscroll or 0) > maxS then fbScrollTo(maxS) end
++end
++
+ local function fbRefresh()
+ 	if not fbUI then return end
+ 	local FB = HuaGuDuo.Feedback
+ 	if not FB then return end
+ 	local rec = FB.isRecording() and true or false
+-	fbUI.main.text:SetText(rec and "停止并复制" or "开始采集")
++	fbUI.main.text:SetText(rec and "停止并查看" or "开始采集")
+ 	local st = FB.status() or {}
+ 	local segs = FB.segmentCount() or 0
+ 	local idx = FB.segmentIndex() or 1
+@@ -3113,55 +3169,51 @@ local function fbRefresh()
+ 	if rec then
+ 		lines[#lines + 1] = string.format("采集中 %.1fs / 事件 %d / 丢弃 %d / 推荐通道 %s",
+ 			tonumber(st.secs) or 0, tonumber(st.n) or 0, tonumber(st.drop) or 0, tostring(st.rec or "trace"))
+-		lines[#lines + 1] = "采集中不弹预览；停手后点『停止并复制』"
++		lines[#lines + 1] = "关窗/最小化都不停止录制；重开用 /hgd fb open，停止用 /hgd fb stop 或上方按钮"
+ 	elseif segs > 0 then
+-		lines[#lines + 1] = string.format("已停止 / 事件 %d / 丢弃 %d / 共 %d 段 / 第 %d 段 / 通道 %s",
+-			tonumber(st.n) or 0, tonumber(st.drop) or 0, segs, idx, tostring(st.clip or "editbox"))
++		lines[#lines + 1] = string.format("已停止 / 事件 %d / 丢弃 %d / 共 %d 段 / 第 %d 段 / 显示 %s",
++			tonumber(st.n) or 0, tonumber(st.drop) or 0, segs, idx, tostring(st.clip or "inline"))
+ 		--[文本达预算上限时如实说明"只保留了最近一段", 避免用户以为前半段被吞]
+ 		if tonumber(st.truncated) == 1 then
+ 			lines[#lines + 1] = string.format(
+ 				"文本达上限，仅保留最近 %.1f 秒（截断起点 %.1f 秒；更早事件已丢弃）",
+ 				tonumber(st.keptSecs) or 0, tonumber(st.keptFrom) or 0)
+ 		end
+-		lines[#lines + 1] = "已选中本段文本，请按 Ctrl+C（可反复点『复制本段(Ctrl+C)』重新选中）"
++		lines[#lines + 1] = "结果就在窗口内：滚轮上下滚动，『上一段/下一段』翻页，无需复制"
+ 	else
+-		lines[#lines + 1] = "未采集：点『开始采集』复现问题，停手后点『停止并复制』"
++		lines[#lines + 1] = "未采集：点『开始采集』复现问题，停手后点『停止并查看』"
+ 		lines[#lines + 1] = "产物只含本专精推荐/施放/光环/资源/目标分桶，不含名字与服务器"
+ 	end
+ 	fbUI.status:SetText(table.concat(lines, "\n"))
+-	local seg = (segs > 0) and FB.segment(idx) or nil
+-	fbUI.title:SetText(segs > 0
+-		and string.format("实机采集（第 %d/%d 段 / clip=%s）", idx, segs, tostring(st.clip or "editbox"))
+-		or "实机采集（推荐 / 施放 / 光环 / 资源 / 目标）")
+-	if seg and seg ~= fbUI.lastText then
+-		fbUI.lastText = seg
+-		fbUI.edit:SetText(seg)
+-	end
+-	if seg then
+-		fbUI.buttons.copy:Enable()
++	local bodyText
++	if rec then
++		--[录制中重开窗口: 显示最近 60 条事件(与最终文本同一序列化/脱敏路径), 停止后自动换成完整分段结果]
++		local tail = FB.tailText(60)
++		bodyText = (type(tail) == "string" and tail ~= "")
++			and tail or "（采集中，暂无事件；关闭/最小化窗口都不会停止录制）"
+ 	else
+-		fbUI.buttons.copy:Disable()
+-	end
++		bodyText = (segs > 0) and FB.segment(idx) or "（暂无结果：点『开始采集』）"
++	end
++	if bodyText ~= fbUI.lastText then
++		fbUI.lastText = bodyText
++		fbUI.body:SetText(bodyText)
++		fbLayout()
++		-- 录制中跟随最新事件; 停止后从当前段顶部开始读
++		fbScrollTo(rec and (fbUI.maxScroll or 0) or 0)
++	end
++	fbUI.title:SetText(rec
++		and "实机采集（采集中，窗口可关闭/最小化）"
++		or (segs > 0
++			and string.format("实机采集（第 %d/%d 段）", idx, segs)
++			or "实机采集（推荐 / 施放 / 光环 / 资源 / 目标）"))
+ 	fbUI.buttons.prev:SetShown(segs > 1)
+ 	fbUI.buttons.next:SetShown(segs > 1)
+ end
+ 
+-local function fbSelectCurrent()
+-	local FB = HuaGuDuo.Feedback
+-	if not FB or not fbUI then return false end
+-	local seg = FB.segment(FB.segmentIndex())
+-	if not seg then return false end
+-	fbUI.lastText = seg
+-	fbUI.edit:SetText(seg)
+-	fbUI.edit:SetFocus()
+-	fbUI.edit:HighlightText()
+-	return true
+-end
+-
+ local function fbBuild()
+ 	if fbUI then return fbUI end
+ 	local f = CreateFrame("Frame", "HuaGuDuoFeedbackDialog", UIParent)
+-	f:SetSize(560, 336)
++	f:SetSize(580, 430)
+ 	f:SetPoint("CENTER", UIParent, "CENTER", 0, 0)
+ 	f:SetFrameStrata("FULLSCREEN_DIALOG")
+ 	f:EnableMouse(true)
+@@ -3174,48 +3226,78 @@ local function fbBuild()
+ 	local status = f:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+ 	setSmall(status, 11)
+ 	status:SetPoint("TOPLEFT", f, "TOPLEFT", 16, -40)
+-	status:SetWidth(528)
+-	status:SetHeight(34)
++	status:SetWidth(548)
++	status:SetHeight(56)
+ 	status:SetJustifyH("LEFT")
+ 	status:SetJustifyV("TOP")
+ 	status:SetTextColor(cv(C.textMid))
+ 
+-	local edit = CreateFrame("EditBox", nil, f)
+-	edit:SetPoint("TOPLEFT", f, "TOPLEFT", 16, -82)
+-	edit:SetSize(528, 150)
+-	edit:SetMultiLine(true)
+-	edit:SetAutoFocus(false)
+-	edit:SetMaxLetters(((HuaGuDuo.Feedback and HuaGuDuo.Feedback.SEG_CHARS) or 4000) + 512)
+-	edit:SetFontObject("ChatFontNormal")
+-	edit:SetTextInsets(6, 6, 4, 4)
+-	local ebg = edit:CreateTexture(nil, "BACKGROUND")
+-	ebg:SetAllPoints(edit)
+-	ebg:SetTexture(WHITE)
+-	ebg:SetVertexColor(1, 1, 1, 0.08)
++	--[正文: ScrollFrame + FontString(只读), 滚轮/滚动条/分段按钮三种读法.
++	-- 不用 EditBox: 全选/复制在实机不可用, 而且长文本要能直接读]
++	local scroll = CreateFrame("ScrollFrame", nil, f)
++	scroll:SetPoint("TOPLEFT", f, "TOPLEFT", 16, -104)
++	scroll:SetSize(FB_BODY_W, FB_BODY_H)
++	scroll:EnableMouse(true)
++	--[老端没有 EnableMouseWheel 时降级: 仍可用右侧滑块与『上一段/下一段』, 不因缺能力报错]
++	pcall(function() scroll:EnableMouseWheel(true) end)
++	local sbg = scroll:CreateTexture(nil, "BACKGROUND")
++	sbg:SetAllPoints(scroll)
++	sbg:SetTexture(WHITE)
++	sbg:SetVertexColor(1, 1, 1, 0.06)
++
++	local content = CreateFrame("Frame", nil, scroll)
++	content:SetSize(FB_BODY_W - 20, FB_BODY_H)
++	scroll:SetScrollChild(content)
++	local body = content:CreateFontString(nil, "OVERLAY", "ChatFontNormal")
++	body:SetPoint("TOPLEFT", content, "TOPLEFT", 6, -4)
++	body:SetWidth(FB_BODY_W - 36)
++	body:SetJustifyH("LEFT")
++	body:SetJustifyV("TOP")
++	body:SetTextColor(cv(C.textMid))
++
++	--[滚动条: 原生 Slider + 纯色滑块(四端都有 SetThumbTexture), 无滑块模板时不至于整块不可滚]
++	local bar = CreateFrame("Slider", nil, f)
++	bar:SetOrientation("VERTICAL")
++	bar:SetWidth(8)
++	bar:SetPoint("TOPLEFT", scroll, "TOPRIGHT", 8, 0)
++	bar:SetPoint("BOTTOMLEFT", scroll, "BOTTOMRIGHT", 8, 0)
++	bar:SetMinMaxValues(0, 1)
++	local track = bar:CreateTexture(nil, "BACKGROUND")
++	track:SetAllPoints(bar)
++	track:SetTexture(WHITE)
++	track:SetVertexColor(1, 1, 1, 0.06)
++	local thumb = bar:CreateTexture(nil, "OVERLAY")
++	thumb:SetTexture(WHITE)
++	thumb:SetVertexColor(1, 1, 1, 0.30)
++	thumb:SetSize(8, 30)
++	pcall(function() bar:SetThumbTexture(thumb) end)
+ 
+ 	local main = makeButton(f, "开始采集", 150, 24)
+-	main:SetPoint("TOPLEFT", f, "TOPLEFT", 16, -242)
+-	local preview = makeButton(f, "预览", 80, 24)
+-	preview:SetPoint("LEFT", main, "RIGHT", 8, 0)
++	main:SetPoint("TOPLEFT", f, "TOPLEFT", 16, -342)
+ 	local prev = makeButton(f, "上一段", 80, 24)
+-	prev:SetPoint("LEFT", preview, "RIGHT", 8, 0)
++	prev:SetPoint("LEFT", main, "RIGHT", 8, 0)
+ 	local nextB = makeButton(f, "下一段", 80, 24)
+ 	nextB:SetPoint("LEFT", prev, "RIGHT", 8, 0)
++	local minB = makeButton(f, "最小化", 90, 24)
++	minB:SetPoint("LEFT", nextB, "RIGHT", 8, 0)
+ 
+-	local copy = makeButton(f, "复制本段(Ctrl+C)", 190, 24)
+-	copy:SetPoint("TOPLEFT", f, "TOPLEFT", 16, -276)
+ 	local clearB = makeButton(f, "清空", 80, 24)
+-	clearB:SetPoint("LEFT", copy, "RIGHT", 8, 0)
+-	local closeB = makeButton(f, "关闭", 80, 24)
+-	closeB:SetPoint("LEFT", clearB, "RIGHT", 8, 0)
++	clearB:SetPoint("TOPLEFT", f, "TOPLEFT", 16, -376)
+ 
+ 	fbUI = {
+-		frame = f, edit = edit, status = status, title = title,
+-		main = main, buttons = { copy = copy, prev = prev, next = nextB,
+-			main = main, preview = preview, clear = clearB, close = closeB },
+-		lastText = nil,
++		frame = f, body = body, scroll = scroll, content = content, bar = bar,
++		status = status, title = title, main = main,
++		buttons = { main = main, prev = prev, next = nextB, minimize = minB, clear = clearB },
++		lastText = nil, maxScroll = 0, vscroll = 0,
+ 	}
+ 
++	scroll:SetScript("OnMouseWheel", function(_, delta)
++		fbScrollTo((fbUI.vscroll or 0) - (tonumber(delta) or 0) * 40)
++	end)
++	bar:SetScript("OnValueChanged", function(_, v)
++		if not fbUI.barSyncing then fbScrollTo(v) end
++	end)
++
+ 	main:SetScript("OnClick", function()
+ 		local FB = HuaGuDuo.Feedback
+ 		if not FB then return end
+@@ -3227,51 +3309,46 @@ local function fbBuild()
+ 		end
+ 		fbRefresh()
+ 	end)
+-	preview:SetScript("OnClick", function()
+-		if fbSelectCurrent() then fbRefresh() end
+-	end)
+ 	prev:SetScript("OnClick", function()
+ 		local FB = HuaGuDuo.Feedback
+ 		if not FB then return end
+ 		FB.setSegment(FB.segmentIndex() - 1)
+-		fbSelectCurrent()
+ 		fbRefresh()
+ 	end)
+ 	nextB:SetScript("OnClick", function()
+ 		local FB = HuaGuDuo.Feedback
+ 		if not FB then return end
+ 		FB.setSegment(FB.segmentIndex() + 1)
+-		fbSelectCurrent()
+ 		fbRefresh()
+ 	end)
+-	copy:SetScript("OnClick", function()
++	minB:SetScript("OnClick", function()
++		--[只隐藏, 绝不 stop: 录制帧是独立的, 窗口关掉后事件照常进缓冲]
++		f:Hide()
+ 		local FB = HuaGuDuo.Feedback
+-		if not FB then return end
+-		local ch = FB.copySegment(FB.segmentIndex())
+-		if not ch then
+-			print("花咕朵[采集] 暂无可复制的采集结果（先点『开始采集』再『停止并复制』）")
+-			return
+-		end
+-		fbSelectCurrent()
+-		if ch == "api" then
+-			print("花咕朵[采集] 已调用剪贴板接口（未做回读校验）；若未生效请在本段按 Ctrl+C")
++		if FB and FB.isRecording() then
++			print("花咕朵[采集] 窗口已收起，录制在后台继续（/hgd fb open 重新打开，/hgd fb stop 停止）")
+ 		else
+-			print("花咕朵[采集] 已选中本段文本，请按 Ctrl+C")
++			print("花咕朵[采集] 窗口已关闭（/hgd fb open 重新打开）")
+ 		end
+-		fbRefresh()
+ 	end)
+ 	clearB:SetScript("OnClick", function()
+ 		local FB = HuaGuDuo.Feedback
+ 		if FB then FB.clear() end
+ 		fbUI.lastText = nil
+-		fbUI.edit:SetText("")
++		fbUI.body:SetText("")
+ 		fbRefresh()
+ 	end)
+-	closeB:SetScript("OnClick", function() f:Hide() end)
+ 
++	--[ESC 关闭: 注册到 UISpecialFrames 才能被 CloseSpecialWindows 关掉;
++	-- 关闭只触发 OnHide(清刷新 OnUpdate), 不调用 stop]
++	if type(tinsert) == "function" and type(UISpecialFrames) == "table" then
++		pcall(tinsert, UISpecialFrames, "HuaGuDuoFeedbackDialog")
++	end
+ 	f:SetScript("OnShow", function(self)
+-		fbRefresh()
+ 		self._acc = 0
++		fbRefresh()
++		fbLayout()
++		fbScrollTo(HuaGuDuo.Feedback and HuaGuDuo.Feedback.isRecording() and (fbUI.maxScroll or 0) or 0)
+ 		self:SetScript("OnUpdate", function(s, e)
+ 			s._acc = (s._acc or 0) + (tonumber(e) or 0)
+ 			if s._acc < 0.5 then return end
+@@ -3283,7 +3360,7 @@ local function fbBuild()
+ 	return fbUI
+ end
+ 
+---[审计口: 预览窗控件(离线冒烟据此断言首段文本/二次复制/按钮文案), 不参与业务]
++--[审计口: 采集窗控件(离线冒烟据此断言窗口内文本/翻页/滚动/最小化), 不参与业务]
+ function S6.feedbackUI()
+ 	return fbUI
+ end
+diff --git a/UI/UI.lua b/UI/UI.lua
+index dde297c..11dfa8b 100644
+--- a/UI/UI.lua
++++ b/UI/UI.lua
+@@ -1502,7 +1502,7 @@ end },
+ local u = HuaGuDuo.UI
+ if u and u.openSettings then u.openSettings() end
+ end },
+---[2027-01-02 实机反馈: 第六项"实机采集…"打开采集/预览窗(只读, 不施法不选目标)]
++--[2027-01-02 实机反馈: 第六项"实机采集…"打开采集窗(录制中=实时状态, 停止后=完整结果; 只读)]
+ { "实机采集…", function()
+ local FB = HuaGuDuo.Feedback
+ if FB and FB.open then FB.open() end
+@@ -5211,8 +5211,8 @@ function UI.settingsExportString()
+ end
+ 
+ --[2027-01-02 实机反馈(feat/feedback-snapshot): /hgd fb|feedback 与设置页按钮/角标菜单同源,
+--- 全部走 Core/Feedback 的同一对 start/stop, 不另立状态机; 本函数只打印, 不复制全文。
+--- 文案铁律: 任何分支都不打印"已复制"(没有回读手段), 只报通道并提示 Ctrl+C。
++-- 全部走 Core/Feedback 的同一对 start/stop, 不另立状态机; 本函数只打印状态, 不复制全文。
++-- 窗口与录制解耦: 录制中再输入 /hgd fb 只"重新打开窗口"(不会误停), 停止用 /hgd fb stop。
+ -- 注意: 主 chunk 已接近 Lua5.1 的 200 个局部变量上限, 这里挂 UI 表, 不新增顶层 local]
+ function UI.feedbackCommand(rawMsg)
+ 	local FB = HuaGuDuo.Feedback
+@@ -5231,58 +5231,59 @@ function UI.feedbackCommand(rawMsg)
+ 	stage = stage or ""
+ 	rest = rest or ""
+ 	if stage == "" then
+-		-- 不带参数 = 开/停切换（与面板主按钮同源）
++		-- 不带参数: 未录制=开始; 录制中=重新打开窗口(避免把"想看看"误判成"停止")
+ 		if FB.isRecording() then
+-			FB.stopAndPreview("user_stop")
+-			print("花咕朵[采集] 已停止并打开预览（选中文本后按 Ctrl+C）")
++			if not FB.open() then
++				print("花咕朵[采集] 采集窗不可用；停止用 /hgd fb stop")
++			else
++				print("花咕朵[采集] 采集中：已打开采集窗（窗口内可停止；/hgd fb stop 直接停止）")
++			end
+ 		else
+ 			local ok, why = FB.start()
+ 			if ok then
+-				print("花咕朵[采集] 开始采集（再输入 /hgd fb 停止并复制）")
++				print("花咕朵[采集] 开始采集（/hgd fb open 打开窗口；/hgd fb stop 停止并查看结果）")
+ 			else
+ 				print("花咕朵[采集] 无法开始: " .. tostring(why))
+ 			end
+ 		end
+ 	elseif stage == "start" then
+ 		local ok, why = FB.start()
+-		print(ok and "花咕朵[采集] 开始采集" or ("花咕朵[采集] 无法开始: " .. tostring(why)))
++		print(ok and "花咕朵[采集] 开始采集（/hgd fb open 打开窗口）"
++			or ("花咕朵[采集] 无法开始: " .. tostring(why)))
+ 	elseif stage == "stop" then
+ 		local ok = FB.stopAndPreview("user_stop")
+-		print(ok and "花咕朵[采集] 已停止并打开预览（选中文本后按 Ctrl+C）"
++		print(ok and "花咕朵[采集] 已停止，结果已打开在采集窗内（可滚动/翻页）"
+ 			or "花咕朵[采集] 当前没有在采集")
+-	elseif stage == "copy" then
+-		local i = tonumber(rest)
+-		local ch, seg = FB.copySegment(i or FB.segmentIndex())
+-		if not ch or not seg then
+-			print("花咕朵[采集] 暂无可复制的结果（先 /hgd fb start，再 /hgd fb stop）")
+-		elseif ch == "api" then
+-			print(string.format("花咕朵[采集] 第 %d/%d 段已调用剪贴板接口（未回读校验）；若未生效请按 Ctrl+C",
+-				FB.segmentIndex(), FB.segmentCount()))
+-		else
+-			print(string.format("花咕朵[采集] 第 %d/%d 段已选中，请按 Ctrl+C",
+-				FB.segmentIndex(), FB.segmentCount()))
++	elseif stage == "open" or stage == "show" then
++		FB.setSegment(tonumber(rest) or FB.segmentIndex())
++		local dlg = FB.open()
++		if not dlg then
++			print("花咕朵[采集] 采集窗不可用" .. (FB.text() and "，已落文件通道（见 HuaGuDuoDB.feedbackExport）" or ""))
++		elseif FB.isRecording() then
++			print("花咕朵[采集] 采集中：窗口已打开（可停止；关闭/最小化不影响录制）")
+ 		end
+ 	elseif stage == "preview" then
++		--[兼容旧别名: preview 现在等同于 open(录制中也允许打开看实时状态)]
+ 		FB.setSegment(tonumber(rest) or FB.segmentIndex())
+-		if not FB.text() then
+-			print("花咕朵[采集] 暂无可预览的结果")
++		if not FB.text() and not FB.isRecording() then
++			print("花咕朵[采集] 暂无可查看的结果（先 /hgd fb start）")
+ 		elseif not FB.open() then
+-			print("花咕朵[采集] 预览窗不可用，已落文件通道（见 HuaGuDuoDB.feedbackExport）")
++			print("花咕朵[采集] 采集窗不可用，已落文件通道（见 HuaGuDuoDB.feedbackExport）")
+ 		end
+ 	elseif stage == "status" then
+ 		local st = FB.status()
+-		print(string.format("花咕朵[采集] %s / 事件=%d 丢弃=%d 通道=%s 段=%d/%d 字符=%d 推荐通道=%s",
++		print(string.format("花咕朵[采集] %s / 事件=%d 丢弃=%d 显示=%s 段=%d/%d 字符=%d 推荐通道=%s",
+ 			st.active and "采集中" or "未采集", tonumber(st.n) or 0, tonumber(st.drop) or 0,
+ 			tostring(st.clip), tonumber(st.segments) or 0, tonumber(st.segIndex) or 1,
+ 			tonumber(st.chars) or 0, tostring(st.rec)))
+ 		if st.active then
+-			print(string.format("   已录制 %.1fs；停止用 /hgd fb stop", tonumber(st.secs) or 0))
++			print(string.format("   已录制 %.1fs；停止用 /hgd fb stop（关窗不影响录制）", tonumber(st.secs) or 0))
+ 		end
+ 	elseif stage == "clear" then
+ 		FB.clear()
+ 		print("花咕朵[采集] 已清空采集缓冲与结果")
+ 	else
+-		print("花咕朵[采集] 用法: /hgd fb [start|stop|copy [段号]|preview [段号]|status|clear]")
++		print("花咕朵[采集] 用法: /hgd fb [start|stop|open [段号]|preview [段号]|status|clear]")
+ 	end
+ end
+ 
+@@ -5313,8 +5314,8 @@ print("花咕朵: /hgd profile [export|import <串>|apply|cancel] HUD 配置档(
+ print("花咕朵: /hgd dispel 一键驱散状态(开关/本端驱散法术/动作行/当前选择)")
+ --[M7 载具战: 状态与三档切换]
+ print("花咕朵: /hgd vehicle [autoOff|keep|custom] 载具战状态与切档(只提示, 不代打)")
+---[2027-01-02 实机反馈: 一键采集当前专精现场并预览复制(只读; 选中文本后自行 Ctrl+C)]
+-print("花咕朵: /hgd fb [start|stop|copy [段号]|preview [段号]|status|clear] 实机采集推荐/施放/光环并预览复制")
++--[2027-01-02 实机反馈: 一键采集当前专精现场并在采集窗内直接阅读(只读; 可滚动/翻页, 关窗不停录)]
++print("花咕朵: /hgd fb [start|stop|open [段号]|preview [段号]|status|clear] 实机采集推荐/施放/光环并在窗内查看")
+ --[2026-12-30 施法条诊断: 面板显隐/alpha/调度开关/CastInfo 元组/填充宽度, 排查"看不到填充"]
+ print("花咕朵: /hgd cast 施法条状态(面板/开关/读条元组/填充宽度)")
+ print("花咕朵: /hgd debugcast <技能名> <秒>|stop 施法条只读预览(不触发施法)")
