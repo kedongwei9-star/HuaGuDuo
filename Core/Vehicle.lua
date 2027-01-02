@@ -279,7 +279,10 @@ local function ensureTip()
 	tip:EnableMouse(false)
 	local bg = tip:CreateTexture(nil, "BACKGROUND")
 	bg:SetAllPoints(tip)
-	bg:SetTexture(0, 0, 0, 0.55)
+	--[2027-01-02 实机修复: SetTexture(r,g,b,a) 在当前客户端被当"缺失贴图"回退成纯绿,
+	-- 纯色底一律 WHITE8X8 + 顶点色(Vehicle 只此一处, 不另立辅助函数)]
+	bg:SetTexture("Interface\\Buttons\\WHITE8X8")
+	bg:SetVertexColor(0, 0, 0, 0.55)
 	tipText = tip:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
 	tipText:SetPoint("CENTER", tip, "CENTER", 0, 0)
 	tipText:SetJustifyH("CENTER")

@@ -3,6 +3,7 @@
 #   · 第 8 组（Node 静态 API）：事实库缺失时必须是显式 N/A-未构建（退出码 3），
 #     不再用 shell 的 if 直接跳过、也不许打印"通过"；
 #   · 第 12 组（新增）：版本隔离 A01/A03/A04/A06 断言与负向对照。
+#   · 第 14 组（2027-01-02 新增）：纯色贴图字面量门禁（实机纯绿面板回归）+ 负向对照。
 # 用法: gates.sh <输出目录> [仓库根]
 set -u
 OUT=${1:?输出目录}
@@ -200,6 +201,13 @@ echo "== 13) 语音/朗读下线校验 + 负向对照 ==" | tee "$OUT/voice.txt"
 python3 tools/check_audio_removed.py 2>&1 | tee -a "$OUT/voice.txt"
 [ "${PIPESTATUS[0]}" -eq 0 ] || rc_all=1
 python3 tools/check_audio_removed.py --negative all 2>&1 | tee -a "$OUT/voice.txt"
+[ "${PIPESTATUS[0]}" -eq 0 ] || rc_all=1
+
+echo "== 14) 纯色贴图字面量（实机纯绿面板回归）+ 负向对照 ==" | tee "$OUT/texture.txt"
+# 正向: 产品代码零处 SetTexture(数字)/SetTexture(cv(); 负向: 别处注入三种字面量必须失败
+python3 tools/check_texture_literal.py 2>&1 | tee -a "$OUT/texture.txt"
+[ "${PIPESTATUS[0]}" -eq 0 ] || rc_all=1
+python3 tools/check_texture_literal.py --negative all 2>&1 | tee -a "$OUT/texture.txt"
 [ "${PIPESTATUS[0]}" -eq 0 ] || rc_all=1
 
 {
