@@ -73,19 +73,21 @@ local TEMP_MAX = 2
 --   调用方(模块注册)可以用 states 显式声明; 未声明的**已知内置模块**走下面这张默认表,
 --   都没有的模块(例如冒烟里的临时测试模块)不受状态机影响 → 旧行为零变化。
 --   语义: 表里 sN=false 表示"该状态下不显示"; 缺 s4 时按 false 处理(数据不可用一律不显示)。
---   S0 保留常驻项(施法条/职业资源/紧急提示), 隐藏推荐与目标依赖;
+--   S0 保留推荐与常驻项(推荐/施法条/职业资源), 只收起目标依赖与临时提示;
 --   S2 突出决策相关的资源/光环/目标态; S3 只留触发模块(紧急提示层)。
+--[实机修复(2027-01-02): S0 上一版连 hud.band 一起关掉, 脱战后信息带只剩背景、悬停唤回也是空面板
+-- (用户反馈"HUD 完全找不到"). S0 的职责只是"收起目标依赖", 推荐本体属于常驻可见内容]
 -- ============================================================
 local STATE_DEFAULT = {
-["hud.band"] = { s0 = false, s1 = true, s2 = true, s3 = false, s4 = false },
+["hud.band"] = { s0 = true, s1 = true, s2 = true, s3 = false, s4 = false },
 ["hud.cast"] = { s0 = true, s1 = true, s2 = true, s3 = false, s4 = false },
 ["hud.resource"] = { s0 = true, s1 = true, s2 = true, s3 = false, s4 = false },
 ["hud.aux"] = { s0 = false, s1 = true, s2 = true, s3 = false, s4 = false },
 ["hud.party"] = { s0 = false, s1 = true, s2 = true, s3 = false, s4 = false },
 ["hud.target"] = { s0 = false, s1 = true, s2 = true, s3 = false, s4 = false },
 ["hud.aura"] = { s0 = false, s1 = false, s2 = true, s3 = false, s4 = false },
---[临时提示层是"紧急信息"本身: 四态都保留(它就是 S3 要突出的那个触发模块)]
-["hud.temp"] = { s0 = true, s1 = true, s2 = true, s3 = true, s4 = true },
+--[临时提示层是"战斗中"的紧急信息: S0(脱战)不显示, 战斗中四态都保留(它就是 S3 要突出的那个触发模块)]
+["hud.temp"] = { s0 = false, s1 = true, s2 = true, s3 = true, s4 = true },
 }
 HudManager.STATE_DEFAULT = STATE_DEFAULT
 HudManager.STATE_LABEL = { [0] = "S0", [1] = "S1", [2] = "S2", [3] = "S3", [4] = "S4" }
@@ -583,9 +585,9 @@ end
 HudManager.switchOff = switchOff
 
 --[R1(D1 修复补漏): 推荐内容"能不能画"的唯一回答口, 供 UI 的 0.05s 显示循环(bandApply)查询.
--- 为什么需要它: updateDisplay 每拍都直接调 bandApply, 不问状态的话会把 S0/S3 刚清掉的槽位
--- 按 Executor 当前推荐重绘回来(实测 S0 稳态 50ms 后回填 [0.54,1.00,0.54]), 与"非战斗不显示推荐/
--- 紧急时只突出触发模块"直接冲突. 这里只做只读判断(一次表查找 + 一次状态查询), 不改状态、不采样]
+-- 为什么需要它: updateDisplay 每拍都直接调 bandApply, 不问状态的话会把 S3/暂停时刚清掉的槽位
+-- 按 Executor 当前推荐重绘回来(S3 会与"血量偏低"并列). S0 不在此列 —— 实机修复后 S0 照常画推荐.
+-- 这里只做只读判断(一次表查找 + 一次状态查询), 不改状态、不采样]
 --[P3 合流: 显式模块关闭是最高优先级 —— 它必须先于能力门/状态门/重绘门回答 false,
 -- 否则"用户在设置里关掉推荐信息带"会被重绘门按 Executor 推荐重新画回来]
 function HudManager.bandContentAllowed()

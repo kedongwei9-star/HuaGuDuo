@@ -872,9 +872,9 @@ end
 local ui = _G.HuaGuDuo.UI
 local band = ui and ui.hudBand
 ok(band ~= nil, "信息带已导出 UI.hudBand")
---[2027-01-02 P2: 状态机 S0(非战斗) 会隐藏推荐与目标依赖模块, 面板随之隐藏; 本节验的是
--- 信息带/施法条/角标/渐隐的视觉与几何, 必须在"战斗中"(S1) 这一档跑, 否则断言的是一片隐藏面板.
--- S0 自身的行为由 §18.1/18.4 专门断言]
+--[2027-01-02 P2: 状态机 S0(非战斗) 会隐藏目标依赖模块, 面板显隐归可见性层; 本节验的是
+-- 信息带/施法条/角标/渐隐的视觉与几何, 统一在"战斗中"(S1) 这一档跑, 避免与状态策略交织.
+-- S0 自身的行为(保留推荐与常驻项)由 §18.1/18.4 专门断言]
 _G.InCombatLockdown = function() return true end
 if _G.HuaGuDuo.HudData then _G.HuaGuDuo.HudData.sampleNow() end
 if band then
@@ -1501,7 +1501,7 @@ end
 
 -- 7.5 hideHud: 只影响信息带显示, 推荐/按键/朗读链路继续
 --[2027-01-02 P2: 角标小节末尾把战斗态改回了 false, 这里要复核的是"hideHud 一开一关"
--- 对信息带的影响, 必须在 S1(战斗中) 才谈得上"恢复显示"(S0 本来就不显示推荐)]
+-- 对信息带的影响, 统一在 S1(战斗中) 跑(S0 也显示推荐, 但本节的档位口径固定在 S1)]
 _G.InCombatLockdown = function() return true end
 if _G.HuaGuDuo.HudData then _G.HuaGuDuo.HudData.sampleNow() end
 gdb.enabled = true
@@ -4447,16 +4447,20 @@ do
 			return string.format("%.1fx%.1f", p:GetWidth(), p:GetHeight())
 		end
 
-		-- 18.1 S0 非战斗: 隐藏推荐与目标依赖, 保留常驻项
+		-- 18.1 S0 非战斗: 保留推荐与常驻项, 只隐藏目标依赖/光环/临时提示
+		--[2027-01-02 实机修复: 上一版 S0 把 hud.band 也关掉, 脱战后信息带只剩背景,
+		-- 悬停唤回也是空面板(实机反馈"HUD 完全找不到"). 现在 S0 = 收起目标依赖而已]
 		local lv0 = build({ combat = false })
 		ok(lv0 == 0 and HD18.stateRef.label == "S0", "18.1: 非战斗 → S0(实际 " .. tostring(lv0) .. "/"
 			.. tostring(HD18.stateRef.label) .. ")")
-		ok(not isActive("hud.band"), "18.1b: S0 隐藏推荐(hud.band 不在活跃集合; 实际 [" .. activeList() .. "])")
+		ok(isActive("hud.band"), "18.1b: S0 仍有推荐(hud.band 在活跃集合; 实际 [" .. activeList() .. "])")
 		ok(isActive("hud.cast"), "18.1c: S0 保留常驻项(施法条仍显示)")
-		ok(not isActive("hud.aux") and not isActive("hud.target") and not isActive("hud.party"),
-			"18.1d: S0 目标依赖信息全隐藏(aux/target/party)")
-		ok(HM18.stateOf("hud.band") == "S0" and HM18.stateOf("hud.cast") == nil,
-			"18.1e: stateOf 报出被状态策略挡掉的模块(推荐=S0, 常驻项=nil 表示不受状态限制)")
+		ok(not isActive("hud.aux") and not isActive("hud.target") and not isActive("hud.party")
+			and not isActive("hud.aura") and not isActive("hud.temp"),
+			"18.1d: S0 只隐藏目标依赖/光环/临时提示(aux/target/party/aura/temp; 实际 ["
+			.. activeList() .. "])")
+		ok(HM18.stateOf("hud.target") == "S0" and HM18.stateOf("hud.band") == nil,
+			"18.1e: stateOf 报出被状态策略挡掉的模块(目标行=S0, 推荐=nil 表示 S0 不受挡)")
 
 		-- 18.2 S1 普通战斗: 极简组合(推荐+常驻), 目标态/光环行不冒出来
 		local lv1 = build({ combat = true })
@@ -4767,7 +4771,9 @@ do
 		_G.InCombatLockdown, _G.UnitAffectingCombat = prevICT, prevUAC
 		build({ combat = true })
 
-		-- 18.20 R1: S0/S3 清掉的推荐槽位不得被 0.05s 显示循环(updateDisplay→bandApply)重绘回来
+		-- 18.20 R1: 推荐槽位的状态抑制只对 S3/暂停生效 —— S0 必须照常画推荐
+		--[2027-01-02 实机修复: 上一版 S0 也走抑制, 脱战后槽位恒空(悬停唤回也是空面板).
+		-- 现在 S0 保留推荐, 抑制只留给"紧急(S3)只突出触发模块"这一条]
 		local ex20 = _G.HuaGuDuo.Executor
 		local hb20 = ui18.hudBand
 		local function slotSig20()
@@ -4794,10 +4800,25 @@ do
 		ok(sigS1 ~= "0.00,0.00,0.00", "18.20a: 前置——S1 下 3 槽能被正常绘制(实际 [" .. sigS1 .. "])")
 		build({ combat = false })
 		for _ = 1, 3 do paint20() end
-		ok(slotSig20() == "0.00,0.00,0.00",
-			"18.20: S0 连续 3 拍(0.05s 显示循环)后推荐槽位仍为空(实际 [" .. slotSig20() .. "])")
-		ok(not isActive("hud.band") and hp15:IsShown() == true,
-			"18.20b: S0 稳态 band 仍不活跃且面板可见(实际 [" .. activeList() .. "])")
+		ok(slotSig20() ~= "0.00,0.00,0.00",
+			"18.20: S0 连续 3 拍(0.05s 显示循环)后推荐槽位仍有内容(实际 [" .. slotSig20() .. "])")
+		ok(isActive("hud.band") and hp15:IsShown() == true,
+			"18.20b: S0 稳态 band 仍活跃且面板可见(实际 [" .. activeList() .. "/shown="
+			.. tostring(hp15:IsShown()) .. "])")
+		-- 18.20b2 S0 悬停唤回: alpha 从 0 回到 1 之后, 推荐本体必须真的在(实机: 空面板)
+		if ui18.hudFade then
+			local prevFade20 = gdb18.hudFade
+			gdb18.hudFade = true
+			ui18.hudFade.setHover(false)
+			ui18.hudFade.tick(1)
+			ui18.hudFade.setHover(true)
+			ui18.hudFade.tick(1)
+			ok(hp15:IsShown() == true and (hp15:GetAlpha() or 0) > 0.99
+				and slotSig20() ~= "0.00,0.00,0.00",
+				"18.20b2: S0 悬停唤回后推荐可见(alpha=" .. tostring(hp15:GetAlpha())
+				.. " 槽位=[" .. slotSig20() .. "])")
+			gdb18.hudFade = prevFade20
+		end
 		build({ combat = true, selfHp = 20 })
 		paint20()
 		paint20()
@@ -4807,7 +4828,7 @@ do
 		build({ combat = true })
 		paint20()
 		ok(slotSig20() ~= "0.00,0.00,0.00" and isActive("hud.band"),
-			"18.20d: 离开 S0/S3 后 S1 恢复绘制(实际 [" .. slotSig20() .. "])")
+			"18.20d: 离开 S3 后 S1 恢复绘制(实际 [" .. slotSig20() .. "])")
 		build({ combat = true, multi = 3 })
 		paint20()
 		ok(slotSig20() ~= "0.00,0.00,0.00", "18.20e: S2 下同样正常绘制(实际 [" .. slotSig20() .. "])")
